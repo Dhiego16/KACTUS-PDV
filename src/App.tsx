@@ -11,6 +11,7 @@ const Customers = lazy(() => import('./components/Customers'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const CashRegister = lazy(() => import('./components/CashRegister'));
 const Notifications = lazy(() => import('./components/Notifications'));
+const Compatibility = lazy(() => import('./components/Compatibility'));
 import StatusLookup from './components/StatusLookup';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
@@ -29,6 +30,7 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'cash', label: 'Caixa do dia', roles: ['admin', 'caixa'] },
   { id: 'stock', label: 'Estoque', roles: ['admin', 'caixa', 'tecnico'] },
   { id: 'customers', label: 'Clientes', roles: ['admin', 'caixa'] },
+  { id: 'compat', label: 'Compatibilidade', roles: ['admin', 'caixa', 'tecnico'] },
   { id: 'notices', label: 'Avisos e configurações', roles: ['admin', 'caixa', 'tecnico'] },
 ];
 
@@ -309,6 +311,7 @@ export default function App() {
         {tab === 'cash' && <CashRegister db={db} update={update} user={user} />}
         {tab === 'stock' && <Stock db={db} update={update} user={user} />}
         {tab === 'customers' && <Customers db={db} update={update} onNewOrder={(id) => { setNewOrderCustomerId(id); setTab('orders'); }} />}
+        {tab === 'compat' && <Compatibility db={db} update={update} user={user} />}
         {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
         </Suspense>
       </main>
