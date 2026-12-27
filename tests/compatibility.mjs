@@ -108,4 +108,61 @@ t('normalizeDB descarta grupo inválido e força source loja', () => {
   assert.equal(db.compatibilities[0].source, 'loja');
 });
 
+t('salvar → recarregar → encontrar mesmo sem confirmação da nuvem', () => {
+  // Reproduz o defeito de 27/12/2026: cadastro manual salvo, snapshot
+  // remoto (outra coleção) remontando o DB antes de a nuvem confirmar,
+  // e recarregamento com a fila persistida. O registro pendente tem que
+  // continuar achável na busca nos dois momentos.
+  const antes = store.seedDB();
+  antes.dataEpoch = 1;
+  const depois = structuredClone(antes);
+  depois.compatibilities.push({
+    id: 'teste1', kind: 'capa', models: ['TESTE ULTRON', 'TESTE ULTRON 2'],
+    confidence: 'alta', note: '', source: 'loja', createdAt: '2026-12-27T22:00:00Z',
+  });
+  const diff = cloud.diffDB(antes, depois);
+  assert.equal(diff.upserts.length, 1);
+  assert.equal(diff.upserts[0].collection, 'compatibilities');
+
+  // Snapshot remoto ainda sem o documento (nuvem não confirmou):
+  const remoto = cloud.dbToDocs(antes);
+  const semOverlay = cloud.docsToDb(remoto);
+  assert.equal(compat.modelKnown(semOverlay.compatibilities, 'TESTE ULTRON'), false);
+  const comOverlay = cloud.docsToDb(cloud.applyPendingDiffs(remoto, [diff], 1));
+  assert.equal(compat.modelKnown(comOverlay.compatibilities, 'TESTE ULTRON'), true);
+  const achado = compat.findCompatibilities(comOverlay.compatibilities, 'capa', 'TESTE ULTRON');
+  assert.deepEqual(achado[0].equivalents, ['TESTE ULTRON 2']);
+
+  // Recarregar: fila persistida no localStorage volta e o overlay
+  // continua segurando o cadastro até a nuvem confirmar.
+  const fila = cloud.parseOutbox(cloud.serializeOutbox([diff]));
+  const aposReload = cloud.docsToDb(cloud.applyPendingDiffs(remoto, fila, 1));
+  assert.equal(compat.modelKnown(aposReload.compatibilities, 'TESTE ULTRON 2'), true);
+
+  // Diff de geração antiga nunca ressuscita registro após limpeza.
+  const geracaoAntiga = cloud.docsToDb(cloud.applyPendingDiffs(remoto, [diff], 2));
+  assert.equal(compat.modelKnown(geracaoAntiga.compatibilities, 'TESTE ULTRON'), false);
+});
+
+t('overlay respeita edição e remoção pendentes', () => {
+  const db = store.seedDB();
+  db.compatibilities.push({
+    id: 'c9', kind: 'capa', models: ['Galaxy A15', 'Galaxy M15'],
+    confidence: 'alta', note: '', source: 'loja', createdAt: '',
+  });
+  const remoto = cloud.dbToDocs(db);
+
+  const editado = structuredClone(db);
+  editado.compatibilities[0].note = 'furo maior';
+  const diffEdicao = cloud.diffDB(db, editado);
+  const aposEdicao = cloud.docsToDb(cloud.applyPendingDiffs(remoto, [diffEdicao], 0));
+  assert.equal(aposEdicao.compatibilities[0].note, 'furo maior');
+
+  const removido = structuredClone(db);
+  removido.compatibilities = [];
+  const diffRemocao = cloud.diffDB(db, removido);
+  const aposRemocao = cloud.docsToDb(cloud.applyPendingDiffs(remoto, [diffRemocao], 0));
+  assert.equal(aposRemocao.compatibilities.length, 0);
+});
+
 console.log(`\n${n} testes de compatibilidade ok`);
