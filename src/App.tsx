@@ -345,48 +345,85 @@ export default function App() {
         {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
         </Suspense>
       </main>
-      {showMoreTabs && (
-        <div className="more-sheet-backdrop" onClick={() => setShowMoreTabs(false)}>
-          <div className="more-sheet" onClick={(e) => e.stopPropagation()}>
-            {moreTabs.map((t) => (
+      {/* Barrinha liquid glass do celular: uma cápsula só. Ao tocar em
+          “Mais”, a própria cápsula se expande para cima com morph
+          elástico revelando as outras funções (sem folha separada);
+          a lente ativa desliza entre as abas como no Cadê Meu Baú. */}
+      <div
+        className={`more-backdrop${showMoreTabs ? ' open' : ''}`}
+        onClick={() => setShowMoreTabs(false)}
+        aria-hidden="true"
+      />
+      <nav
+        className={`bottom-nav${showMoreTabs ? ' expanded' : ''}`}
+        aria-label="Navegação principal"
+      >
+        <div className="more-panel" aria-hidden={!showMoreTabs}>
+          <div className="more-panel-inner">
+            {moreTabs.map((t, i) => (
               <button
                 key={t.id}
+                tabIndex={showMoreTabs ? 0 : -1}
+                style={{ '--i': i } as React.CSSProperties}
                 className={tab === t.id ? 'active' : ''}
                 onClick={() => { setTab(t.id); setShowMoreTabs(false); }}
               >
-                {t.label}
+                <span>{t.label}</span>
                 {badgeFor(t.id) > 0 && <span className="badge">{badgeFor(t.id)}</span>}
               </button>
             ))}
-            <p className="small" style={{ color: '#bfdbfe', margin: '8px 16px 0' }}>
+            <p
+              className="more-cloud small"
+              style={{ '--i': moreTabs.length } as React.CSSProperties}
+            >
               Nuvem: {cloudStatus === 'online' ? 'sincronizado' : cloudStatus === 'offline' ? 'sem internet — salvando local' : cloudStatus === 'connecting' ? 'conectando…' : cloudStatus === 'error' ? 'erro de sincronização' : 'desligada'}
             </p>
-            <button onClick={logout}>Sair</button>
+            <button
+              tabIndex={showMoreTabs ? 0 : -1}
+              style={{ '--i': moreTabs.length + 1 } as React.CSSProperties}
+              onClick={logout}
+            >
+              <span>Sair</span>
+            </button>
           </div>
         </div>
-      )}
-      <nav className="bottom-nav" aria-label="Navegação principal">
-        {mainBottomTabs.map((t) => (
+        <div className="bottom-row">
+          <span
+            className="nav-lens"
+            aria-hidden="true"
+            style={{
+              transform: `translateX(calc(${
+                showMoreTabs || moreTabs.some((t) => t.id === tab)
+                  ? mainBottomTabs.length
+                  : Math.max(0, mainBottomTabs.findIndex((t) => t.id === tab))
+              } * (100% + 4px)))`,
+            }}
+          />
+          {mainBottomTabs.map((t) => (
+            <button
+              key={t.id}
+              className={tab === t.id && !showMoreTabs ? 'active' : ''}
+              onClick={() => { setTab(t.id); setShowMoreTabs(false); }}
+            >
+              <span>{SHORT_LABELS[t.id] || t.label}</span>
+              {badgeFor(t.id) > 0 && <span className="badge">{badgeFor(t.id)}</span>}
+            </button>
+          ))}
           <button
-            key={t.id}
-            className={tab === t.id ? 'active' : ''}
-            onClick={() => { setTab(t.id); setShowMoreTabs(false); }}
-          >
-            <span>{SHORT_LABELS[t.id] || t.label}</span>
-            {badgeFor(t.id) > 0 && <span className="badge">{badgeFor(t.id)}</span>}
-          </button>
-        ))}
-        {(
-          <button
-            className={moreTabs.some((t) => t.id === tab) || showMoreTabs ? 'active' : ''}
+            className={moreTabs.some((t) => t.id === tab) || showMoreTabs ? 'active more-btn' : 'more-btn'}
+            aria-expanded={showMoreTabs}
+            aria-label={showMoreTabs ? 'Fechar mais funções' : 'Mais funções'}
             onClick={() => setShowMoreTabs((v) => !v)}
           >
+            <svg className="more-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+            </svg>
             <span>Mais</span>
             {moreTabs.reduce((sum, t) => sum + badgeFor(t.id), 0) > 0 && (
               <span className="badge">{moreTabs.reduce((sum, t) => sum + badgeFor(t.id), 0)}</span>
             )}
           </button>
-        )}
+        </div>
       </nav>
     </div>
   );
