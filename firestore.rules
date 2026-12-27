@@ -42,8 +42,13 @@ service cloud.firestore {
       return isAuthed() && role() in ['admin', 'caixa', 'tecnico'];
     }
     function currentEpoch() {
+      // get() devolve null quando o documento não existe e o recurso
+      // NÃO tem propriedade `exists` (só data/id/__name__): acessar
+      // counters.exists erra a avaliação e nega TODA escrita com
+      // epochOk, mesmo com a época certa (defeito achado em 27/12/2026,
+      // escrita em compatibilities negada com época 1 == geração 1).
       let counters = get(/databases/$(database)/documents/meta/counters);
-      return counters.exists && 'dataEpoch' in counters.data
+      return counters != null && 'dataEpoch' in counters.data
         ? counters.data.dataEpoch
         : 0;
     }
