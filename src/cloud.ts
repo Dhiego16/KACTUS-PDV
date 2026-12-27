@@ -60,6 +60,7 @@ import {
   META_SETTINGS_ID,
   nextCounterValue,
   OUTBOX_STORAGE_KEY,
+  restampCompatibilitiesDiff,
   parseOutbox,
   serializeOutbox,
   type CloudDocs,
@@ -309,7 +310,12 @@ export async function initCloud(opts: {
     let dropped = false;
     for (let i = outbox.length - 1; i >= 0; i--) {
       if ((outbox[i].dataEpoch ?? 0) < knownEpoch) {
-        outbox.splice(i, 1);
+        // Cadastro de compatibilidade preso com época antiga é
+        // recarimbado (conhecimento do balcão, preservado na limpeza);
+        // qualquer outro dado de geração antiga é descartado.
+        const restamped = restampCompatibilitiesDiff(outbox[i], knownEpoch);
+        if (restamped) outbox[i] = restamped;
+        else outbox.splice(i, 1);
         dropped = true;
       }
     }
@@ -375,7 +381,7 @@ export async function initCloud(opts: {
       } catch (e) {
         // Nomeia a escrita que falhou (coleção + operação) para o
         // banner/console mostrarem a causa, não só "erro".
-        noteSyncError(describeSyncError(e, `escrita em ${w.collection} (${w.kind})`));
+        noteSyncError(describeSyncError(e, `escrita em ${w.collection} (${w.kind}, época do cadastro ${d.dataEpoch ?? 0}, geração conhecida ${knownEpoch})`));
         throw e;
       }
     }
@@ -419,7 +425,39 @@ export async function initCloud(opts: {
           const at = outbox.indexOf(d);
           if (at >= 0) outbox.splice(at, 1);
           persistOutbox();
-        } catch {
+        } catch (e) {
+          // Escrita negada: pode ser época do cadastro divergente da
+          // geração real em meta/counters (aparelho com época local
+          // velha que a leitura inicial não corrigiu). Confere a
+          // geração no servidor; se divergir e o diff for só de
+          // compatibilidades, recarimba e tenta uma vez na hora.
+          let healed = false;
+          if ((e as { code?: string })?.code === 'permission-denied') {
+            try {
+              const snap = await getDocFromServer(doc(fs, 'meta', META_COUNTERS_ID));
+              const serverEpoch =
+                snap.exists() && typeof snap.data().dataEpoch === 'number'
+                  ? (snap.data().dataEpoch as number)
+                  : 0;
+              if (serverEpoch !== (d.dataEpoch ?? 0)) {
+                const restamped = restampCompatibilitiesDiff(d, serverEpoch);
+                if (restamped) {
+                  noteEpoch(serverEpoch);
+                  const at = outbox.indexOf(d);
+                  if (at >= 0) outbox[at] = restamped;
+                  persistOutbox();
+                  await applyDiff(restamped);
+                  const at2 = outbox.indexOf(restamped);
+                  if (at2 >= 0) outbox.splice(at2, 1);
+                  persistOutbox();
+                  healed = true;
+                }
+              }
+            } catch {
+              // Sem cura: o diff fica pendente e o selo mostra o detalhe.
+            }
+          }
+          if (healed) continue;
           writeFailed = true;
           for (const k of keys) blockedKeys.add(k);
           refreshStatus();
@@ -441,7 +479,14 @@ export async function initCloud(opts: {
   function pushDiff(prev: DB, next: DB): void {
     const d = diffDB(prev, next);
     if (diffIsEmpty(d)) return;
-    if ((d.dataEpoch ?? 0) < knownEpoch) return; // geração antiga: descarta
+    if ((d.dataEpoch ?? 0) < knownEpoch) {
+      const restamped = restampCompatibilitiesDiff(d, knownEpoch);
+      if (!restamped) return; // geração antiga: descarta
+      outbox.push(restamped);
+      persistOutbox();
+      void flushOutbox();
+      return;
+    }
     noteEpoch(d.dataEpoch);
     outbox.push(d);
     persistOutbox();
