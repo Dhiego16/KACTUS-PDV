@@ -51,6 +51,7 @@ function makeFakeAdmin(seed) {
     expenses: new Map(Object.entries(seed.expenses || {})),
     cashSessions: new Map(Object.entries(seed.cashSessions || {})),
     notifications: new Map(Object.entries(seed.notifications || {})),
+    compatibilities: new Map(Object.entries(seed.compatibilities || {})),
     meta: new Map(Object.entries(seed.meta || {})),
   };
   const snap = (coll, id) => {
@@ -427,6 +428,7 @@ await t('reset-data: só admin com confirmação apaga dados, zera numeração e
     expenses: { e1: { id: 'e1' } },
     cashSessions: { k1: { id: 'k1' } },
     notifications: { n1: { id: 'n1' }, n2: { id: 'n2' } },
+    compatibilities: { cp1: { id: 'cp1', kind: 'capa', models: ['Galaxy A15', 'Galaxy M15'], dataEpoch: 0 } },
     meta: {
       settings: { shopName: "Kactu's", warrantyMonths: 3 },
       counters: { nextOrderNumber: 1009, nextSaleNumber: 5006 },
@@ -452,6 +454,9 @@ await t('reset-data: só admin com confirmação apaga dados, zera numeração e
   }
   eq(r.body.deleted.notifications, 2);
   // Equipe, credenciais e configurações preservadas.
+  // Compatibilidade da loja fica, carimbada na geração nova.
+  eq(admin._db.compatibilities.size, 1);
+  eq(admin._db.compatibilities.get('cp1').dataEpoch, 1);
   eq(admin._db.users.size, 2);
   eq(admin._db.credentials.size, 2);
   eq(admin._db.meta.get('settings').shopName, "Kactu's");
