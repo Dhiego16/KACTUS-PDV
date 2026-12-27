@@ -125,6 +125,15 @@ export function createResetDataHandler(admin: AdminDeps | null) {
       deleted[name] = total;
     }
 
+    // Compatibilidades confirmadas na loja ficam (conhecimento do
+    // balcão), mas precisam migrar para a geração nova no servidor:
+    // sem o carimbo, a próxima edição seria recusada pelas regras
+    // (epochOk) e envenenaria a fila de sincronização do aparelho.
+    const compatSnap = await admin.firestore.collection('compatibilities').get();
+    for (const doc of compatSnap.docs) {
+      await admin.firestore.collection('compatibilities').doc(doc.id).update({ dataEpoch });
+    }
+
     // Conferência final: contagens zeradas na nuvem.
     const remaining: Record<string, number> = {};
     for (const name of RESET_COLLECTIONS) {

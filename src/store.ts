@@ -95,6 +95,7 @@ export function seedDB(): DB {
       { id: 'u-caixa', name: 'Atendente', role: 'caixa' },
       { id: 'u-tecnico', name: 'Técnico', role: 'tecnico' },
     ],
+    compatibilities: [],
     customers: [],
     products: [],
     orders: [],
@@ -173,6 +174,24 @@ export function normalizeDB(parsed: unknown): DB {
   });
   merged.expenses = (p.expenses || []).map((e) => ({ ...e, kind: e.kind || 'despesa' }));
   merged.notifications = p.notifications || [];
+  merged.compatibilities = (p.compatibilities || [])
+    .filter(
+      (c) =>
+        c &&
+        typeof c.id === 'string' &&
+        c.id &&
+        Array.isArray(c.models) &&
+        c.models.filter((m) => typeof m === 'string' && m.trim()).length >= 2,
+    )
+    .map((c) => ({
+      ...c,
+      models: c.models.filter((m) => typeof m === 'string' && m.trim()).map((m) => m.trim()),
+      kind: c.kind === 'pelicula' ? 'pelicula' : 'capa',
+      confidence: c.confidence === 'media' ? 'media' : 'alta',
+      note: typeof c.note === 'string' ? c.note : '',
+      source: 'loja' as const,
+      createdAt: typeof c.createdAt === 'string' ? c.createdAt : '',
+    }));
   merged.nextOrderNumber = p.nextOrderNumber || base.nextOrderNumber;
   merged.nextSaleNumber = p.nextSaleNumber || base.nextSaleNumber;
   merged.dataEpoch =

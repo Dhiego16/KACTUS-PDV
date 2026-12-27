@@ -184,8 +184,27 @@ export interface Settings {
   templates: Record<string, string>;
 }
 
+/** Grupo de modelos que compartilham a mesma capinha ou película.
+ * `source: 'base'` é a referência que vem no sistema (não fica no DB);
+ * `source: 'loja'` é cadastro manual confirmado no balcão, sincronizado
+ * na coleção `compatibilities`. Ver src/compatibility.ts. */
+export interface Compatibility {
+  id: string;
+  kind: 'capa' | 'pelicula';
+  models: string[];
+  /** alta = serve igual; media = serve com a ressalva da observação. */
+  confidence: 'alta' | 'media';
+  note: string;
+  source: 'base' | 'loja';
+  createdAt: string;
+}
+
 export interface DB {
   users: User[];
+  /** Compatibilidades confirmadas na loja (cadastro manual). A base de
+   * referência do sistema não mora aqui. Sobrevive à limpeza total:
+   * é conhecimento da loja, não registro de venda/OS. */
+  compatibilities: Compatibility[];
   customers: Customer[];
   products: Product[];
   orders: ServiceOrder[];

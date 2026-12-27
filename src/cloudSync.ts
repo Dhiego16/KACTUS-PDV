@@ -21,6 +21,7 @@ export const COLLECTIONS = [
   'expenses',
   'cashSessions',
   'notifications',
+  'compatibilities',
 ] as const;
 
 export type CollectionName = (typeof COLLECTIONS)[number];
@@ -368,7 +369,8 @@ export function applyRemoteDB(local: DB, remote: DB): DB {
 }
 
 /** DB local após a limpeza total: apaga os dados da loja e zera a
- * numeração, preservando equipe e configurações. */
+ * numeração, preservando equipe, configurações e as compatibilidades
+ * confirmadas na loja (conhecimento do balcão, não registro de venda). */
 export function clearedDB(db: DB, dataEpoch: number): DB {
   return {
     ...db,
