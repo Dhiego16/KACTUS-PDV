@@ -282,6 +282,60 @@ export function parseOutbox(raw: string | null): Diff[] {
   }
 }
 
+/**
+ * Aplica os diffs ainda pendentes na fila (outbox) por cima dos
+ * documentos vindos da nuvem, ANTES de montar o DB local.
+ *
+ * Sem isto, um snapshot remoto que chega enquanto a escrita local ainda
+ * não foi confirmada (fila atrás de um diff que falhou, escrita negada
+ * pelas regras, aparelho offline) remontava o DB sem o registro recém-
+ * salvo e apagava ele da tela e do localStorage — foi o defeito do
+ * cadastro manual de compatibilidade em 27/12/2026: salvava, mostrava
+ * "sincronizado", mas a busca já não achava e recarregar não trazia.
+ * O registro pendente continua visível até a nuvem confirmar (aí o
+ * snapshot já traz o documento e o diff sai da fila) ou até a geração
+ * mudar (diff de outra geração é ignorado aqui e descartado na fila).
+ */
+export function applyPendingDiffs(
+  docs: CloudDocs,
+  diffs: Diff[],
+  epoch?: number,
+): CloudDocs {
+  const pending = diffs.filter(
+    (d) => epoch === undefined || (d.dataEpoch ?? 0) === epoch,
+  );
+  if (pending.length === 0) return docs;
+  const collections: CloudDocs['collections'] = {};
+  for (const c of COLLECTIONS) {
+    collections[c] = { ...(docs.collections[c] || {}) };
+  }
+  let settings = docs.settings;
+  for (const d of pending) {
+    for (const u of d.upserts) {
+      if (!collections[u.collection]) collections[u.collection] = {};
+      collections[u.collection][u.id] = { ...u.data };
+    }
+    for (const p of d.patches) {
+      if (!collections[p.collection]) collections[p.collection] = {};
+      collections[p.collection][p.id] = {
+        ...(collections[p.collection][p.id] || {}),
+        ...p.data,
+      };
+    }
+    for (const s of d.stockDeltas) {
+      const prod = collections['products']?.[s.id];
+      if (prod && typeof prod.stock === 'number') {
+        collections['products'][s.id] = { ...prod, stock: prod.stock + s.delta };
+      }
+    }
+    for (const del of d.deletes) {
+      if (collections[del.collection]) delete collections[del.collection][del.id];
+    }
+    if (d.settings !== null) settings = { ...d.settings };
+  }
+  return { collections, settings, counters: docs.counters };
+}
+
 export function diffIsEmpty(d: Diff): boolean {
   return (
     d.upserts.length === 0 &&
