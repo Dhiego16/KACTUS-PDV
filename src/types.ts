@@ -38,6 +38,15 @@ export interface OrderPart {
   qty: number;
 }
 
+/** Foto do aparelho na entrada da OS, comprimida no aparelho e
+ * guardada dentro do documento da OS (ver src/photo.ts). Só a equipe
+ * logada vê: nunca na consulta pública nem no WhatsApp automático. */
+export interface OrderPhoto {
+  id: string;
+  dataUrl: string;
+  createdAt: string;
+}
+
 export interface ServiceOrder {
   id: string;
   number: number;
@@ -68,6 +77,8 @@ export interface ServiceOrder {
   createdAt: string;
   /** Data em que a OS foi entregue ao cliente (ISO, '' enquanto não entregue). */
   deliveredAt: string;
+  /** Fotos do aparelho na entrada (máx. 4, comprimidas). Ausente em OS antiga. */
+  photos?: OrderPhoto[];
 }
 
 export interface Customer {
@@ -78,6 +89,9 @@ export interface Customer {
    * Sai só na OS A4 impressa; nunca na consulta pública/WhatsApp. */
   cpf?: string;
   createdAt: string;
+  /** Última vez que a loja chamou o cliente que sumiu (ISO). Sai da
+   * lista de retorno por 90 dias. Ver src/dormant.ts. */
+  lastContactedAt?: string;
 }
 
 export interface Product {
