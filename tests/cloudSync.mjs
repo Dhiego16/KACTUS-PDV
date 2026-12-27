@@ -334,7 +334,7 @@ t('diffToWrites: set para novo, update para patch, increment para estoque', () =
   assert.equal(byKind('set')[0].id, 'c9');
   assert.equal(byKind('update').length, 1);
   assert.equal(byKind('update')[0].id, 'o1');
-  assert.deepEqual(byKind('update')[0].data, { status: 'Pronto' });
+  assert.deepEqual(byKind('update')[0].data, { status: 'Pronto', dataEpoch: 0 }); // patch carrega a geração (epochOk)
   assert.equal(byKind('increment').length, 1);
   assert.equal(byKind('increment')[0].id, 'p1');
   assert.equal(byKind('increment')[0].field, 'stock');
@@ -440,6 +440,54 @@ t('limpeza: diff e documentos carregam a geração dos dados', () => {
   // Fila antiga sem geração parseia como geração 0 (descartável).
   const old = cloud.parseOutbox(JSON.stringify({ v: 1, diffs: [{ upserts: [], deletes: [] }] }));
   assert.equal(old[0].dataEpoch, 0);
+});
+
+// 23. Erro de sincronização nomeia coleção/operação e código; documento
+// com undefined não sobe (o Firestore rejeitaria e travaria a fila).
+t('diagnóstico: detalhe do erro e remoção de undefined', () => {
+  assert.equal(
+    cloud.describeSyncError({ code: 'permission-denied' }, 'leitura de compatibilities'),
+    'leitura de compatibilities: permission-denied',
+  );
+  assert.equal(
+    cloud.describeSyncError({ code: 'permission-denied' }, 'escrita em compatibilities (set)'),
+    'escrita em compatibilities (set): permission-denied',
+  );
+  assert.deepEqual(
+    cloud.stripUndefined({ a: 1, b: undefined, c: { d: undefined, e: 'x' }, f: [{ g: undefined, h: 2 }] }),
+    { a: 1, c: { e: 'x' }, f: [{ h: 2 }] },
+  );
+  const db = seedDB();
+  db.compatibilities.push({
+    id: 'k1', kind: 'capa', models: ['A', 'B'], confidence: 'alta',
+    note: '', source: 'loja', createdAt: '2026-12-27', extra: undefined,
+  });
+  const docs = cloud.dbToDocs(db);
+  assert.equal('extra' in docs.collections.compatibilities.k1, false);
+  assert.equal(docs.collections.compatibilities.k1.dataEpoch, 0);
+});
+
+// 24. Patch/incremento carregam a geração do diff (epochOk não depende
+// do doc da nuvem) e diffTouchedKeys nomeia os registros tocados.
+t('fila: patch com geração e registros tocados', () => {
+  const a = seedDB();
+  a.dataEpoch = 1;
+  a.compatibilities.push({
+    id: 'k1', kind: 'capa', models: ['A', 'B'], confidence: 'alta',
+    note: '', source: 'loja', createdAt: '2026-12-27',
+  });
+  a.products.push({ id: 'p1', name: 'Capa', stock: 5 });
+  const b = structuredClone(a);
+  b.compatibilities[0].note = 'ressalva';
+  b.products[0].stock = 4;
+  const d = cloud.diffDB(a, b);
+  const writes = cloud.diffToWrites(d);
+  const patch = writes.find((w) => w.kind === 'update');
+  assert.equal(patch.collection, 'compatibilities');
+  assert.equal(patch.data.dataEpoch, 1);
+  const inc = writes.find((w) => w.kind === 'increment');
+  assert.equal(inc.dataEpoch, 1);
+  assert.deepEqual(cloud.diffTouchedKeys(d).sort(), ['compatibilities/k1', 'products/p1']);
 });
 
 console.log(`OK — ${n} grupos de asserções passaram.`);
