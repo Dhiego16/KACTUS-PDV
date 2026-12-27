@@ -47,6 +47,44 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * Remove campos `undefined` (recursivo) antes de enviar ao Firestore:
+ * o SDK rejeita documento com undefined (invalid-argument) e um diff
+ * assim travaria a fila inteira para sempre, bloqueando todas as
+ * sincronizações seguintes atrás dele.
+ */
+export function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((v) => stripUndefined(v)) as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = stripUndefined(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+/**
+ * Detalhe legível de um erro de sincronização, para o banner mostrar
+ * ONDE falhou (coleção/operação + código do Firestore). Sem isto, o
+ * selo só dizia "erro de sincronização" e não dava para distinguir
+ * regra negando uma coleção de fila travada ou rede caindo.
+ */
+export function describeSyncError(err: unknown, context: string): string {
+  const code = (err as { code?: unknown })?.code;
+  const message = (err as { message?: unknown })?.message;
+  const detail =
+    typeof code === 'string' && code
+      ? code
+      : typeof message === 'string' && message
+        ? message.slice(0, 120)
+        : 'erro desconhecido';
+  return `${context}: ${detail}`;
+}
+
 /** Converte o DB local no formato de documentos da nuvem. */
 export function dbToDocs(db: DB): CloudDocs {
   const docs = emptyCloudDocs();
@@ -57,15 +95,18 @@ export function dbToDocs(db: DB): CloudDocs {
       // traga o campo, ele é retirado aqui antes do upload.
       if (c === 'users') {
         const { pin: _pin, ...rest } = item as { pin?: string } & Record<string, unknown>;
-        docs.collections[c][item.id] = { ...rest };
+        docs.collections[c][item.id] = stripUndefined({ ...rest });
       } else {
         // Geração dos dados: escrita de aparelho com geração antiga é
         // recusada pelas regras após a limpeza total (ver firestore.rules).
-        docs.collections[c][item.id] = { ...item, dataEpoch: db.dataEpoch ?? 0 };
+        docs.collections[c][item.id] = stripUndefined({
+          ...item,
+          dataEpoch: db.dataEpoch ?? 0,
+        });
       }
     }
   }
-  docs.settings = { ...db.settings };
+  docs.settings = stripUndefined({ ...db.settings });
   docs.counters = {
     nextOrderNumber: db.nextOrderNumber,
     nextSaleNumber: db.nextSaleNumber,
@@ -221,7 +262,7 @@ export function stockOnlyDelta(
 export type DiffWrite =
   | { kind: 'set'; collection: string; id: string; data: Record<string, unknown> }
   | { kind: 'update'; collection: string; id: string; data: Record<string, unknown> }
-  | { kind: 'increment'; collection: string; id: string; field: 'stock'; delta: number }
+  | { kind: 'increment'; collection: string; id: string; field: 'stock'; delta: number; dataEpoch: number }
   | { kind: 'delete'; collection: string; id: string };
 
 export function diffToWrites(d: Diff): DiffWrite[] {
@@ -230,10 +271,19 @@ export function diffToWrites(d: Diff): DiffWrite[] {
     writes.push({ kind: 'set', collection: u.collection, id: u.id, data: u.data });
   }
   for (const p of d.patches) {
-    writes.push({ kind: 'update', collection: p.collection, id: p.id, data: p.data });
+    // Patch carrega a geração do diff: sem ela, a regra epochOk depende
+    // do dataEpoch que já está no doc da nuvem — doc legado sem época,
+    // ou recriado pelo fallback merge, seria recusado para sempre com
+    // a geração atual > 0 e travaria a fila inteira atrás dele.
+    writes.push({
+      kind: 'update',
+      collection: p.collection,
+      id: p.id,
+      data: { ...p.data, dataEpoch: d.dataEpoch ?? 0 },
+    });
   }
   for (const s of d.stockDeltas) {
-    writes.push({ kind: 'increment', collection: 'products', id: s.id, field: 'stock', delta: s.delta });
+    writes.push({ kind: 'increment', collection: 'products', id: s.id, field: 'stock', delta: s.delta, dataEpoch: d.dataEpoch ?? 0 });
   }
   for (const del of d.deletes) {
     writes.push({ kind: 'delete', collection: del.collection, id: del.id });
@@ -334,6 +384,20 @@ export function applyPendingDiffs(
     if (d.settings !== null) settings = { ...d.settings };
   }
   return { collections, settings, counters: docs.counters };
+}
+
+/** Registros que um diff toca (coleção/id; settings vira meta/settings).
+ * Usado para não enviar um diff posterior do MESMO registro enquanto um
+ * anterior está recusado na fila — create preso + delete enviado +
+ * create retentado depois ressuscitaria o registro apagado. */
+export function diffTouchedKeys(d: Diff): string[] {
+  const keys = new Set<string>();
+  for (const u of d.upserts) keys.add(`${u.collection}/${u.id}`);
+  for (const p of d.patches) keys.add(`${p.collection}/${p.id}`);
+  for (const s of d.stockDeltas) keys.add(`products/${s.id}`);
+  for (const del of d.deletes) keys.add(`${del.collection}/${del.id}`);
+  if (d.settings !== null) keys.add('meta/settings');
+  return [...keys];
 }
 
 export function diffIsEmpty(d: Diff): boolean {
