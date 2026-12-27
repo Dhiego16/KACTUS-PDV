@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { DB, OrderStatus, ServiceOrder, User } from '../types';
+import type { DB, OrderPhoto, OrderStatus, ServiceOrder, User } from '../types';
 import { ORDER_STATUSES } from '../types';
 import { brl, buildNotificationMessage, canEditDiagnosis, canSeeDevicePassword, deliveredUnpaidWarning, fmtDate, fmtDateTime, fmtExpectedDate, formatCpfCnpj, isDeliveredUnpaid, normalizeExpectedDate, orderTotal, quickExpectedDate, searchWarranty, toDatetimeLocalValue, todayISO, uid, validateOrderForm, warrantyText, whatsappLink } from '../store';
 import { reserveOrderNumber, DataEpochChangedError } from '../cloud';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import { PrintDoc, PrintPreview } from './PrintDoc';
 import { OS_PRINT_FORMAT } from '../printFormat';
+import OrderPhotos from './OrderPhotos';
 
 function statusPill(s: OrderStatus): string {
   if (s === 'Pronto') return 'pill green';
@@ -213,16 +214,16 @@ export default function Orders({
           <tbody>
             {filtered.map((o) => (
               <tr key={o.id} className="clickable" onClick={() => setSelected(o)}>
-                <td><strong>#{o.number}</strong></td>
-                <td>{customerName(o.customerId)}</td>
-                <td>{o.deviceBrand} {o.deviceModel}</td>
-                <td>{o.defect}</td>
-                <td>{techName(o.technicianId)}</td>
-                <td><span className={statusPill(o.status)}>{o.status}</span>{isDeliveredUnpaid(o) && <span className="pill red" style={{ marginLeft: 6 }}>Não paga</span>}</td>
-                <td>{fmtExpectedDate(o.expectedDate)}</td>
-                <td className="num">{brl(orderTotal(o))}</td>
-                <td>{o.paid ? 'Sim' : 'Não'}</td>
-                <td>{fmtDateTime(o.createdAt)}</td>
+                <td data-label="OS"><strong>#{o.number}</strong></td>
+                <td data-label="Cliente">{customerName(o.customerId)}</td>
+                <td data-label="Aparelho">{o.deviceBrand} {o.deviceModel}</td>
+                <td data-label="Defeito">{o.defect}</td>
+                <td data-label="Técnico">{techName(o.technicianId)}</td>
+                <td data-label="Status"><span className={statusPill(o.status)}>{o.status}</span>{isDeliveredUnpaid(o) && <span className="pill red" style={{ marginLeft: 6 }}>Não paga</span>}</td>
+                <td data-label="Previsão">{fmtExpectedDate(o.expectedDate)}</td>
+                <td data-label="Total" className="num">{brl(orderTotal(o))}</td>
+                <td data-label="Pago">{o.paid ? 'Sim' : 'Não'}</td>
+                <td data-label="Aberta">{fmtDateTime(o.createdAt)}</td>
               </tr>
             ))}
             {filtered.length === 0 && (
@@ -305,6 +306,7 @@ function OrderForm({
   const [serviceName, setServiceName] = useState('');
   const [servicePrice, setServicePrice] = useState(0);
   const [error, setError] = useState('');
+  const [photos, setPhotos] = useState<OrderPhoto[]>([]);
   // Trava contra duplo envio enquanto o número da OS é reservado na nuvem.
   const [saving, setSaving] = useState(false);
 
@@ -374,6 +376,7 @@ function OrderForm({
       internalNotes: '',
       createdAt: new Date().toISOString(),
       deliveredAt: '',
+      photos,
     };
     update((d) => { d.orders.push(order); d.nextOrderNumber = Math.max(d.nextOrderNumber + 1, number + 1); });
     setSaving(false);
@@ -433,6 +436,7 @@ function OrderForm({
             <div className="field"><label>Serviço/peça e valor fechado (opcional)</label><input value={serviceName} onChange={(e) => setServiceName(e.target.value)} placeholder="Ex.: Troca de tela — valor já com mão de obra" /></div>
             <div className="field"><label>Valor (R$)</label><input type="number" min={0} step="0.01" value={servicePrice || ''} onChange={(e) => setServicePrice(Number(e.target.value))} /></div>
           </div>
+          <OrderPhotos photos={photos} onChange={setPhotos} />
           {error && <p className="error">{error}</p>}
           <div className="actions">
             <button type="button" className="btn ghost" onClick={onClose}>Cancelar</button>
@@ -618,6 +622,13 @@ function OrderDetail({
           </div>
         </div>
         <div className="field"><label>Defeito relatado</label><textarea rows={2} value={order.defect} readOnly /></div>
+        <OrderPhotos
+          photos={order.photos || []}
+          onChange={(photos) => {
+            update((d) => { const o = d.orders.find((x) => x.id === order.id); if (o) o.photos = photos; });
+            onChanged({ ...live, photos });
+          }}
+        />
         <div className="field"><label>Senha do aparelho</label>
           {canSeeDevicePassword(user.role) ? (
             <input value={devicePassword} onChange={(e) => setDevicePassword(e.target.value)} placeholder="Senha para desbloquear o aparelho" />
@@ -634,7 +645,7 @@ function OrderDetail({
           <thead><tr><th>Peça</th><th className="num">Qtd.</th><th className="num">Preço</th><th className="num">Subtotal</th><th></th></tr></thead>
           <tbody>
             {live.parts.map((p) => (
-              <tr key={p.productId}><td>{p.name}</td><td className="num">{p.qty}</td><td className="num">{brl(p.price)}</td><td className="num">{brl(p.price * p.qty)}</td><td><button className="link-btn" onClick={() => void removePart(p.productId)}>Remover</button></td></tr>
+              <tr key={p.productId}><td data-label="Peça">{p.name}</td><td data-label="Qtd." className="num">{p.qty}</td><td data-label="Preço" className="num">{brl(p.price)}</td><td data-label="Subtotal" className="num">{brl(p.price * p.qty)}</td><td><button className="link-btn" onClick={() => void removePart(p.productId)}>Remover</button></td></tr>
             ))}
             {live.parts.length === 0 && <tr><td colSpan={5}><div className="empty">Nenhuma peça lançada.</div></td></tr>}
           </tbody>
