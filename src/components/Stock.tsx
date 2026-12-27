@@ -94,13 +94,13 @@ export default function Stock({
           <tbody>
             {filtered.map((p) => (
               <tr key={p.id}>
-                <td><strong>{p.name}</strong>{p.barcode && <div className="muted small">{p.barcode}</div>}</td>
-                <td>{p.category === 'peca' ? 'Peça' : 'Acessório'}</td>
-                <td className="num">{brl(p.cost)}</td>
-                <td className="num">{brl(p.price)}</td>
-                <td className="num">{brl(p.price - p.cost)}</td>
-                <td className="num">{p.stock <= p.minStock ? <span className="pill red">{p.stock} — baixo</span> : p.stock}</td>
-                <td className="num">{p.minStock}</td>
+                <td data-label="Produto"><strong>{p.name}</strong>{p.barcode && <div className="muted small">{p.barcode}</div>}</td>
+                <td data-label="Tipo">{p.category === 'peca' ? 'Peça' : 'Acessório'}</td>
+                <td data-label="Custo" className="num">{brl(p.cost)}</td>
+                <td data-label="Preço" className="num">{brl(p.price)}</td>
+                <td data-label="Margem" className="num">{brl(p.price - p.cost)}</td>
+                <td data-label="Estoque" className="num">{p.stock <= p.minStock ? <span className="pill red">{p.stock} — baixo</span> : p.stock}</td>
+                <td data-label="Mínimo" className="num">{p.minStock}</td>
                 <td><button className="link-btn" onClick={async () => {
                   const inUse = db.orders.some((o) => o.parts.some((x) => x.productId === p.id));
                   if (inUse) { await alertPopup(`Não dá para excluir ${p.name}: ela já foi usada numa OS. Zere o estoque se não quiser mais vender.`); return; }
