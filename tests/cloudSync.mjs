@@ -1,7 +1,7 @@
 // Testes da sincronização com o Firestore (lógica pura, sem SDK).
 // Roda com: node tests/cloudSync.mjs  (ou: npm test)
 import { buildSync } from 'esbuild';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -519,6 +519,17 @@ t('compatibilidade: época atual após limpeza e recarimbo seguro', () => {
   const misto = structuredClone(preso);
   misto.upserts.push({ collection: 'customers', id: 'c1', data: { id: 'c1', dataEpoch: 0 } });
   assert.equal(cloud.restampCompatibilitiesDiff(misto, 1), null);
+});
+
+// 26. Regras: get() devolve null sem documento e o recurso não tem
+// propriedade `exists` — counters.exists errava a avaliação de
+// currentEpoch() e negava toda escrita com epochOk (27/12/2026).
+t('regras: currentEpoch compara counters com null, sem .exists', () => {
+  const rules = readFileSync('firestore.rules', 'utf8')
+    .split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+  assert.equal(rules.includes('counters.exists'), false);
+  assert.ok(rules.includes('counters != null'));
+  assert.ok(rules.includes('match /compatibilities/{id}'));
 });
 
 console.log(`OK — ${n} grupos de asserções passaram.`);
