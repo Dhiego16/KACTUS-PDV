@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { DB } from '../types';
 import { brl, fmtDate, formatCpfCnpj, isValidCpfCnpj, orderTotal, uid, whatsappLink } from '../store';
+import { dormantCustomers, dormantMessage, type DormantCustomer } from '../dormant';
 
 export default function Customers({
   db,
@@ -20,6 +21,9 @@ export default function Customers({
   const [error, setError] = useState('');
   const [editCpf, setEditCpf] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState('');
+  const [calling, setCalling] = useState<DormantCustomer | null>(null);
+  const [callMessage, setCallMessage] = useState('');
+  const dormant = dormantCustomers(db);
 
   const filtered = db.customers.filter((c) => {
     const q = search.toLowerCase();
@@ -54,9 +58,9 @@ export default function Customers({
             <tbody>
               {filtered.map((c) => (
                 <tr key={c.id} className="clickable" onClick={() => setSelectedId(c.id)}>
-                  <td><strong>{c.name}</strong></td>
-                  <td>{c.phone}</td>
-                  <td>{db.orders.filter((o) => o.customerId === c.id).length}</td>
+                  <td data-label="Nome"><strong>{c.name}</strong></td>
+                  <td data-label="Telefone">{c.phone}</td>
+                  <td data-label="OS">{db.orders.filter((o) => o.customerId === c.id).length}</td>
                   <td><a href={whatsappLink(c.phone, '')} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>WhatsApp</a></td>
                 </tr>
               ))}
@@ -100,7 +104,7 @@ export default function Customers({
                 <thead><tr><th>OS</th><th>Aparelho</th><th>Status</th><th className="num">Total</th></tr></thead>
                 <tbody>
                   {history.map((o) => (
-                    <tr key={o.id}><td>#{o.number}</td><td>{o.deviceBrand} {o.deviceModel}</td><td>{o.status}</td><td className="num">{brl(orderTotal(o))}</td></tr>
+                    <tr key={o.id}><td data-label="OS">#{o.number}</td><td data-label="Aparelho">{o.deviceBrand} {o.deviceModel}</td><td data-label="Status">{o.status}</td><td data-label="Total" className="num">{brl(orderTotal(o))}</td></tr>
                   ))}
                 </tbody>
               </table>
@@ -110,6 +114,51 @@ export default function Customers({
           )}
         </div>
       </div>
+      <div className="panel" style={{ padding: 0 }}>
+        <div style={{ padding: '20px 22px 0' }}>
+          <h2 style={{ margin: 0 }}>Cliente que sumiu</h2>
+          <p className="muted small">Sem serviço há mais de 6 meses e sem aparelho na loja, quem sumiu há mais tempo primeiro. Chamar nunca envia sozinho: a mensagem abre editável e quem envia é você.</p>
+        </div>
+        <div className="table-wrap">
+          <table className="data">
+            <thead><tr><th>Cliente</th><th>Telefone</th><th>Último serviço/compra</th><th>Sumiu há</th><th></th></tr></thead>
+            <tbody>
+              {dormant.map((x) => (
+                <tr key={x.customer.id}>
+                  <td data-label="Cliente"><strong>{x.customer.name}</strong></td>
+                  <td data-label="Telefone">{x.customer.phone}</td>
+                  <td data-label="Último serviço">{x.lastLabel} • {fmtDate(x.lastAt)}</td>
+                  <td data-label="Sumiu há">{x.monthsAway} meses</td>
+                  <td>
+                    <button className="btn secondary" onClick={() => { setCalling(x); setCallMessage(dormantMessage(x.customer.name, db.settings.shopName)); }}>Chamar no WhatsApp</button>{' '}
+                    <button className="link-btn" onClick={() => update((d) => { const c = d.customers.find((y) => y.id === x.customer.id); if (c) c.lastContactedAt = new Date().toISOString(); })}>Já chamei</button>
+                  </td>
+                </tr>
+              ))}
+              {dormant.length === 0 && <tr><td colSpan={5}><div className="empty">Nenhum cliente sumido há mais de 6 meses.</div></td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {calling && (
+        <div className="modal-backdrop" onClick={() => setCalling(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Chamar {calling.customer.name}</h2>
+            <p className="muted small">Confira e edite a mensagem. O WhatsApp abre com ela pronta; o envio é seu.</p>
+            <div className="field"><label>Mensagem</label><textarea rows={5} value={callMessage} onChange={(e) => setCallMessage(e.target.value)} /></div>
+            <div className="actions">
+              <button type="button" className="btn ghost" onClick={() => setCalling(null)}>Cancelar</button>
+              <a
+                className="btn"
+                href={whatsappLink(calling.customer.phone, callMessage)}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setCalling(null)}
+              >Abrir WhatsApp</a>
+            </div>
+          </div>
+        </div>
+      )}
       {showForm && (
         <div className="modal-backdrop" onClick={() => setShowForm(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
