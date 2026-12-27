@@ -1,4 +1,5 @@
 import type { DB, OrderStatus, Product, Settings, User } from './types';
+import { normalizePhotos } from './photo';
 
 const KEY = 'kactus-pdv-db-v1';
 
@@ -137,6 +138,7 @@ export function normalizeDB(parsed: unknown): DB {
   merged.customers = (p.customers || []).map((c) => ({
     ...c,
     cpf: typeof c.cpf === 'string' ? c.cpf : '',
+    lastContactedAt: typeof c.lastContactedAt === 'string' ? c.lastContactedAt : '',
   }));
   merged.products = (p.products || []).map((prod) => ({
     ...prod,
@@ -150,6 +152,7 @@ export function normalizeDB(parsed: unknown): DB {
     // valor positivo de OS antiga é preservado para o total não mudar;
     // ausente/inválido vira 0.
     laborCost: typeof o.laborCost === 'number' && o.laborCost > 0 ? o.laborCost : 0,
+    photos: normalizePhotos((o as { photos?: unknown }).photos),
   }));
   merged.sales = (p.sales || []).map((s) => {
     // Migração Fase 2 (2b): orderId guardava o NÚMERO da OS como string;
@@ -217,7 +220,15 @@ export function loadDB(): DB {
 }
 
 export function saveDB(db: DB) {
-  localStorage.setItem(KEY, JSON.stringify(db));
+  try {
+    // Fotos da OS não vão para o cache local: 4 fotos por OS estourariam
+    // a cota do localStorage e travariam a sincronização inteira. Elas
+    // vivem na nuvem (e na fila offline) e voltam pelo listener.
+    const cache = { ...db, orders: db.orders.map((o) => ({ ...o, photos: [] })) };
+    localStorage.setItem(KEY, JSON.stringify(cache));
+  } catch {
+    // Cache cheio/bloqueado nunca pode travar a tela nem a sincronização.
+  }
 }
 
 export function uid(): string {
