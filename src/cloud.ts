@@ -51,6 +51,8 @@ import {
   decideMigration,
   diffDB,
   diffIsEmpty,
+  describeSyncError,
+  diffTouchedKeys,
   diffToWrites,
   docsToDb,
   emptyCloudDocs,
@@ -172,9 +174,10 @@ function loadPersistedOutbox(): Diff[] {
  */
 async function fetchAllFromServer(
   fs: Firestore,
-): Promise<{ docs: CloudDocs; failed: string[] }> {
+): Promise<{ docs: CloudDocs; failed: string[]; reasons: Record<string, string> }> {
   const docs = emptyCloudDocs();
   const failed: string[] = [];
+  const reasons: Record<string, string> = {};
   const snaps = await Promise.allSettled(
     COLLECTIONS.map((c) => getDocsFromServer(collection(fs, c))),
   );
@@ -186,6 +189,7 @@ async function fetchAllFromServer(
       }
     } else {
       failed.push(c);
+      reasons[c] = describeSyncError(snap.reason, `leitura de ${c}`);
     }
   });
   const [settingsSnap, countersSnap] = await Promise.allSettled([
@@ -198,6 +202,7 @@ async function fetchAllFromServer(
     }
   } else {
     failed.push('meta/settings');
+    reasons['meta/settings'] = describeSyncError(settingsSnap.reason, 'leitura de meta/settings');
   }
   if (countersSnap.status === 'fulfilled') {
     if (countersSnap.value.exists()) {
@@ -205,14 +210,15 @@ async function fetchAllFromServer(
     }
   } else {
     failed.push('meta/counters');
+    reasons['meta/counters'] = describeSyncError(countersSnap.reason, 'leitura de meta/counters');
   }
-  return { docs, failed };
+  return { docs, failed, reasons };
 }
 
 export async function initCloud(opts: {
   local: DB;
   onRemote: (db: DB) => void;
-  onStatus: (s: CloudStatus) => void;
+  onStatus: (s: CloudStatus, detail?: string) => void;
 }): Promise<CloudHandle | null> {
   const config = getFirebaseConfig();
   if (!config) {
@@ -256,15 +262,25 @@ export async function initCloud(opts: {
   // de outra coleção voltava o selo para "sincronizado" mesmo com o
   // cadastro preso na fila — o defeito de 27/12/2026 passou despercebido
   // por isso.
-  let syncFailed = false;
+  let writeFailed = false;
+  // Coleções cuja leitura inicial foi negada/falhou: o erro só limpa
+  // quando o listener daquela coleção voltar a entregar snapshot —
+  // antes o flush da fila limpava o selo mesmo com coleção ilegível.
+  const failedReads = new Set<string>();
+  const listenerOk = new Set<string>();
   let brokenListeners = 0;
+  let lastErrorDetail = '';
   const refreshStatus = () => {
     if (stopped) return;
-    if (syncFailed || brokenListeners > 0) {
-      opts.onStatus(navigator.onLine ? 'error' : 'offline');
+    if (writeFailed || failedReads.size > 0 || brokenListeners > 0) {
+      opts.onStatus(navigator.onLine ? 'error' : 'offline', lastErrorDetail || undefined);
     } else {
       opts.onStatus(online ? 'online' : 'offline');
     }
+  };
+  const noteSyncError = (detail: string) => {
+    lastErrorDetail = detail;
+    console.warn(`[cloud] ${detail}`);
   };
   const setOnline = (value: boolean) => {
     if (stopped) return;
@@ -298,6 +314,10 @@ export async function initCloud(opts: {
       }
     }
     if (dropped) persistOutbox();
+    if (outbox.length === 0 && writeFailed) {
+      writeFailed = false;
+      refreshStatus();
+    }
   }
   let flushing = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -323,6 +343,7 @@ export async function initCloud(opts: {
   async function applyDiff(d: Diff): Promise<void> {
     for (const w of diffToWrites(d)) {
       const ref = doc(fs, w.collection, w.id);
+      try {
       if (w.kind === 'set') {
         await setDoc(ref, { ...w.data, updatedAt: Date.now() });
       } else if (w.kind === 'update') {
@@ -339,7 +360,7 @@ export async function initCloud(opts: {
         }
       } else if (w.kind === 'increment') {
         try {
-          await updateDoc(ref, { [w.field]: increment(w.delta), updatedAt: Date.now() });
+          await updateDoc(ref, { [w.field]: increment(w.delta), dataEpoch: w.dataEpoch, updatedAt: Date.now() });
         } catch (e) {
           if ((e as { code?: string })?.code !== 'not-found') throw e;
           // Doc do produto sumiu no servidor (excluído em outro aparelho):
@@ -351,9 +372,20 @@ export async function initCloud(opts: {
       } else {
         await deleteDoc(ref);
       }
+      } catch (e) {
+        // Nomeia a escrita que falhou (coleção + operação) para o
+        // banner/console mostrarem a causa, não só "erro".
+        noteSyncError(describeSyncError(e, `escrita em ${w.collection} (${w.kind})`));
+        throw e;
+      }
     }
     if (d.settings !== null) {
-      await setDoc(doc(fs, 'meta', META_SETTINGS_ID), { ...d.settings });
+      try {
+        await setDoc(doc(fs, 'meta', META_SETTINGS_ID), { ...d.settings });
+      } catch (e) {
+        noteSyncError(describeSyncError(e, 'escrita em meta/settings'));
+        throw e;
+      }
     }
   }
 
@@ -361,30 +393,40 @@ export async function initCloud(opts: {
     if (flushing || stopped) return;
     flushing = true;
     try {
-      while (outbox.length > 0 && !stopped) {
+      // Um diff recusado (regra negando, rede caindo no meio) NÃO
+      // bloqueia a fila inteira: ele fica pendente para o retry de 10s
+      // e os diffs seguintes de OUTROS registros seguem. Só espera
+      // quem toca o mesmo registro do diff preso, para create/delete
+      // do mesmo item nunca saírem fora de ordem. O selo mostra erro
+      // enquanto houver diff preso, e o registro pendente continua
+      // visível via applyPendingDiffs no rebuild.
+      const blockedKeys = new Set<string>();
+      for (const d of [...outbox]) {
+        if (stopped) break;
+        const idx = outbox.indexOf(d);
+        if (idx < 0) continue;
         // Diff de outra geração (fila antiga envenenada) é descartado,
         // nunca retentado: as regras negariam e ele travaria a fila.
-        if ((outbox[0].dataEpoch ?? 0) !== knownEpoch) {
-          outbox.shift();
+        if ((d.dataEpoch ?? 0) !== knownEpoch) {
+          outbox.splice(idx, 1);
           persistOutbox();
           continue;
         }
-        const d = outbox[0];
+        const keys = diffTouchedKeys(d);
+        if (keys.some((k) => blockedKeys.has(k))) continue;
         try {
           await applyDiff(d);
-          outbox.shift();
+          const at = outbox.indexOf(d);
+          if (at >= 0) outbox.splice(at, 1);
           persistOutbox();
         } catch {
-          // Fila travada (regra negando, rede caindo no meio): o selo
-          // mostra erro em vez de "sincronizado", e o registro pendente
-          // continua visível via applyPendingDiffs no rebuild.
-          syncFailed = true;
+          writeFailed = true;
+          for (const k of keys) blockedKeys.add(k);
           refreshStatus();
-          break;
         }
       }
-      if (outbox.length === 0 && syncFailed) {
-        syncFailed = false;
+      if (outbox.length === 0 && writeFailed) {
+        writeFailed = false;
         refreshStatus();
       }
     } finally {
@@ -468,7 +510,8 @@ export async function initCloud(opts: {
   // reinscreve com espera crescente (5s, 15s, 30s, depois 60s) e o
   // estado visível vira 'offline' enquanto isso.
   function subscribe<T>(
-    start: (onNext: (snap: T) => void, onError: () => void) => () => void,
+    label: string,
+    start: (onNext: (snap: T) => void, onError: (e: unknown) => void) => () => void,
     onNext: (snap: T) => void,
   ): void {
     let attempt = 0;
@@ -482,11 +525,16 @@ export async function initCloud(opts: {
           if (broken) {
             broken = false;
             brokenListeners -= 1;
-            refreshStatus();
           }
+          listenerOk.add(label);
+          // Listener voltou: a leitura inicial negada daquela coleção
+          // não segura mais o selo em erro.
+          if (failedReads.delete(label)) refreshStatus();
+          else if (!broken) refreshStatus();
           onNext(snap);
         },
-        () => {
+        (e) => {
+          noteSyncError(describeSyncError(e, `leitura de ${label}`));
           if (!broken) {
             broken = true;
             brokenListeners += 1;
@@ -506,6 +554,7 @@ export async function initCloud(opts: {
   for (const c of COLLECTIONS) {
     latest[c] = {};
     subscribe<QuerySnapshot>(
+      c,
       (onNext, onError) => onSnapshot(collection(fs, c), onNext, onError),
       (snap) => {
         setOnline(!snap.metadata.fromCache);
@@ -517,6 +566,7 @@ export async function initCloud(opts: {
     );
   }
   subscribe<DocumentSnapshot>(
+    'meta/settings',
     (onNext, onError) => onSnapshot(doc(fs, 'meta', META_SETTINGS_ID), onNext, onError),
     (snap) => {
       latestSettings = snap.exists()
@@ -526,6 +576,7 @@ export async function initCloud(opts: {
     },
   );
   subscribe<DocumentSnapshot>(
+    'meta/counters',
     (onNext, onError) => onSnapshot(doc(fs, 'meta', META_COUNTERS_ID), onNext, onError),
     (snap) => {
       latestCounters = snap.exists()
@@ -540,7 +591,7 @@ export async function initCloud(opts: {
   // nuvem vazia → envia o local uma vez; nuvem com dados → nuvem vence.
   // Só depois dela os listeners passam a avisar (flag `ready`).
   try {
-    const { docs: serverDocs, failed } = await fetchAllFromServer(fs);
+    const { docs: serverDocs, failed, reasons } = await fetchAllFromServer(fs);
     noteEpoch(serverDocs.counters?.dataEpoch);
     if (failed.length > 0) {
       // Coleção ilegível (regra negando, rede parcial): preserva o que
@@ -549,8 +600,13 @@ export async function initCloud(opts: {
       const localDocs = dbToDocs(opts.local);
       for (const c of failed) {
         if (localDocs.collections[c]) latest[c] = { ...localDocs.collections[c] };
+        // Se o listener daquela coleção já entregou snapshot, a
+        // leitura inicial falhou por rede parcial e já se recuperou:
+        // não segurar o selo em erro por ela.
+        if (!listenerOk.has(c)) failedReads.add(c);
+        if (reasons[c]) noteSyncError(reasons[c]);
       }
-      syncFailed = true;
+      refreshStatus();
     }
     if (!stopped) {
       if (failed.length === 0 && decideMigration(cloudIsEmpty(serverDocs)) === 'upload') {
