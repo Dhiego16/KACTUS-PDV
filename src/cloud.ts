@@ -44,6 +44,7 @@ import {
 } from 'firebase/firestore';
 import type { DB } from './types';
 import {
+  applyPendingDiffs,
   cloudIsEmpty,
   COLLECTIONS,
   dbToDocs,
@@ -162,21 +163,50 @@ function loadPersistedOutbox(): Diff[] {
   }
 }
 
-async function fetchAllFromServer(fs: Firestore): Promise<CloudDocs> {
+/**
+ * Leitura autoritativa inicial, resiliente por coleção: uma coleção
+ * negada pelas regras (ex.: coleção nova antes de publicar a regra) não
+ * pode derrubar a sincronização inteira nem fazer o app tratar a nuvem
+ * como vazia. Coleções que falharam voltam em `failed` para o chamador
+ * preservar o que já tem localmente e mostrar erro, em vez de apagar.
+ */
+async function fetchAllFromServer(
+  fs: Firestore,
+): Promise<{ docs: CloudDocs; failed: string[] }> {
   const docs = emptyCloudDocs();
-  const snaps = await Promise.all(
+  const failed: string[] = [];
+  const snaps = await Promise.allSettled(
     COLLECTIONS.map((c) => getDocsFromServer(collection(fs, c))),
   );
   COLLECTIONS.forEach((c, i) => {
-    for (const d of snaps[i].docs) {
-      docs.collections[c][d.id] = d.data() as Record<string, unknown>;
+    const snap = snaps[i];
+    if (snap.status === 'fulfilled') {
+      for (const d of snap.value.docs) {
+        docs.collections[c][d.id] = d.data() as Record<string, unknown>;
+      }
+    } else {
+      failed.push(c);
     }
   });
-  const settingsSnap = await getDocFromServer(doc(fs, 'meta', META_SETTINGS_ID));
-  if (settingsSnap.exists()) docs.settings = settingsSnap.data() as Record<string, unknown>;
-  const countersSnap = await getDocFromServer(doc(fs, 'meta', META_COUNTERS_ID));
-  if (countersSnap.exists()) docs.counters = countersSnap.data() as Record<string, unknown>;
-  return docs;
+  const [settingsSnap, countersSnap] = await Promise.allSettled([
+    getDocFromServer(doc(fs, 'meta', META_SETTINGS_ID)),
+    getDocFromServer(doc(fs, 'meta', META_COUNTERS_ID)),
+  ]);
+  if (settingsSnap.status === 'fulfilled') {
+    if (settingsSnap.value.exists()) {
+      docs.settings = settingsSnap.value.data() as Record<string, unknown>;
+    }
+  } else {
+    failed.push('meta/settings');
+  }
+  if (countersSnap.status === 'fulfilled') {
+    if (countersSnap.value.exists()) {
+      docs.counters = countersSnap.value.data() as Record<string, unknown>;
+    }
+  } else {
+    failed.push('meta/counters');
+  }
+  return { docs, failed };
 }
 
 export async function initCloud(opts: {
@@ -220,12 +250,26 @@ export async function initCloud(opts: {
 
   let stopped = false;
   let online = false;
+  // Escrita pendente que a nuvem recusou/falhou e listener caído NÃO são
+  // "sincronizado": enquanto houver um dos dois, o estado visível é erro
+  // (online) ou sem internet (offline), nunca 'online'. Antes, snapshot
+  // de outra coleção voltava o selo para "sincronizado" mesmo com o
+  // cadastro preso na fila — o defeito de 27/12/2026 passou despercebido
+  // por isso.
+  let syncFailed = false;
+  let brokenListeners = 0;
+  const refreshStatus = () => {
+    if (stopped) return;
+    if (syncFailed || brokenListeners > 0) {
+      opts.onStatus(navigator.onLine ? 'error' : 'offline');
+    } else {
+      opts.onStatus(online ? 'online' : 'offline');
+    }
+  };
   const setOnline = (value: boolean) => {
     if (stopped) return;
-    if (value !== online) {
-      online = value;
-      opts.onStatus(value ? 'online' : 'offline');
-    }
+    online = value;
+    refreshStatus();
   };
 
   // Fila de diffs que falharam (ex.: sem internet): tenta de novo sozinha.
@@ -331,8 +375,17 @@ export async function initCloud(opts: {
           outbox.shift();
           persistOutbox();
         } catch {
+          // Fila travada (regra negando, rede caindo no meio): o selo
+          // mostra erro em vez de "sincronizado", e o registro pendente
+          // continua visível via applyPendingDiffs no rebuild.
+          syncFailed = true;
+          refreshStatus();
           break;
         }
+      }
+      if (outbox.length === 0 && syncFailed) {
+        syncFailed = false;
+        refreshStatus();
       }
     } finally {
       flushing = false;
@@ -402,7 +455,10 @@ export async function initCloud(opts: {
       counters: latestCounters,
     };
     for (const c of COLLECTIONS) docs.collections[c] = latest[c] || {};
-    opts.onRemote(docsToDb(docs));
+    // Mudança local ainda não confirmada pela nuvem entra por cima do
+    // snapshot: sem isto, snapshot de outra coleção apagava o registro
+    // recém-salvo da tela e do localStorage (defeito de 27/12/2026).
+    opts.onRemote(docsToDb(applyPendingDiffs(docs, outbox, knownEpoch)));
   };
   const unsubs: (() => void)[] = [];
   const listenerTimers: ReturnType<typeof setTimeout>[] = [];
@@ -416,15 +472,25 @@ export async function initCloud(opts: {
     onNext: (snap: T) => void,
   ): void {
     let attempt = 0;
+    let broken = false;
     let unsub: (() => void) | null = null;
     const go = () => {
       if (stopped) return;
       unsub = start(
         (snap) => {
           attempt = 0;
+          if (broken) {
+            broken = false;
+            brokenListeners -= 1;
+            refreshStatus();
+          }
           onNext(snap);
         },
         () => {
+          if (!broken) {
+            broken = true;
+            brokenListeners += 1;
+          }
           setOnline(false);
           if (stopped) return;
           const delays = [5000, 15000, 30000, 60000];
@@ -474,10 +540,20 @@ export async function initCloud(opts: {
   // nuvem vazia → envia o local uma vez; nuvem com dados → nuvem vence.
   // Só depois dela os listeners passam a avisar (flag `ready`).
   try {
-    const serverDocs = await fetchAllFromServer(fs);
+    const { docs: serverDocs, failed } = await fetchAllFromServer(fs);
     noteEpoch(serverDocs.counters?.dataEpoch);
+    if (failed.length > 0) {
+      // Coleção ilegível (regra negando, rede parcial): preserva o que
+      // este aparelho já tem dela em vez de tratar como vazia e apagar
+      // no primeiro rebuild, e mostra erro no selo.
+      const localDocs = dbToDocs(opts.local);
+      for (const c of failed) {
+        if (localDocs.collections[c]) latest[c] = { ...localDocs.collections[c] };
+      }
+      syncFailed = true;
+    }
     if (!stopped) {
-      if (decideMigration(cloudIsEmpty(serverDocs)) === 'upload') {
+      if (failed.length === 0 && decideMigration(cloudIsEmpty(serverDocs)) === 'upload') {
         const all = dbToDocs(opts.local);
         for (const c of COLLECTIONS) {
           for (const [id, data] of Object.entries(all.collections[c])) {
@@ -520,9 +596,16 @@ export async function initCloud(opts: {
           }
         }
       } else {
-        opts.onRemote(docsToDb(serverDocs));
+        // Fila persistida (cadastro feito antes de recarregar) entra por
+        // cima da leitura do servidor: recarregar não apaga o que ainda
+        // não foi confirmado pela nuvem.
+        const withPending = applyPendingDiffs(serverDocs, outbox, knownEpoch);
+        for (const c of failed) {
+          if (latest[c]) withPending.collections[c] = { ...latest[c] };
+        }
+        opts.onRemote(docsToDb(withPending));
       }
-      setOnline(true);
+      setOnline(failed.length === 0);
     }
   } catch {
     // Sem rede na primeira leitura: os listeners (cache local) assumem;
