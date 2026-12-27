@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { Compatibility as CompatEntry, DB, User } from '../types';
 import { brl, canSeeProduct, uid } from '../store';
 import { confirmPopup } from '../popupQueue';
+import { getIdToken } from '../cloud';
 import {
   BASE_COMPATIBILITIES,
   COMPAT_KIND_LABEL,
@@ -19,6 +20,50 @@ interface Candidate {
   source: string;
   url: string;
   excerpt: string;
+}
+
+interface AiCandidate {
+  model: string;
+  kind: CompatKind;
+  confidence: 'alta' | 'media' | 'baixa';
+  note: string;
+}
+
+const AI_CONFIDENCE_LABEL: Record<AiCandidate['confidence'], string> = {
+  alta: 'IA: provável serve igual',
+  media: 'IA: provável com ressalva',
+  baixa: 'IA: incerto, conferir',
+};
+
+/** Pesquisa com Gemini pelo servidor do PDV (chave só no servidor).
+ * Devolve null quando a IA não está disponível (sem chave, cota, erro
+ * ou demora) — aí a tela cai para a pesquisa pública atual. */
+async function researchWithAi(model: string): Promise<AiCandidate[] | null> {
+  const idToken = await getIdToken().catch(() => null);
+  if (!idToken) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch('/api/compatibility-ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+      body: JSON.stringify({ model, kind: 'ambos' }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      available?: boolean;
+      candidates?: AiCandidate[];
+    } | null;
+    if (!data?.available || !Array.isArray(data.candidates)) return null;
+    return data.candidates.filter(
+      (c) => c && typeof c.model === 'string' && (c.kind === 'capa' || c.kind === 'pelicula'),
+    );
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Pesquisa automática gratuita em fonte pública (DuckDuckGo/Wikipedia,
@@ -87,6 +132,7 @@ export default function Compatibility({
   const [formNote, setFormNote] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
+  const [aiCandidates, setAiCandidates] = useState<AiCandidate[] | null>(null);
   const [researching, setResearching] = useState(false);
   const [researchError, setResearchError] = useState('');
   const researchSeq = useRef(0);
@@ -104,6 +150,7 @@ export default function Compatibility({
     setSelected(model);
     setQuery(model);
     setCandidates(null);
+    setAiCandidates(null);
     setResearchError('');
   }
 
@@ -114,7 +161,17 @@ export default function Compatibility({
     setResearching(true);
     setResearchError('');
     setCandidates(null);
+    setAiCandidates(null);
     try {
+      // Primeiro a IA (Gemini pelo servidor); sem chave/cota/erro,
+      // cai automaticamente para a pesquisa pública atual.
+      const ai = await researchWithAi(model);
+      if (researchSeq.current !== seq) return;
+      if (ai && ai.length > 0) {
+        setAiCandidates(ai);
+        setCandidates([]);
+        return;
+      }
       const found = await researchCandidates(model);
       if (researchSeq.current === seq) setCandidates(found);
     } catch {
@@ -126,11 +183,11 @@ export default function Compatibility({
     }
   }
 
-  function openForm(kind: CompatKind, models: string) {
+  function openForm(kind: CompatKind, models: string, note = '', confidence: 'alta' | 'media' = 'alta') {
     setFormKind(kind);
     setFormModels(models);
-    setFormConfidence('alta');
-    setFormNote('');
+    setFormConfidence(confidence);
+    setFormNote(note);
     setEditingId(null);
     setShowForm(true);
   }
@@ -200,7 +257,7 @@ export default function Compatibility({
             type="search"
             placeholder="Modelo do cliente… ex.: Galaxy A15, Moto G84, iPhone 13"
             value={query}
-            onChange={(e) => { setQuery(e.target.value); setSelected(''); setCandidates(null); setResearchError(''); researchSeq.current += 1; setResearching(false); }}
+            onChange={(e) => { setQuery(e.target.value); setSelected(''); setCandidates(null); setAiCandidates(null); setResearchError(''); researchSeq.current += 1; setResearching(false); }}
             style={{ flex: 1, minWidth: 240 }}
             autoFocus
           />
@@ -293,15 +350,49 @@ export default function Compatibility({
         </div>
       )}
 
-      {(candidates !== null || researchError) && (
+      {(candidates !== null || aiCandidates !== null || researchError) && (
         <div className="panel">
           <h2>Pesquisa automática — {searchModel}</h2>
-          <p className="muted">
-            Candidatos de fonte pública, <strong>para confirmar na loja</strong> antes de vender.
-            Nada aqui é compatibilidade garantida: teste no aparelho e, se servir, salve na base.
-          </p>
+          {aiCandidates !== null && aiCandidates.length > 0 ? (
+            <>
+              <p className="muted">
+                <strong>Sugestões de IA (Gemini), para confirmar na loja</strong> antes de vender.
+                Nada aqui é compatibilidade garantida: teste no aparelho e, se servir, salve na base.
+              </p>
+              {(['capa', 'pelicula'] as CompatKind[]).map((kind) => {
+                const list = aiCandidates.filter((c) => c.kind === kind);
+                if (!list.length) return null;
+                return (
+                  <div key={kind} style={{ marginBottom: 12 }}>
+                    <h3 style={{ margin: '8px 0' }}>{COMPAT_KIND_LABEL[kind]}</h3>
+                    {list.map((c) => (
+                      <div key={`${kind}-${c.model}`} style={{ marginBottom: 10 }}>
+                        <strong>{c.model}</strong>{' '}
+                        <span className={c.confidence === 'alta' ? 'pill green' : 'pill amber'}>
+                          {AI_CONFIDENCE_LABEL[c.confidence]}
+                        </span>{' '}
+                        <span className="pill amber">Confirmar na loja</span>
+                        {c.note && <p className="muted small" style={{ margin: '4px 0' }}>{c.note}</p>}
+                        <button
+                          className="btn ghost"
+                          onClick={() => openForm(kind, `${searchModel}, ${c.model}`, c.note, c.confidence === 'alta' ? 'alta' : 'media')}
+                        >
+                          Testei e serve — cadastrar {COMPAT_KIND_LABEL[kind].toLowerCase()}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </>
+          ) : (
+            <p className="muted">
+              Candidatos de fonte pública, <strong>para confirmar na loja</strong> antes de vender.
+              Nada aqui é compatibilidade garantida: teste no aparelho e, se servir, salve na base.
+            </p>
+          )}
           {researchError && <p className="error">{researchError}</p>}
-          {candidates !== null && candidates.length === 0 && !researchError && (
+          {candidates !== null && candidates.length === 0 && !researchError && !(aiCandidates && aiCandidates.length > 0) && (
             <p className="muted">A fonte pública não trouxe versão equivalente deste modelo. Use as buscas prontas abaixo.</p>
           )}
           {candidates?.map((c) => (
