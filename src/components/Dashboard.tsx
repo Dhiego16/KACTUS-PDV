@@ -198,12 +198,12 @@ export default function Dashboard({
           <tbody>
             {[...db.sales].reverse().slice(0, 15).map((s) => (
               <tr key={s.id}>
-                <td><strong>#{s.number}</strong></td>
-                <td>{s.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}</td>
-                <td>{s.paymentMethod}</td>
-                <td>{s.cashier}</td>
-                <td>{fmtDateTime(s.createdAt)}</td>
-                <td className="num">{brl(s.total)}</td>
+                <td data-label="Venda"><strong>#{s.number}</strong></td>
+                <td data-label="Itens">{s.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}</td>
+                <td data-label="Pagamento">{s.paymentMethod}</td>
+                <td data-label="Atendente">{s.cashier}</td>
+                <td data-label="Data">{fmtDateTime(s.createdAt)}</td>
+                <td data-label="Total" className="num">{brl(s.total)}</td>
                 <td><button className="link-btn" onClick={() => setPrintSale(s)}>Reimprimir</button></td>
               </tr>
             ))}
@@ -220,7 +220,7 @@ export default function Dashboard({
           <thead><tr><th>Descrição</th><th>Tipo</th><th>Data</th><th className="num">Valor</th></tr></thead>
           <tbody>
             {[...db.expenses].reverse().slice(0, 10).map((e) => (
-              <tr key={e.id}><td>{e.description}</td><td>{e.kind === 'sangria' ? 'Sangria' : e.kind === 'suprimento' ? 'Suprimento' : 'Despesa'}</td><td>{fmtDateTime(e.createdAt)}</td><td className="num">{brl(e.amount)}</td></tr>
+              <tr key={e.id}><td data-label="Descrição">{e.description}</td><td data-label="Tipo">{e.kind === 'sangria' ? 'Sangria' : e.kind === 'suprimento' ? 'Suprimento' : 'Despesa'}</td><td data-label="Data">{fmtDateTime(e.createdAt)}</td><td data-label="Valor" className="num">{brl(e.amount)}</td></tr>
             ))}
             {db.expenses.length === 0 && <tr><td colSpan={4}><div className="empty">Nenhuma saída registrada.</div></td></tr>}
           </tbody>
