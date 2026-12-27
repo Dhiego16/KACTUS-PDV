@@ -23,6 +23,20 @@ import {
 
 type Tab = AppTab;
 
+/** Rótulos curtos da barrinha inferior do celular (liquid glass). */
+const SHORT_LABELS: Partial<Record<Tab, string>> = {
+  dashboard: 'Painel',
+  orders: 'OS',
+  pos: 'PDV',
+  cash: 'Caixa',
+  stock: 'Estoque',
+  customers: 'Clientes',
+  compat: 'Capas',
+  notices: 'Avisos',
+};
+/** Abas principais da barrinha; o restante vai para o “Mais”. */
+const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'compat', 'customers', 'stock', 'notices'];
+
 const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'dashboard', label: 'Painel do dono', roles: ['admin'] },
   { id: 'orders', label: 'Ordens de serviço', roles: ['admin', 'caixa', 'tecnico'] },
@@ -49,6 +63,7 @@ export default function App() {
   const [loggingIn, setLoggingIn] = useState(false);
   // Cliente pré-selecionado para a próxima OS (botão "Nova OS" em Clientes)
   const [newOrderCustomerId, setNewOrderCustomerId] = useState<string | null>(null);
+  const [showMoreTabs, setShowMoreTabs] = useState(false);
 
   // Nuvem (Firestore): só inicia DEPOIS do login, com o usuário já
   // autenticado via custom token (POST /api/login). Antes do login, a
@@ -258,6 +273,19 @@ export default function App() {
   }
 
   const visibleTabs = TABS.filter((t) => t.roles.includes(user.role));
+  // Barrinha inferior do celular: 4 abas principais + “Mais” com o
+  // restante (nenhuma função escondida). No PC ela nem aparece.
+  const bottomTabs = BOTTOM_PRIORITY
+    .map((id) => visibleTabs.find((t) => t.id === id))
+    .filter((t): t is (typeof TABS)[number] => Boolean(t));
+  const mainBottomTabs = bottomTabs.slice(0, 4);
+  const moreTabs = bottomTabs.slice(4);
+  const badgeFor = (id: Tab) =>
+    id === 'notices'
+      ? db.notifications.filter((n) => n.status === 'pendente').length
+      : id === 'stock'
+        ? db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length
+        : 0;
 
   return (
     <div className="shell">
@@ -317,6 +345,49 @@ export default function App() {
         {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
         </Suspense>
       </main>
+      {showMoreTabs && (
+        <div className="more-sheet-backdrop" onClick={() => setShowMoreTabs(false)}>
+          <div className="more-sheet" onClick={(e) => e.stopPropagation()}>
+            {moreTabs.map((t) => (
+              <button
+                key={t.id}
+                className={tab === t.id ? 'active' : ''}
+                onClick={() => { setTab(t.id); setShowMoreTabs(false); }}
+              >
+                {t.label}
+                {badgeFor(t.id) > 0 && <span className="badge">{badgeFor(t.id)}</span>}
+              </button>
+            ))}
+            <p className="small" style={{ color: '#bfdbfe', margin: '8px 16px 0' }}>
+              Nuvem: {cloudStatus === 'online' ? 'sincronizado' : cloudStatus === 'offline' ? 'sem internet — salvando local' : cloudStatus === 'connecting' ? 'conectando…' : cloudStatus === 'error' ? 'erro de sincronização' : 'desligada'}
+            </p>
+            <button onClick={logout}>Sair</button>
+          </div>
+        </div>
+      )}
+      <nav className="bottom-nav" aria-label="Navegação principal">
+        {mainBottomTabs.map((t) => (
+          <button
+            key={t.id}
+            className={tab === t.id ? 'active' : ''}
+            onClick={() => { setTab(t.id); setShowMoreTabs(false); }}
+          >
+            <span>{SHORT_LABELS[t.id] || t.label}</span>
+            {badgeFor(t.id) > 0 && <span className="badge">{badgeFor(t.id)}</span>}
+          </button>
+        ))}
+        {(
+          <button
+            className={moreTabs.some((t) => t.id === tab) || showMoreTabs ? 'active' : ''}
+            onClick={() => setShowMoreTabs((v) => !v)}
+          >
+            <span>Mais</span>
+            {moreTabs.reduce((sum, t) => sum + badgeFor(t.id), 0) > 0 && (
+              <span className="badge">{moreTabs.reduce((sum, t) => sum + badgeFor(t.id), 0)}</span>
+            )}
+          </button>
+        )}
+      </nav>
     </div>
   );
 }
