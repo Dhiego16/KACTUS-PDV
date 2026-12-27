@@ -39,6 +39,7 @@ export default function App() {
   const dbRef = useRef(db);
   const cloudRef = useRef<CloudHandle | null>(null);
   const [cloudStatus, setCloudStatus] = useState<CloudStatus>('off');
+  const [cloudDetail, setCloudDetail] = useState('');
   const [user, setUser] = useState<User | null>(null);
   const [tab, setTab] = useState<Tab>('dashboard');
   const [showLookup, setShowLookup] = useState(false);
@@ -72,7 +73,7 @@ export default function App() {
           saveDB(merged);
         }
       },
-      onStatus: (s) => setCloudStatus(s),
+      onStatus: (s, detail) => { setCloudStatus(s); setCloudDetail(detail || ''); },
     });
     cloudRef.current = handle;
     if (!handle) {
@@ -297,6 +298,7 @@ export default function App() {
         {(cloudStatus === 'error' || cloudStatus === 'off') && (
           <div className="notice" style={{ marginBottom: 12 }}>
             <strong>Sincronização com problema neste aparelho.</strong> As mudanças ficam salvas aqui e a conexão tenta de novo sozinha — se não voltar em alguns minutos, feche e abra o sistema de novo.
+            {cloudDetail && <div className="small" style={{ marginTop: 4 }}>Detalhe: {cloudDetail}</div>}
           </div>
         )}
         {cloudStatus === 'offline' && (
