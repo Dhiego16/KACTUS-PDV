@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DB, User } from './types';
 import { loadDB, roleLabel, saveDB, canSeeProduct } from './store';
 import { applyRemoteDB, deepEqual } from './cloudSync';
-import { initCloud, loginWithCustomToken, signOutCloud, type CloudHandle, type CloudStatus } from './cloud';
+import type { CloudHandle, CloudStatus } from './cloud';
 import { LOGO_DATA_URI } from './logo';
-import Orders from './components/Orders';
-import Pos from './components/Pos';
-import Stock from './components/Stock';
-import Customers from './components/Customers';
-import Dashboard from './components/Dashboard';
-import CashRegister from './components/CashRegister';
-import Notifications from './components/Notifications';
+const Orders = lazy(() => import('./components/Orders'));
+const Pos = lazy(() => import('./components/Pos'));
+const Stock = lazy(() => import('./components/Stock'));
+const Customers = lazy(() => import('./components/Customers'));
+const Dashboard = lazy(() => import('./components/Dashboard'));
+const CashRegister = lazy(() => import('./components/CashRegister'));
+const Notifications = lazy(() => import('./components/Notifications'));
 import StatusLookup from './components/StatusLookup';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
@@ -58,6 +58,7 @@ export default function App() {
   async function startCloud(attempt = 0) {
     cloudRef.current?.stop();
     cloudRef.current = null;
+    const { initCloud } = await import('./cloud');
     const handle = await initCloud({
       local: dbRef.current,
       onRemote: (remote) => {
@@ -182,6 +183,7 @@ export default function App() {
         );
         return;
       }
+      const { loginWithCustomToken } = await import('./cloud');
       await loginWithCustomToken(data.token);
       setUser(data.user);
       // Tela inicial por função: atendente no PDV, técnico nas OS,
@@ -203,7 +205,7 @@ export default function App() {
     cloudRef.current?.stop();
     cloudRef.current = null;
     setCloudStatus('off');
-    void signOutCloud();
+    void import('./cloud').then((m) => m.signOutCloud());
     setUser(null);
     setUsername('');
     setPin('');
@@ -300,6 +302,7 @@ export default function App() {
             <strong>Sem internet neste aparelho.</strong> Salvando local; quando a conexão voltar, sincroniza sozinho com os outros aparelhos.
           </div>
         )}
+        <Suspense fallback={null}>
         {tab === 'dashboard' && <Dashboard db={db} update={update} />}
         {tab === 'orders' && <Orders db={db} update={update} user={user} prefillCustomerId={newOrderCustomerId} onPrefillConsumed={() => setNewOrderCustomerId(null)} />}
         {tab === 'pos' && <Pos db={db} update={update} user={user} />}
@@ -307,6 +310,7 @@ export default function App() {
         {tab === 'stock' && <Stock db={db} update={update} user={user} />}
         {tab === 'customers' && <Customers db={db} update={update} onNewOrder={(id) => { setNewOrderCustomerId(id); setTab('orders'); }} />}
         {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
+        </Suspense>
       </main>
     </div>
   );
