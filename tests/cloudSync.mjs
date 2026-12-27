@@ -490,4 +490,35 @@ t('fila: patch com geração e registros tocados', () => {
   assert.deepEqual(cloud.diffTouchedKeys(d).sort(), ['compatibilities/k1', 'products/p1']);
 });
 
+
+// 25. Cadastro novo após a limpeza total (geração > 0) nasce com a época
+// atual no documento e no diff — epochOk aceita. Cadastro preso com
+// época antiga só de compatibilidades é recarimbado; diff misto não.
+t('compatibilidade: época atual após limpeza e recarimbo seguro', () => {
+  const a = seedDB();
+  a.dataEpoch = 1;
+  const b = structuredClone(a);
+  b.compatibilities.push({
+    id: 'k2', kind: 'capa', models: ['Galaxy A15', 'Galaxy M15'],
+    confidence: 'alta', note: '', source: 'loja', createdAt: '2026-12-27',
+  });
+  const d = cloud.diffDB(a, b);
+  assert.equal(d.dataEpoch, 1);
+  const writes = cloud.diffToWrites(d);
+  assert.equal(writes[0].kind, 'set');
+  assert.equal(writes[0].collection, 'compatibilities');
+  assert.equal(writes[0].data.dataEpoch, 1);
+
+  const preso = structuredClone(d);
+  preso.dataEpoch = 0;
+  preso.upserts[0].data.dataEpoch = 0;
+  const curado = cloud.restampCompatibilitiesDiff(preso, 1);
+  assert.equal(curado.dataEpoch, 1);
+  assert.equal(curado.upserts[0].data.dataEpoch, 1);
+
+  const misto = structuredClone(preso);
+  misto.upserts.push({ collection: 'customers', id: 'c1', data: { id: 'c1', dataEpoch: 0 } });
+  assert.equal(cloud.restampCompatibilitiesDiff(misto, 1), null);
+});
+
 console.log(`OK — ${n} grupos de asserções passaram.`);
