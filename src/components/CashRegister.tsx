@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { DB, User } from '../types';
 import { brl, cashSalesTotal, expectedCashBalance, fmtDateTime, nonCashSalesTotal, todayISO, uid } from '../store';
 import { alertPopup, confirmPopup } from '../popupQueue';
+import DayClose from './DayClose';
 
 export default function CashRegister({
   db,
@@ -91,6 +92,8 @@ export default function CashRegister({
       <h1>Caixa</h1>
       <p className="subtitle">Abertura e fechamento do caixa do dia, sangria e suprimento. O saldo esperado conta só o dinheiro da gaveta (abertura + vendas em dinheiro + suprimento − despesas − sangrias); Pix e cartão aparecem separados e não entram no esperado.</p>
 
+      <DayClose db={db} />
+
       {!openSession && (
         <div className="panel">
           <h2>Caixa fechado</h2>
@@ -152,12 +155,12 @@ export default function CashRegister({
           <tbody>
             {[...db.cashSessions].reverse().slice(0, 15).map((s) => (
               <tr key={s.id}>
-                <td>{fmtDateTime(s.openedAt)}</td>
-                <td>{s.openedBy}</td>
-                <td>{s.closedAt ? fmtDateTime(s.closedAt) : <span className="pill green">Aberto</span>}</td>
-                <td className="num">{brl(s.openingBalance)}</td>
-                <td className="num">{s.closingBalance === null ? '—' : brl(s.closingBalance)}</td>
-                <td>{s.closedBy || '—'}</td>
+                <td data-label="Aberto em">{fmtDateTime(s.openedAt)}</td>
+                <td data-label="Aberto por">{s.openedBy}</td>
+                <td data-label="Fechado em">{s.closedAt ? fmtDateTime(s.closedAt) : <span className="pill green">Aberto</span>}</td>
+                <td data-label="Saldo inicial" className="num">{brl(s.openingBalance)}</td>
+                <td data-label="Saldo final contado" className="num">{s.closingBalance === null ? '—' : brl(s.closingBalance)}</td>
+                <td data-label="Fechado por">{s.closedBy || '—'}</td>
               </tr>
             ))}
             {db.cashSessions.length === 0 && <tr><td colSpan={6}><div className="empty">Nenhum caixa aberto ainda. Hoje: {todayISO()}.</div></td></tr>}
