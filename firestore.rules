@@ -95,6 +95,12 @@ service cloud.firestore {
       allow read, delete: if isStaff();
       allow create, update: if isStaff() && epochOk();
     }
+    // Compatibilidades de capinha/película confirmadas na loja
+    // (27/12/2026): mesma régua das outras coleções da equipe.
+    match /compatibilities/{id} {
+      allow read, delete: if isStaff();
+      allow create, update: if isStaff() && epochOk();
+    }
 
     match /meta/settings {
       allow read: if isAuthed();
