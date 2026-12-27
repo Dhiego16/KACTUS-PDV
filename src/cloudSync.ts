@@ -400,6 +400,34 @@ export function diffTouchedKeys(d: Diff): string[] {
   return [...keys];
 }
 
+/**
+ * Recarimba um diff SÓ de compatibilidades para a geração atual.
+ *
+ * Compatibilidade confirmada na loja é conhecimento do balcão: a
+ * limpeza total preserva os documentos e o servidor recarimba a
+ * geração deles (api/reset-data). Um cadastro preso na fila com época
+ * antiga (aparelho que ainda não tinha lido meta/counters, fila de
+ * antes da limpeza) seria recusado para sempre por epochOk — recarimbar
+ * é seguro e é o mesmo tratamento que o servidor dá aos preservados.
+ * Diff que toca qualquer outra coleção ou settings NÃO é recarimbado
+ * (retorna null): dado de loja de geração antiga continua descartado,
+ * para nunca ressuscitar registro apagado na limpeza.
+ */
+export function restampCompatibilitiesDiff(d: Diff, epoch: number): Diff | null {
+  if (d.settings !== null || d.stockDeltas.length > 0) return null;
+  const onlyCompat = (c: string) => c === 'compatibilities';
+  if (!d.upserts.every((u) => onlyCompat(u.collection))) return null;
+  if (!d.patches.every((p) => onlyCompat(p.collection))) return null;
+  if (!d.deletes.every((del) => onlyCompat(del.collection))) return null;
+  if (d.upserts.length + d.patches.length + d.deletes.length === 0) return null;
+  return {
+    ...d,
+    dataEpoch: epoch,
+    upserts: d.upserts.map((u) => ({ ...u, data: { ...u.data, dataEpoch: epoch } })),
+    patches: d.patches.map((p) => ({ ...p, data: { ...p.data, dataEpoch: epoch } })),
+  };
+}
+
 export function diffIsEmpty(d: Diff): boolean {
   return (
     d.upserts.length === 0 &&
