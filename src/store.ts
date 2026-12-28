@@ -97,6 +97,8 @@ export function seedDB(): DB {
       { id: 'u-tecnico', name: 'Técnico', role: 'tecnico' },
     ],
     compatibilities: [],
+    subscriptions: [],
+    panelCredits: 0,
     customers: [],
     products: [],
     orders: [],
@@ -195,6 +197,37 @@ export function normalizeDB(parsed: unknown): DB {
       source: 'loja' as const,
       createdAt: typeof c.createdAt === 'string' ? c.createdAt : '',
     }));
+  // Assinaturas UniTV (28/12/2026): backup/local antigo não tem o
+  // campo. Só entra registro íntegro; senha nunca é aceita nem guardada.
+  merged.subscriptions = (p.subscriptions || [])
+    .filter(
+      (s) =>
+        s &&
+        typeof s.id === 'string' && s.id &&
+        typeof s.customerId === 'string' && s.customerId &&
+        typeof s.username === 'string' && s.username.trim() &&
+        typeof s.expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.expiresAt),
+    )
+    .map((s) => ({
+      id: s.id,
+      customerId: s.customerId,
+      plan: s.plan === 'trimestral' || s.plan === 'anual' ? s.plan : ('mensal' as const),
+      price: typeof s.price === 'number' && s.price > 0 ? s.price : 0,
+      startedAt:
+        typeof s.startedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.startedAt)
+          ? s.startedAt
+          : s.expiresAt,
+      expiresAt: s.expiresAt,
+      username: s.username.trim(),
+      createdAt: typeof s.createdAt === 'string' ? s.createdAt : '',
+      ...(typeof s.lastRenewedAt === 'string' && s.lastRenewedAt
+        ? { lastRenewedAt: s.lastRenewedAt }
+        : {}),
+    }));
+  merged.panelCredits =
+    typeof p.panelCredits === 'number' && Number.isFinite(p.panelCredits)
+      ? Math.max(0, Math.floor(p.panelCredits))
+      : 0;
   merged.nextOrderNumber = p.nextOrderNumber || base.nextOrderNumber;
   merged.nextSaleNumber = p.nextSaleNumber || base.nextSaleNumber;
   merged.dataEpoch =
