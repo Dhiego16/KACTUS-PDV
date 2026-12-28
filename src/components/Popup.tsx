@@ -23,7 +23,7 @@ export function PopupHost() {
   if (!current) return null;
   const isConfirm = current.kind === 'confirm';
   return (
-    <div className="modal-backdrop" onClick={() => settlePopup(current.id, !isConfirm)}>
+    <div className="modal-backdrop popup-backdrop" onClick={() => settlePopup(current.id, !isConfirm)}>
       <div className="modal popup" role="alertdialog" onClick={(e) => e.stopPropagation()}>
         <p className="popup-message">{current.message}</p>
         <div className="actions">
