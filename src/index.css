@@ -686,13 +686,21 @@ kbd {
   .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
   .btn { min-height: 48px; padding: 12px 18px; font-size: 16px; border-radius: 12px; }
   .link-btn { min-height: 48px; padding: 12px 8px; font-size: 15px; }
+  /* Modal no celular é opaco e sem vidro: fundo translúcido com
+     backdrop-filter vazava a tela de trás no Safari do iPhone ao
+     rolar o formulário (bug filmado em 28/12/2026). */
   .modal.popup {
     width: calc(100% - 24px); border-radius: 22px; padding: 22px 20px;
-    background: rgba(18, 28, 43, .92);
-    -webkit-backdrop-filter: blur(20px) saturate(150%);
-    backdrop-filter: blur(20px) saturate(150%);
+    min-height: 0; height: auto;
+    max-height: calc(100dvh - 32px); overflow-y: auto;
+    background: #121c2b;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
-  .modal-backdrop:has(.modal.popup) { padding: 16px; align-items: center; }
+  .modal-backdrop:has(.modal.popup) {
+    padding: 16px; align-items: center;
+    background: rgba(5, 10, 18, .85);
+  }
   input, select, textarea,
   .field input, .field select, .field textarea,
   .toolbar input, .toolbar select {
@@ -725,15 +733,35 @@ kbd {
   table.data td[data-label=""]::before { display: none; }
   table.data td.num { text-align: left; }
   table.data td:empty { display: none; }
-  .modal-backdrop { padding: 0; align-items: stretch; }
-  .modal, .modal.wide {
-    width: 100%; max-width: 100%; min-height: 100dvh;
-    border-radius: 0; padding: 18px 16px 32px;
-    background: rgba(18, 28, 43, .88);
-    -webkit-backdrop-filter: blur(20px) saturate(150%);
-    backdrop-filter: blur(20px) saturate(150%);
+  /* Tela cheia opaca, rolagem só dentro do modal: o backdrop não
+     rola, a tela de trás fica travada e a barrinha inferior some
+     enquanto o modal está aberto. */
+  body:has(.modal-backdrop) { overflow: hidden; }
+  body:has(.modal-backdrop) .bottom-nav,
+  body:has(.modal-backdrop) .more-backdrop { display: none; }
+  .modal-backdrop {
+    padding: 0; align-items: stretch; overflow: hidden;
+    background: var(--bg);
+    overscroll-behavior: contain;
   }
-  .modal .actions { position: sticky; bottom: 0; padding: 12px 0 4px; background: inherit; }
+  .modal, .modal.wide {
+    width: 100%; max-width: 100%;
+    height: 100dvh; min-height: 100dvh;
+    overflow-y: auto; overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    border: none; border-radius: 0; padding: 18px 16px 32px;
+    background: #121c2b;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .modal .actions {
+    position: sticky; bottom: 0; z-index: 2;
+    padding: 12px 0 calc(4px + env(safe-area-inset-bottom));
+    margin: 20px -16px -32px; padding-left: 16px; padding-right: 16px;
+    background: #121c2b;
+    border-top: 1px solid var(--line);
+  }
+  .modal.popup .actions { margin: 20px 0 0; padding: 0; border-top: none; }
   .modal .actions .btn { flex: 1 1 auto; }
   .pos-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .pos-item { min-height: 76px; }
