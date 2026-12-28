@@ -3,7 +3,7 @@
 // O PDV não entra no painel de revenda nem guarda senha de cliente:
 // aqui só vivem plano, valor, vencimento e usuário da conta.
 // Testável em Node (tests/subscriptions.mjs).
-import type { Subscription, SubscriptionPlan } from './types';
+import type { Customer, Subscription, SubscriptionPlan } from './types';
 import { brl, fmtDate, todayISO, warrantyEndDate } from './store';
 
 export const PLAN_MONTHS: Record<SubscriptionPlan, number> = {
@@ -162,4 +162,124 @@ export function subscriptionWhatsappMessage(
     return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV (${plan}) vence ${when} (${fmtDate(sub.expiresAt)}). Quer renovar agora pra não ficar sem? É só responder aqui.`;
   }
   return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV (${plan}) está ativa até ${fmtDate(sub.expiresAt)}. Qualquer coisa, chama a gente por aqui.`;
+}
+
+
+// ── Importação da planilha exportada do painel (28/12/2026) ──────────
+// A planilha traz uma coluna de senha inicial: ela é IGNORADA sempre —
+// nunca lida para o cadastro, nunca gravada. Só entram nome, telefone,
+// usuário, validade e criação. Valor/plano são informados na importação
+// (a planilha não traz preço).
+
+export interface SubscriptionImportRecord {
+  name: string;
+  phone: string;
+  username: string;
+  startedAt: string;
+  expiresAt: string;
+}
+
+const normHeader = (h: string) =>
+  (h || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+function importDate(v: string): string {
+  const s = (v || '').trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+  return '';
+}
+
+/** Linhas (cabeçalho + dados) da planilha → registros importáveis.
+ * A coluna de senha é descartada pelo nome do cabeçalho. */
+export function parseSubscriptionImportRows(rows: string[][]): SubscriptionImportRecord[] {
+  if (!rows.length) return [];
+  const head = rows[0].map(normHeader);
+  const col = (...names: string[]) => head.findIndex((h) => names.includes(h));
+  const iUser = col('conta', 'usuario', 'username');
+  const iName = col('nome do comprador', 'nome', 'cliente');
+  const iPhone = col('telefone do comprador', 'telefone', 'whatsapp');
+  const iExp = col('data de validade da conta', 'validade', 'vencimento');
+  const iStart = col('data de criacao', 'criacao', 'inicio');
+  if (iUser < 0 || iExp < 0) return [];
+  const out: SubscriptionImportRecord[] = [];
+  for (const r of rows.slice(1)) {
+    const username = (r[iUser] || '').trim();
+    const expiresAt = importDate(r[iExp] || '');
+    if (!username || !expiresAt) continue;
+    const started = iStart >= 0 ? importDate(r[iStart] || '') : '';
+    out.push({
+      name: (iName >= 0 ? r[iName] || '' : '').trim() || username,
+      phone: (iPhone >= 0 ? r[iPhone] || '' : '').replace(/\D/g, ''),
+      username,
+      startedAt: started && started <= expiresAt ? started : expiresAt,
+      expiresAt,
+    });
+  }
+  return out;
+}
+
+export interface SubscriptionImportResult {
+  customers: Customer[];
+  subscriptions: Subscription[];
+  imported: number;
+  updated: number;
+  customersCreated: number;
+}
+
+/** Mescla os registros no cadastro sem duplicar: assinatura casa pelo
+ * usuário (atualiza vencimento/valor/plano), cliente casa pelo telefone
+ * (ou nome igual sem telefone). Nada é apagado. */
+export function mergeSubscriptionImport(
+  current: { customers: Customer[]; subscriptions: Subscription[] },
+  records: SubscriptionImportRecord[],
+  opts: { plan: SubscriptionPlan; price: number; nowISO: string; uid: () => string },
+): SubscriptionImportResult {
+  const customers = current.customers.map((c) => ({ ...c }));
+  const subscriptions = current.subscriptions.map((s) => ({ ...s }));
+  let imported = 0;
+  let updated = 0;
+  let customersCreated = 0;
+  const byPhone = (phone: string) =>
+    phone ? customers.find((c) => c.phone.replace(/\D/g, '') === phone) : undefined;
+  for (const rec of records) {
+    let customer = byPhone(rec.phone);
+    if (!customer && !rec.phone) {
+      customer = customers.find(
+        (c) => c.name.trim().toLowerCase() === rec.name.trim().toLowerCase(),
+      );
+    }
+    if (!customer) {
+      customer = { id: opts.uid(), name: rec.name, phone: rec.phone, createdAt: opts.nowISO };
+      customers.push(customer);
+      customersCreated += 1;
+    } else if (!customer.phone && rec.phone) {
+      customer.phone = rec.phone;
+    }
+    const existing = subscriptions.find(
+      (s) => s.username.trim().toLowerCase() === rec.username.toLowerCase(),
+    );
+    if (existing) {
+      existing.customerId = customer.id;
+      existing.plan = opts.plan;
+      existing.price = opts.price;
+      existing.expiresAt = rec.expiresAt;
+      if (rec.startedAt < existing.startedAt) existing.startedAt = rec.startedAt;
+      updated += 1;
+    } else {
+      subscriptions.push({
+        id: opts.uid(),
+        customerId: customer.id,
+        plan: opts.plan,
+        price: opts.price,
+        startedAt: rec.startedAt,
+        expiresAt: rec.expiresAt,
+        username: rec.username,
+        createdAt: opts.nowISO,
+      });
+      imported += 1;
+    }
+  }
+  return { customers, subscriptions, imported, updated, customersCreated };
 }
