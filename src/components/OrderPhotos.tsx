@@ -16,6 +16,7 @@ export default function OrderPhotos({
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const removingRef = useRef(false);
   const full = photos.length >= MAX_PHOTOS_PER_ORDER;
 
   async function add(files: FileList | null) {
@@ -46,8 +47,15 @@ export default function OrderPhotos({
   }
 
   async function remove(photo: OrderPhoto) {
-    if (!(await confirmPopup('Remover esta foto do aparelho desta OS?', 'Remover foto'))) return;
-    onChange(photos.filter((p) => p.id !== photo.id));
+    // Toque repetido não enfileira outra confirmação da mesma foto.
+    if (removingRef.current) return;
+    removingRef.current = true;
+    try {
+      if (!(await confirmPopup('Remover esta foto do aparelho desta OS?', 'Remover foto'))) return;
+      onChange(photos.filter((p) => p.id !== photo.id));
+    } finally {
+      removingRef.current = false;
+    }
   }
 
   return (
