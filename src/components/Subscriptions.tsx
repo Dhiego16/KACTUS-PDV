@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { DB, Sale, Subscription, SubscriptionPlan, User } from '../types';
 import { brl, fmtDate, todayISO, uid, whatsappLink } from '../store';
 import {
@@ -11,8 +11,11 @@ import {
   subscriptionStatus,
   subscriptionSummary,
   subscriptionWhatsappMessage,
+  mergeSubscriptionImport,
+  parseSubscriptionImportRows,
   validateSubscriptionForm,
 } from '../subscriptions';
+import { readSpreadsheetRows } from '../xlsxRows';
 import { reserveSaleNumber, DataEpochChangedError } from '../cloud';
 import { alertPopup, confirmPopup } from '../popupQueue';
 
@@ -33,6 +36,8 @@ export default function Subscriptions({
   const [filter, setFilter] = useState<Filter>('todos');
   const [search, setSearch] = useState('');
   const [creditsInput, setCreditsInput] = useState<string | null>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
+  const [importPrice, setImportPrice] = useState(30);
 
   // Formulário de cadastro/edição (editing = null é cadastro novo).
   const [showForm, setShowForm] = useState(false);
@@ -246,6 +251,42 @@ export default function Subscriptions({
     setCreditsInput(null);
   }
 
+  // Importação da planilha exportada do painel (só Dono). A coluna de
+  // senha da planilha é ignorada sempre; nada é apagado e usuário que já
+  // existe é atualizado, não duplicado.
+  async function importSpreadsheet(file: File) {
+    try {
+      const rows = await readSpreadsheetRows(file);
+      const records = parseSubscriptionImportRows(rows);
+      if (!records.length) {
+        await alertPopup('Não achei contas nessa planilha. Confira se é a exportação da lista de contas do painel.');
+        return;
+      }
+      const existing = new Set(db.subscriptions.map((x) => x.username.trim().toLowerCase()));
+      const novos = records.filter((r) => !existing.has(r.username.toLowerCase())).length;
+      const ok = await confirmPopup(
+        `Importar ${records.length} conta(s) da planilha como plano mensal de ${brl(importPrice)}? ${novos} nova(s) e ${records.length - novos} já existente(s) serão atualizada(s). A senha da planilha não é importada e nada é apagado.`,
+        'Importar planilha',
+      );
+      if (!ok) return;
+      const result = mergeSubscriptionImport(db, records, {
+        plan: 'mensal',
+        price: importPrice,
+        nowISO: new Date().toISOString(),
+        uid,
+      });
+      update((d) => {
+        d.customers = result.customers;
+        d.subscriptions = result.subscriptions;
+      });
+      await alertPopup(
+        `Importação pronta: ${result.imported} assinatura(s) nova(s), ${result.updated} atualizada(s), ${result.customersCreated} cliente(s) criado(s). Confira o selo de sincronização no topo.`,
+      );
+    } catch {
+      await alertPopup('Não consegui ler essa planilha. Tente exportar de novo do painel em .xlsx.');
+    }
+  }
+
   const lowCredits = db.panelCredits < LOW_CREDITS_THRESHOLD;
 
   return (
@@ -256,6 +297,29 @@ export default function Subscriptions({
           <p className="subtitle" style={{ margin: '2px 0 0' }}>UniTV · controle da loja</p>
         </div>
         <span className="spacer" />
+        {user.role === 'admin' && (
+          <>
+            <label className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              Valor mensal R$
+              <input
+                type="number" min={0} step="0.01" inputMode="decimal" aria-label="Valor mensal da importação"
+                value={importPrice || ''} onChange={(e) => setImportPrice(Number(e.target.value))}
+                style={{ width: 80 }}
+              />
+            </label>
+            <button className="btn secondary" onClick={() => importFileRef.current?.click()}>
+              Importar planilha
+            </button>
+            <input
+              ref={importFileRef} type="file" accept=".xlsx,.csv" hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void importSpreadsheet(f);
+              }}
+            />
+          </>
+        )}
         <button className="btn" onClick={openNew}>+ Nova</button>
       </div>
 
