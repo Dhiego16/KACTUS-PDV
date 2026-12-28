@@ -3,7 +3,7 @@
 // O PDV não entra no painel de revenda nem guarda senha de cliente:
 // aqui só vivem plano, valor, vencimento e usuário da conta.
 // Testável em Node (tests/subscriptions.mjs).
-import type { Customer, Subscription, SubscriptionPlan } from './types';
+import type { Subscription, SubscriptionPlan } from './types';
 import { brl, fmtDate, todayISO, warrantyEndDate } from './store';
 
 export const PLAN_MONTHS: Record<SubscriptionPlan, number> = {
@@ -11,6 +11,14 @@ export const PLAN_MONTHS: Record<SubscriptionPlan, number> = {
   trimestral: 3,
   anual: 12,
 };
+
+/** Valor padrão do plano mensal (decisão do Dhiego, 28/12/2026):
+ * R$ 30 para todos, sem caixa de valor. Trimestral/anual derivam dele. */
+export const DEFAULT_MONTHLY_PRICE = 30;
+
+export function planPrice(plan: SubscriptionPlan): number {
+  return DEFAULT_MONTHLY_PRICE * PLAN_MONTHS[plan];
+}
 
 export const PLAN_LABELS: Record<SubscriptionPlan, string> = {
   mensal: 'Mensal',
@@ -117,21 +125,14 @@ export function sortSubscriptions<T extends { expiresAt: string }>(subs: T[]): T
 }
 
 export function validateSubscriptionForm(f: {
-  customerId: string;
-  newName: string;
-  newPhone: string;
-  price: number;
+  name: string;
+  phone: string;
   startedAt: string;
   expiresAt: string;
   username: string;
 }): string | null {
-  if (f.customerId === '__new__') {
-    if (!f.newName.trim() || !f.newPhone.trim()) return 'Informe nome e telefone do cliente.';
-  } else if (!f.customerId) {
-    return 'Selecione ou cadastre um cliente.';
-  }
+  if (!f.name.trim()) return 'Informe o nome do assinante.';
   if (!f.username.trim()) return 'Informe o usuário da conta no painel.';
-  if (!(f.price > 0)) return 'Informe o valor do plano.';
   if (dayNumber(f.startedAt) === null) return 'Informe a data de início.';
   if (dayNumber(f.expiresAt) === null) return 'Informe a data de vencimento.';
   if (f.expiresAt < f.startedAt) return 'O vencimento não pode ser antes do início.';
@@ -221,58 +222,43 @@ export function parseSubscriptionImportRows(rows: string[][]): SubscriptionImpor
 }
 
 export interface SubscriptionImportResult {
-  customers: Customer[];
   subscriptions: Subscription[];
   imported: number;
   updated: number;
-  customersCreated: number;
 }
 
-/** Mescla os registros no cadastro sem duplicar: assinatura casa pelo
- * usuário (atualiza vencimento/valor/plano), cliente casa pelo telefone
- * (ou nome igual sem telefone). Nada é apagado. */
+/** Mescla os registros nas assinaturas sem duplicar: casa pelo usuário
+ * (atualiza nome/telefone/vencimento). Assinante UniTV NÃO entra nem
+ * casa com o cadastro de clientes da assistência — nome e telefone
+ * vivem na própria assinatura. Valor é o padrão (R$ 30 mensal).
+ * Nada é apagado. */
 export function mergeSubscriptionImport(
-  current: { customers: Customer[]; subscriptions: Subscription[] },
+  current: { subscriptions: Subscription[] },
   records: SubscriptionImportRecord[],
-  opts: { plan: SubscriptionPlan; price: number; nowISO: string; uid: () => string },
+  opts: { nowISO: string; uid: () => string },
 ): SubscriptionImportResult {
-  const customers = current.customers.map((c) => ({ ...c }));
   const subscriptions = current.subscriptions.map((s) => ({ ...s }));
   let imported = 0;
   let updated = 0;
-  let customersCreated = 0;
-  const byPhone = (phone: string) =>
-    phone ? customers.find((c) => c.phone.replace(/\D/g, '') === phone) : undefined;
   for (const rec of records) {
-    let customer = byPhone(rec.phone);
-    if (!customer && !rec.phone) {
-      customer = customers.find(
-        (c) => c.name.trim().toLowerCase() === rec.name.trim().toLowerCase(),
-      );
-    }
-    if (!customer) {
-      customer = { id: opts.uid(), name: rec.name, phone: rec.phone, createdAt: opts.nowISO };
-      customers.push(customer);
-      customersCreated += 1;
-    } else if (!customer.phone && rec.phone) {
-      customer.phone = rec.phone;
-    }
     const existing = subscriptions.find(
       (s) => s.username.trim().toLowerCase() === rec.username.toLowerCase(),
     );
     if (existing) {
-      existing.customerId = customer.id;
-      existing.plan = opts.plan;
-      existing.price = opts.price;
+      existing.name = rec.name;
+      if (rec.phone) existing.phone = rec.phone;
+      existing.plan = 'mensal';
+      existing.price = planPrice('mensal');
       existing.expiresAt = rec.expiresAt;
       if (rec.startedAt < existing.startedAt) existing.startedAt = rec.startedAt;
       updated += 1;
     } else {
       subscriptions.push({
         id: opts.uid(),
-        customerId: customer.id,
-        plan: opts.plan,
-        price: opts.price,
+        name: rec.name,
+        phone: rec.phone,
+        plan: 'mensal',
+        price: planPrice('mensal'),
         startedAt: rec.startedAt,
         expiresAt: rec.expiresAt,
         username: rec.username,
@@ -281,5 +267,5 @@ export function mergeSubscriptionImport(
       imported += 1;
     }
   }
-  return { customers, subscriptions, imported, updated, customersCreated };
+  return { subscriptions, imported, updated };
 }
