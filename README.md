@@ -52,6 +52,15 @@ garantia padrão de 3 meses).
   estoque baixo. Não dá para excluir um produto já usado numa OS.
 - **Caixa do dia:** fechar o caixa exige digitar o valor contado — fechar sem contar não passa em silêncio. Não dá para excluir um produto já usado numa OS.
 - **Clientes:** cadastro com histórico de OS e WhatsApp.
+- **Assinaturas (UniTV):** controle da loja para o painel de revenda, sem entrar
+  no painel nem guardar senha de cliente — cadastro por cliente (plano
+  mensal/trimestral/anual, valor, início/vencimento e usuário da conta), cartões
+  Ativos/Vencendo (hoje ou em até 3 dias)/Vencidos, filtros, créditos do painel
+  lançados manualmente com aviso abaixo de 5, renovação gerando a venda no caixa
+  e empurrando o vencimento (ativo empurra do vencimento atual, vencido recomeça
+  de hoje) e aviso de WhatsApp com texto pronto editável. Atendente vê e renova;
+  excluir só o dono. Coleção `subscriptions` + `meta/panelCredits` no Firestore —
+  publicar o `firestore.rules` atualizado no console ao subir esta versão.
 - **Painel do dono:** vendas de hoje e do mês, saídas de caixa, gráfico de 7 dias,
   vendas por forma de pagamento e reimpressão de cupons.
 - **WhatsApp:** a cada abertura de OS e mudança de status, o sistema gera o aviso na
