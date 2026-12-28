@@ -12,6 +12,7 @@ export type AppTab =
   | 'customers'
   | 'cash'
   | 'compat'
+  | 'subscriptions'
   | 'notices';
 
 export function initialTabForRole(role: string): AppTab {
