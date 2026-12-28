@@ -204,13 +204,15 @@ export function normalizeDB(parsed: unknown): DB {
       (s) =>
         s &&
         typeof s.id === 'string' && s.id &&
-        typeof s.customerId === 'string' && s.customerId &&
         typeof s.username === 'string' && s.username.trim() &&
         typeof s.expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.expiresAt),
     )
     .map((s) => ({
       id: s.id,
-      customerId: s.customerId,
+      // Nome/telefone próprios do assinante; customerId só legado.
+      ...(typeof s.name === 'string' && s.name.trim() ? { name: s.name.trim() } : {}),
+      ...(typeof s.phone === 'string' && s.phone.trim() ? { phone: s.phone.trim() } : {}),
+      ...(typeof s.customerId === 'string' && s.customerId ? { customerId: s.customerId } : {}),
       plan: s.plan === 'trimestral' || s.plan === 'anual' ? s.plan : ('mensal' as const),
       price: typeof s.price === 'number' && s.price > 0 ? s.price : 0,
       startedAt:
