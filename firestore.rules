@@ -13,7 +13,8 @@
 // - users: leitura para qualquer autenticado (a UI precisa dos nomes);
 //   escrita só admin E sem o campo `pin` no dado enviado; exclusão só admin.
 // - credentials: leitura e escrita negadas para qualquer cliente.
-// - customers/products/orders/sales/expenses/cashSessions/notifications:
+// - customers/products/orders/sales/expenses/cashSessions/notifications/
+//   compatibilities/subscriptions (+ meta/panelCredits):
 //   leitura/escrita para autenticado com role admin, caixa ou tecnico.
 // - meta/settings: leitura autenticado; escrita só admin (a aba "Dados da
 //   loja" só deixa o admin salvar — ver Notifications.tsx).
@@ -105,6 +106,20 @@ service cloud.firestore {
     match /compatibilities/{id} {
       allow read, delete: if isStaff();
       allow create, update: if isStaff() && epochOk();
+    }
+    // Assinaturas UniTV (28/12/2026): controle da loja, sem senha de
+    // cliente. Mesma régua das outras coleções da equipe; excluir só
+    // o dono é trava de interface (a regra permite delete da equipe,
+    // como nas demais coleções).
+    match /subscriptions/{id} {
+      allow read, delete: if isStaff();
+      allow create, update: if isStaff() && epochOk();
+    }
+    // Créditos do painel de revenda, lançamento manual da equipe.
+    match /meta/panelCredits {
+      allow read: if isStaff();
+      allow create, update: if isStaff() && epochOk();
+      allow delete: if false;
     }
 
     match /meta/settings {
