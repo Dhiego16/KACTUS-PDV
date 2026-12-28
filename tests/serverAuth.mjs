@@ -52,6 +52,7 @@ function makeFakeAdmin(seed) {
     cashSessions: new Map(Object.entries(seed.cashSessions || {})),
     notifications: new Map(Object.entries(seed.notifications || {})),
     compatibilities: new Map(Object.entries(seed.compatibilities || {})),
+    subscriptions: new Map(Object.entries(seed.subscriptions || {})),
     meta: new Map(Object.entries(seed.meta || {})),
   };
   const snap = (coll, id) => {
@@ -428,10 +429,12 @@ await t('reset-data: só admin com confirmação apaga dados, zera numeração e
     expenses: { e1: { id: 'e1' } },
     cashSessions: { k1: { id: 'k1' } },
     notifications: { n1: { id: 'n1' }, n2: { id: 'n2' } },
+    subscriptions: { sub1: { id: 'sub1', username: 'joao.silva', expiresAt: '2027-01-28' } },
     compatibilities: { cp1: { id: 'cp1', kind: 'capa', models: ['Galaxy A15', 'Galaxy M15'], dataEpoch: 0 } },
     meta: {
       settings: { shopName: "Kactu's", warrantyMonths: 3 },
       counters: { nextOrderNumber: 1009, nextSaleNumber: 5006 },
+      panelCredits: { credits: 18, dataEpoch: 0 },
     },
   });
   const h = resetMod.createResetDataHandler(admin);
@@ -464,6 +467,10 @@ await t('reset-data: só admin com confirmação apaga dados, zera numeração e
   eq(counters.nextOrderNumber, 1001);
   eq(counters.nextSaleNumber, 5001);
   eq(counters.dataEpoch, 1);
+  // Assinaturas apagadas e créditos do painel zerados na geração nova.
+  eq(admin._db.subscriptions.size, 0);
+  eq(admin._db.meta.get('panelCredits').credits, 0);
+  eq(admin._db.meta.get('panelCredits').dataEpoch, 1);
   // Segunda limpeza: idempotente nas contagens, geração avança de novo.
   const r2 = await call(h, 'POST', { confirm: resetMod.RESET_CONFIRM }, { authorization: `Bearer ${adminTok}` });
   eq(r2.statusCode, 200);
