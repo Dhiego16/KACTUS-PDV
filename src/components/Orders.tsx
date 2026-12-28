@@ -7,6 +7,7 @@ import { alertPopup, confirmPopup } from '../popupQueue';
 import { PrintDoc, PrintPreview } from './PrintDoc';
 import { OS_PRINT_FORMAT } from '../printFormat';
 import OrderPhotos from './OrderPhotos';
+import { assistanceCustomers, hasExactCustomer, searchCustomers } from '../customerSearch';
 
 function statusPill(s: OrderStatus): string {
   if (s === 'Pronto') return 'pill green';
@@ -288,11 +289,24 @@ function OrderForm({
   onClose: () => void;
   onCreated: (o: ServiceOrder) => void;
 }) {
-  const [customerId, setCustomerId] = useState(
-    initialCustomerId && db.customers.some((c) => c.id === initialCustomerId)
-      ? initialCustomerId
-      : db.customers[0]?.id || '',
-  );
+  // Cliente por busca digitando (28/12/2026): nada de lista gigante nem
+  // assinante UniTV misturado — só cliente da assistência com nome
+  // parecido aparece; sem nome igual, botão de adicionar novo cliente.
+  const assistance = useMemo(() => assistanceCustomers(db), [db]);
+  const initialCustomer = initialCustomerId
+    ? assistance.find((c) => c.id === initialCustomerId)
+    : undefined;
+  const [customerId, setCustomerId] = useState(initialCustomer?.id || '');
+  const [customerQuery, setCustomerQuery] = useState(initialCustomer?.name || '');
+  const selectedCustomer = assistance.find((c) => c.id === customerId);
+  const customerOptions =
+    customerId && customerId !== '__new__'
+      ? []
+      : searchCustomers(assistance, customerQuery);
+  const showAddCustomer =
+    customerId !== '__new__' &&
+    customerQuery.trim().length >= 2 &&
+    !hasExactCustomer(assistance, customerQuery);
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newCpf, setNewCpf] = useState('');
@@ -391,11 +405,56 @@ function OrderForm({
           <div className="grid-2">
             <div className="field">
               <label>Cliente</label>
-              <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-                {db.customers.length === 0 && <option value="">Nenhum cliente cadastrado</option>}
-                {db.customers.map((c) => <option key={c.id} value={c.id}>{c.name} — {c.phone}</option>)}
-                <option value="__new__">+ Cadastrar novo cliente</option>
-              </select>
+              {selectedCustomer ? (
+                <div className="customer-selected">
+                  <span><strong>{selectedCustomer.name}</strong>{selectedCustomer.phone ? ` — ${selectedCustomer.phone}` : ''}</span>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => { setCustomerId(''); setCustomerQuery(''); }}
+                  >Trocar</button>
+                </div>
+              ) : customerId === '__new__' ? (
+                <div className="customer-selected">
+                  <span>Novo cliente: <strong>{newName || customerQuery}</strong></span>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => { setCustomerId(''); setCustomerQuery(''); setNewName(''); }}
+                  >Trocar</button>
+                </div>
+              ) : (
+                <>
+                  <input
+                    value={customerQuery}
+                    onChange={(e) => { setCustomerQuery(e.target.value); setCustomerId(''); }}
+                    placeholder="Digite o nome do cliente…"
+                    autoComplete="off"
+                  />
+                  {customerOptions.length > 0 && (
+                    <div className="customer-options">
+                      {customerOptions.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className="customer-option"
+                          onClick={() => { setCustomerId(c.id); setCustomerQuery(c.name); }}
+                        >
+                          <strong>{c.name}</strong>
+                          {c.phone && <span className="muted"> — {c.phone}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {showAddCustomer && (
+                    <button
+                      type="button"
+                      className="btn secondary block customer-add"
+                      onClick={() => { setCustomerId('__new__'); setNewName(customerQuery.trim()); }}
+                    >+ Adicionar novo cliente</button>
+                  )}
+                </>
+              )}
             </div>
             <div className="field">
               <label>Prioridade</label>
