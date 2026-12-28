@@ -1,0 +1,159 @@
+// Testes da aba Assinaturas UniTV (28/12/2026): status por vencimento,
+// renovação, resumo, WhatsApp, sincronização da coleção nova e dos
+// créditos, backup/normalização e regras do Firestore.
+import { buildSync } from 'esbuild';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+
+mkdirSync(tmpdir(), { recursive: true });
+const bundle = (entry, name) => {
+  const out = join(tmpdir(), name);
+  buildSync({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', outfile: out });
+  return import(out + '?v=' + Date.now());
+};
+const subs = await bundle('src/subscriptions.ts', 'kactus-subs-test.mjs');
+const store = await bundle('src/store.ts', 'kactus-store-subs-test.mjs');
+const cloud = await bundle('src/cloudSync.ts', 'kactus-cloud-subs-test.mjs');
+
+let n = 0;
+const t = (name, fn) => { n += 1; fn(); console.log(`ok ${n} — ${name}`); };
+
+const TODAY = '2026-12-28';
+const mk = (expiresAt, plan = 'mensal') => ({
+  id: 's-' + expiresAt + plan, customerId: 'c1', plan, price: 35,
+  startedAt: '2026-11-28', expiresAt, username: 'joao.silva',
+  createdAt: '2026-11-28T12:00:00.000Z',
+});
+
+t('status: ativo fora da janela, vencendo em 3 dias/hoje, vencido', () => {
+  assert.deepEqual(
+    [subs.subscriptionStatus(mk('2027-02-15'), TODAY).state,
+     subs.subscriptionStatus(mk('2026-12-31'), TODAY).label,
+     subs.subscriptionStatus(mk('2026-12-29'), TODAY).label,
+     subs.subscriptionStatus(mk('2026-12-28'), TODAY).label,
+     subs.subscriptionStatus(mk('2026-12-24'), TODAY).label],
+    ['ativo', 'Vence em 3 dias', 'Vence amanhã', 'Vence hoje', 'Vencido há 4 dias'],
+  );
+});
+
+t('resumo conta categorias exclusivas dos cartões', () => {
+  const list = [mk('2027-02-15'), mk('2027-01-20'), mk('2026-12-30'), mk('2026-12-24'), mk('2026-12-20')];
+  assert.deepEqual(subs.subscriptionSummary(list, TODAY), { ativos: 2, vencendo: 1, vencidos: 2 });
+});
+
+t('renovar ativo empurra do vencimento atual, sem perder dia pago', () => {
+  assert.equal(subs.renewalExpiresAt(mk('2026-12-30'), TODAY), '2027-01-30');
+  assert.equal(subs.renewalExpiresAt(mk('2026-12-28'), TODAY), '2027-01-28');
+});
+
+t('renovar vencido recomeça de hoje; trimestral/anual somam o período', () => {
+  assert.equal(subs.renewalExpiresAt(mk('2026-12-24'), TODAY), '2027-01-28');
+  assert.equal(subs.renewalExpiresAt(mk('2026-12-24', 'trimestral'), TODAY), '2027-03-28');
+  assert.equal(subs.renewalExpiresAt(mk('2027-02-15', 'anual'), TODAY), '2028-02-15');
+});
+
+t('fim de mês não estoura: 31/01 + mensal vence 28/02', () => {
+  assert.equal(subs.addPlanMonths('2027-01-31', 'mensal'), '2027-02-28');
+});
+
+t('validação do cadastro', () => {
+  const base = { customerId: 'c1', newName: '', newPhone: '', price: 35, startedAt: TODAY, expiresAt: '2027-01-28', username: 'joao' };
+  assert.equal(subs.validateSubscriptionForm(base), null);
+  assert.match(subs.validateSubscriptionForm({ ...base, username: ' ' }), /usuário/);
+  assert.match(subs.validateSubscriptionForm({ ...base, price: 0 }), /valor/);
+  assert.match(subs.validateSubscriptionForm({ ...base, expiresAt: '2026-12-01' }), /antes do início/);
+  assert.match(subs.validateSubscriptionForm({ ...base, customerId: '__new__', newName: 'Ana', newPhone: '' }), /nome e telefone/);
+});
+
+t('WhatsApp muda com o status e nunca leva senha', () => {
+  const vencendo = subs.subscriptionWhatsappMessage(mk('2026-12-30'), 'João Silva', "Kactu's", TODAY);
+  assert.match(vencendo, /vence em 2 dias \(30\/12\/2026\)/);
+  const vencido = subs.subscriptionWhatsappMessage(mk('2026-12-24'), 'João Silva', "Kactu's", TODAY);
+  assert.match(vencido, /venceu em 24\/12\/2026/);
+  const ativo = subs.subscriptionWhatsappMessage(mk('2027-02-15'), 'João Silva', "Kactu's", TODAY);
+  assert.match(ativo, /ativa até 15\/02\/2027/);
+  assert.equal(subs.renewalItemName(mk('2027-01-28')), 'Assinatura UniTV — Plano Mensal (joao.silva)');
+});
+
+t('normalizeDB: backup antigo ganha campos; registro quebrado e senha caem', () => {
+  const old = store.normalizeDB({ users: [{ id: 'u', name: 'Dono', role: 'admin' }], settings: {} });
+  assert.deepEqual(old.subscriptions, []);
+  assert.equal(old.panelCredits, 0);
+  const withSubs = store.normalizeDB({
+    users: [{ id: 'u', name: 'Dono', role: 'admin' }], settings: {},
+    panelCredits: 7.9,
+    subscriptions: [
+      { ...mk('2027-01-28'), password: 'segredo' },
+      { id: 'x', customerId: 'c1', username: '', expiresAt: '2027-01-28' },
+      { id: 'y', customerId: 'c1', username: 'ana', expiresAt: 'sem-data' },
+    ],
+  });
+  assert.equal(withSubs.subscriptions.length, 1);
+  assert.equal('password' in withSubs.subscriptions[0], false);
+  assert.equal(withSubs.panelCredits, 7);
+});
+
+t('sincronização: coleção e créditos vão e voltam; diff só do que mudou', () => {
+  assert.ok(cloud.COLLECTIONS.includes('subscriptions'));
+  const db = store.seedDB();
+  db.subscriptions.push(mk('2027-01-28'));
+  db.panelCredits = 18;
+  const docs = cloud.dbToDocs(db);
+  assert.equal(docs.collections.subscriptions['s-2027-01-28mensal'].username, 'joao.silva');
+  assert.equal(docs.collections.subscriptions['s-2027-01-28mensal'].dataEpoch, 0);
+  assert.deepEqual(docs.panelCredits, { credits: 18, dataEpoch: 0 });
+  const back = cloud.docsToDb(docs);
+  assert.equal(back.subscriptions.length, 1);
+  assert.equal(back.panelCredits, 18);
+
+  const next = structuredClone(db);
+  next.panelCredits = 4;
+  const diff = cloud.diffDB(db, next);
+  assert.equal(diff.panelCredits, 4);
+  assert.equal(diff.upserts.length + diff.patches.length + diff.deletes.length, 0);
+  assert.equal(cloud.diffIsEmpty(diff), false);
+  assert.ok(cloud.diffTouchedKeys(diff).includes('meta/panelCredits'));
+  // Diff pendente de créditos entra por cima do snapshot remoto.
+  const applied = cloud.applyPendingDiffs(cloud.emptyCloudDocs(), [diff], 0);
+  assert.deepEqual(applied.panelCredits, { credits: 4, dataEpoch: 0 });
+  // Fila persistida antiga (sem panelCredits) continua legível.
+  const parsed = cloud.parseOutbox(JSON.stringify({ v: 1, diffs: [{ dataEpoch: 0, upserts: [], deletes: [], settings: null }] }));
+  assert.equal(parsed[0].panelCredits, null);
+});
+
+t('limpeza total apaga assinaturas e zera créditos, preservando equipe', () => {
+  const db = store.seedDB();
+  db.subscriptions.push(mk('2027-01-28'));
+  db.panelCredits = 18;
+  const cleared = cloud.clearedDB(db, 3);
+  assert.deepEqual(cleared.subscriptions, []);
+  assert.equal(cleared.panelCredits, 0);
+  assert.equal(cleared.users.length, db.users.length);
+  assert.equal(cleared.dataEpoch, 3);
+});
+
+t('regras do Firestore cobrem subscriptions e meta/panelCredits com epochOk', () => {
+  const rules = readFileSync('firestore.rules', 'utf8');
+  assert.match(rules, /match \/subscriptions\/\{id\} \{\s+allow read, delete: if isStaff\(\);\s+allow create, update: if isStaff\(\) && epochOk\(\);/);
+  assert.match(rules, /match \/meta\/panelCredits \{\s+allow read: if isStaff\(\);\s+allow create, update: if isStaff\(\) && epochOk\(\);/);
+  // A correção do defeito de 27/12 continua: currentEpoch compara com null.
+  assert.match(rules, /return counters != null && 'dataEpoch' in counters\.data/);
+});
+
+t('tela: aba para admin/caixa, excluir só dono, modal e popup intactos', () => {
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.match(app, /id: 'subscriptions', label: 'Assinaturas', roles: \['admin', 'caixa'\]/);
+  assert.match(app, /subscriptions: 'Assin\.'/);
+  const comp = readFileSync('src/components/Subscriptions.tsx', 'utf8');
+  assert.match(comp, /UniTV · controle da loja/);
+  assert.match(comp, /Renovar e gerar venda/);
+  assert.match(comp, /editing && user\.role === 'admin'/);
+  assert.match(comp, /className="modal-backdrop"/);
+  const css = readFileSync('src/index.css', 'utf8');
+  assert.match(css, /\.modal-backdrop\.popup-backdrop \{ z-index: 90; \}/);
+  assert.match(css, /body:has\(\.modal-backdrop\) \.bottom-nav/);
+});
+
+console.log(`\n${n} testes de assinaturas OK`);
