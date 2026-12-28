@@ -57,6 +57,7 @@ import {
   docsToDb,
   emptyCloudDocs,
   META_COUNTERS_ID,
+  META_PANEL_CREDITS_ID,
   META_SETTINGS_ID,
   nextCounterValue,
   OUTBOX_STORAGE_KEY,
@@ -193,9 +194,10 @@ async function fetchAllFromServer(
       reasons[c] = describeSyncError(snap.reason, `leitura de ${c}`);
     }
   });
-  const [settingsSnap, countersSnap] = await Promise.allSettled([
+  const [settingsSnap, countersSnap, panelCreditsSnap] = await Promise.allSettled([
     getDocFromServer(doc(fs, 'meta', META_SETTINGS_ID)),
     getDocFromServer(doc(fs, 'meta', META_COUNTERS_ID)),
+    getDocFromServer(doc(fs, 'meta', META_PANEL_CREDITS_ID)),
   ]);
   if (settingsSnap.status === 'fulfilled') {
     if (settingsSnap.value.exists()) {
@@ -212,6 +214,14 @@ async function fetchAllFromServer(
   } else {
     failed.push('meta/counters');
     reasons['meta/counters'] = describeSyncError(countersSnap.reason, 'leitura de meta/counters');
+  }
+  if (panelCreditsSnap.status === 'fulfilled') {
+    if (panelCreditsSnap.value.exists()) {
+      docs.panelCredits = panelCreditsSnap.value.data() as Record<string, unknown>;
+    }
+  } else {
+    failed.push('meta/panelCredits');
+    reasons['meta/panelCredits'] = describeSyncError(panelCreditsSnap.reason, 'leitura de meta/panelCredits');
   }
   return { docs, failed, reasons };
 }
@@ -393,6 +403,17 @@ export async function initCloud(opts: {
         throw e;
       }
     }
+    if (typeof d.panelCredits === 'number') {
+      try {
+        await setDoc(doc(fs, 'meta', META_PANEL_CREDITS_ID), {
+          credits: d.panelCredits,
+          dataEpoch: d.dataEpoch ?? 0,
+        });
+      } catch (e) {
+        noteSyncError(describeSyncError(e, 'escrita em meta/panelCredits'));
+        throw e;
+      }
+    }
   }
 
   async function flushOutbox(): Promise<void> {
@@ -534,12 +555,14 @@ export async function initCloud(opts: {
   const latest: Record<string, Record<string, Record<string, unknown>>> = {};
   let latestSettings: Record<string, unknown> | null = null;
   let latestCounters: Record<string, unknown> | null = null;
+  let latestPanelCredits: Record<string, unknown> | null = null;
   const rebuild = () => {
     if (!ready || stopped) return;
     const docs: CloudDocs = {
       collections: {},
       settings: latestSettings,
       counters: latestCounters,
+      panelCredits: latestPanelCredits,
     };
     for (const c of COLLECTIONS) docs.collections[c] = latest[c] || {};
     // Mudança local ainda não confirmada pela nuvem entra por cima do
@@ -632,6 +655,17 @@ export async function initCloud(opts: {
     },
   );
 
+  subscribe<DocumentSnapshot>(
+    'meta/panelCredits',
+    (onNext, onError) => onSnapshot(doc(fs, 'meta', META_PANEL_CREDITS_ID), onNext, onError),
+    (snap) => {
+      latestPanelCredits = snap.exists()
+        ? (snap.data() as Record<string, unknown>)
+        : null;
+      rebuild();
+    },
+  );
+
   // Primeira sincronização (leitura autoritativa do servidor):
   // nuvem vazia → envia o local uma vez; nuvem com dados → nuvem vence.
   // Só depois dela os listeners passam a avisar (flag `ready`).
@@ -643,6 +677,7 @@ export async function initCloud(opts: {
       // este aparelho já tem dela em vez de tratar como vazia e apagar
       // no primeiro rebuild, e mostra erro no selo.
       const localDocs = dbToDocs(opts.local);
+      if (failed.includes('meta/panelCredits')) latestPanelCredits = localDocs.panelCredits;
       for (const c of failed) {
         if (localDocs.collections[c]) latest[c] = { ...localDocs.collections[c] };
         // Se o listener daquela coleção já entregou snapshot, a
@@ -669,6 +704,13 @@ export async function initCloud(opts: {
         if (all.settings) {
           try {
             await setDoc(doc(fs, 'meta', META_SETTINGS_ID), { ...all.settings });
+          } catch {
+            // idem
+          }
+        }
+        if (all.panelCredits) {
+          try {
+            await setDoc(doc(fs, 'meta', META_PANEL_CREDITS_ID), { ...all.panelCredits });
           } catch {
             // idem
           }
