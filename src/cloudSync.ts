@@ -22,6 +22,7 @@ export const COLLECTIONS = [
   'cashSessions',
   'notifications',
   'compatibilities',
+  'subscriptions',
 ] as const;
 
 export type CollectionName = (typeof COLLECTIONS)[number];
@@ -29,18 +30,21 @@ export type CollectionName = (typeof COLLECTIONS)[number];
 
 export const META_SETTINGS_ID = 'settings';
 export const META_COUNTERS_ID = 'counters';
+/** Créditos do painel UniTV (lançamento manual, escrita da equipe). */
+export const META_PANEL_CREDITS_ID = 'panelCredits';
 
 /** Documentos da nuvem, já sem os campos internos do Firestore. */
 export interface CloudDocs {
   collections: Record<string, Record<string, Record<string, unknown>>>;
   settings: Record<string, unknown> | null;
   counters: Record<string, unknown> | null;
+  panelCredits: Record<string, unknown> | null;
 }
 
 export function emptyCloudDocs(): CloudDocs {
   const collections: Record<string, Record<string, Record<string, unknown>>> = {};
   for (const c of COLLECTIONS) collections[c] = {};
-  return { collections, settings: null, counters: null };
+  return { collections, settings: null, counters: null, panelCredits: null };
 }
 
 export function deepEqual(a: unknown, b: unknown): boolean {
@@ -112,6 +116,10 @@ export function dbToDocs(db: DB): CloudDocs {
     nextSaleNumber: db.nextSaleNumber,
     dataEpoch: db.dataEpoch ?? 0,
   };
+  docs.panelCredits = {
+    credits: Math.max(0, Math.floor(db.panelCredits ?? 0)),
+    dataEpoch: db.dataEpoch ?? 0,
+  };
   return docs;
 }
 
@@ -136,6 +144,9 @@ export function docsToDb(docs: CloudDocs): DB {
     if (typeof docs.counters.dataEpoch === 'number') {
       partial.dataEpoch = docs.counters.dataEpoch;
     }
+  }
+  if (docs.panelCredits && typeof docs.panelCredits.credits === 'number') {
+    partial.panelCredits = docs.panelCredits.credits;
   }
   return normalizeDB(partial);
 }
@@ -171,6 +182,8 @@ export interface Diff {
   deletes: { collection: string; id: string }[];
   /** Configurações da loja alteradas (null = sem mudança). */
   settings: Record<string, unknown> | null;
+  /** Créditos do painel alterados (null = sem mudança). */
+  panelCredits: number | null;
 }
 
 /**
@@ -217,7 +230,11 @@ export function diffDB(prev: DB, next: DB): Diff {
   const settings = deepEqual(prev.settings, next.settings)
     ? null
     : { ...next.settings };
-  return { dataEpoch: next.dataEpoch ?? 0, upserts, patches, stockDeltas, deletes, settings };
+  const panelCredits =
+    (prev.panelCredits ?? 0) === (next.panelCredits ?? 0)
+      ? null
+      : Math.max(0, Math.floor(next.panelCredits ?? 0));
+  return { dataEpoch: next.dataEpoch ?? 0, upserts, patches, stockDeltas, deletes, settings, panelCredits };
 }
 
 /** Campos que mudaram entre duas versões do mesmo documento. */
@@ -326,6 +343,7 @@ export function parseOutbox(raw: string | null): Diff[] {
         stockDeltas: Array.isArray(d.stockDeltas) ? d.stockDeltas : [],
         deletes: d.deletes,
         settings: d.settings ?? null,
+        panelCredits: typeof d.panelCredits === 'number' ? d.panelCredits : null,
       }));
   } catch {
     return [];
@@ -360,6 +378,7 @@ export function applyPendingDiffs(
     collections[c] = { ...(docs.collections[c] || {}) };
   }
   let settings = docs.settings;
+  let panelCredits = docs.panelCredits;
   for (const d of pending) {
     for (const u of d.upserts) {
       if (!collections[u.collection]) collections[u.collection] = {};
@@ -382,8 +401,11 @@ export function applyPendingDiffs(
       if (collections[del.collection]) delete collections[del.collection][del.id];
     }
     if (d.settings !== null) settings = { ...d.settings };
+    if (typeof d.panelCredits === 'number') {
+      panelCredits = { credits: d.panelCredits, dataEpoch: d.dataEpoch ?? 0 };
+    }
   }
-  return { collections, settings, counters: docs.counters };
+  return { collections, settings, counters: docs.counters, panelCredits };
 }
 
 /** Registros que um diff toca (coleção/id; settings vira meta/settings).
@@ -397,6 +419,7 @@ export function diffTouchedKeys(d: Diff): string[] {
   for (const s of d.stockDeltas) keys.add(`products/${s.id}`);
   for (const del of d.deletes) keys.add(`${del.collection}/${del.id}`);
   if (d.settings !== null) keys.add('meta/settings');
+  if (typeof d.panelCredits === 'number') keys.add('meta/panelCredits');
   return [...keys];
 }
 
@@ -414,7 +437,7 @@ export function diffTouchedKeys(d: Diff): string[] {
  * para nunca ressuscitar registro apagado na limpeza.
  */
 export function restampCompatibilitiesDiff(d: Diff, epoch: number): Diff | null {
-  if (d.settings !== null || d.stockDeltas.length > 0) return null;
+  if (d.settings !== null || typeof d.panelCredits === 'number' || d.stockDeltas.length > 0) return null;
   const onlyCompat = (c: string) => c === 'compatibilities';
   if (!d.upserts.every((u) => onlyCompat(u.collection))) return null;
   if (!d.patches.every((p) => onlyCompat(p.collection))) return null;
@@ -434,7 +457,8 @@ export function diffIsEmpty(d: Diff): boolean {
     d.patches.length === 0 &&
     d.stockDeltas.length === 0 &&
     d.deletes.length === 0 &&
-    d.settings === null
+    d.settings === null &&
+    typeof d.panelCredits !== 'number'
   );
 }
 
@@ -452,7 +476,8 @@ export function localHasData(db: DB): boolean {
   }
   if (
     db.nextOrderNumber !== seed.nextOrderNumber ||
-    db.nextSaleNumber !== seed.nextSaleNumber
+    db.nextSaleNumber !== seed.nextSaleNumber ||
+    (db.panelCredits ?? 0) !== 0
   ) {
     return true;
   }
@@ -462,7 +487,7 @@ export function localHasData(db: DB): boolean {
 /** A nuvem está vazia quando não há nenhum documento em nenhuma coleção
  * nem nos documentos de meta. */
 export function cloudIsEmpty(docs: CloudDocs): boolean {
-  if (docs.settings !== null || docs.counters !== null) return false;
+  if (docs.settings !== null || docs.counters !== null || docs.panelCredits !== null) return false;
   for (const c of COLLECTIONS) {
     if (Object.keys(docs.collections[c] || {}).length > 0) return false;
   }
@@ -520,6 +545,8 @@ export function applyRemoteDB(local: DB, remote: DB): DB {
 export function clearedDB(db: DB, dataEpoch: number): DB {
   return {
     ...db,
+    subscriptions: [],
+    panelCredits: 0,
     customers: [],
     products: [],
     orders: [],
