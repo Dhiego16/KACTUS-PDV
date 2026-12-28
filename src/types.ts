@@ -223,7 +223,14 @@ export type SubscriptionPlan = 'mensal' | 'trimestral' | 'anual';
  * conta, o plano, o valor e o vencimento. Ver src/subscriptions.ts. */
 export interface Subscription {
   id: string;
-  customerId: string;
+  /** Nome próprio do assinante UniTV — NÃO é cliente da assistência
+   * (28/12/2026: os dois cadastros não se juntam). */
+  name?: string;
+  /** Telefone/WhatsApp próprio do assinante. */
+  phone?: string;
+  /** Legado: vínculo antigo com cliente da assistência. Não é mais
+   * criado nem usado para casar cadastro; só leitura de registro velho. */
+  customerId?: string;
   plan: SubscriptionPlan;
   price: number;
   /** Início do ciclo atual, "YYYY-MM-DD". */
