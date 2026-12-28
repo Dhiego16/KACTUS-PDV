@@ -17,6 +17,7 @@ import {
   validateSubscriptionForm,
 } from '../subscriptions';
 import { readSpreadsheetRows } from '../xlsxRows';
+import { applyImportedUnitvCleanup, planImportedUnitvCleanup } from '../customerSearch';
 import { reserveSaleNumber, DataEpochChangedError } from '../cloud';
 import { alertPopup, confirmPopup } from '../popupQueue';
 
@@ -270,6 +271,29 @@ export default function Subscriptions({
     }
   }
 
+  // Limpeza da primeira importação (28/12/2026): ela criou cliente da
+  // assistência para cada conta. Só o Dono limpa, só os seguros (mesmo
+  // instante da assinatura, sem OS/venda); dúvida fica. Assinatura
+  // nunca é apagada.
+  const cleanupPlan = useMemo(() => planImportedUnitvCleanup(db), [db]);
+  async function cleanupImportedCustomers() {
+    const plan = planImportedUnitvCleanup(db);
+    if (!plan.safeIds.length) return;
+    const ok = await confirmPopup(
+      `Remover ${plan.safeIds.length} cliente(s) que a importação do UniTV criou na base da assistência? Cliente antigo da loja não sai, assinatura não é apagada${plan.uncertainIds.length ? ` e ${plan.uncertainIds.length} sem certeza ficam` : ''}.`,
+      'Limpar clientes do UniTV',
+    );
+    if (!ok) return;
+    const result = applyImportedUnitvCleanup(db);
+    update((d) => {
+      d.customers = result.customers;
+      d.subscriptions = result.subscriptions;
+    });
+    await alertPopup(
+      `Limpeza pronta: clientes da assistência de ${result.customersBefore} para ${result.customersAfter} (${result.removed} removido(s)${result.uncertain ? `, ${result.uncertain} sem certeza mantido(s)` : ''}). Confira o selo de sincronização no topo.`,
+    );
+  }
+
   const lowCredits = db.panelCredits < LOW_CREDITS_THRESHOLD;
 
   return (
@@ -282,6 +306,11 @@ export default function Subscriptions({
         <span className="spacer" />
         {user.role === 'admin' && (
           <>
+            {cleanupPlan.safeIds.length > 0 && (
+              <button className="btn secondary" onClick={() => void cleanupImportedCustomers()}>
+                Limpar clientes do UniTV ({cleanupPlan.safeIds.length})
+              </button>
+            )}
             <button className="btn secondary" onClick={() => importFileRef.current?.click()}>
               Importar planilha
             </button>
