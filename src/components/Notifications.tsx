@@ -205,7 +205,7 @@ export default function Notifications({
       db.sales.length + db.expenses.length + db.cashSessions.length +
       db.notifications.length;
     const ok = await confirmPopup(
-      `Apagar TODOS os dados da loja? Vão sair ${db.orders.length} OS, ${db.sales.length} venda(s), ${db.customers.length} cliente(s), ${db.products.length} produto(s) e ${db.notifications.length} aviso(s) (${total} registros), na nuvem e nos aparelhos. A numeração recomeça: próxima OS #1001 e próxima venda #5001. Equipe, senhas e configurações da loja ficam. Faça backup antes se quiser guardar uma cópia. Não use o PDV em outro aparelho durante a limpeza.`,
+      `Apagar TODOS os dados da loja? Vão sair ${db.orders.length} OS, ${db.sales.length} venda(s), ${db.customers.length} cliente(s), ${db.products.length} produto(s) e ${db.notifications.length} aviso(s) e ${db.subscriptions.length} assinatura(s) (${total} registros), na nuvem e nos aparelhos. A numeração recomeça: próxima OS #1001 e próxima venda #5001. Equipe, senhas e configurações da loja ficam. Faça backup antes se quiser guardar uma cópia. Não use o PDV em outro aparelho durante a limpeza.`,
       'Apagar todos os dados',
     );
     if (!ok) return;
