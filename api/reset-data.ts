@@ -35,6 +35,7 @@ export const RESET_COLLECTIONS = [
   'expenses',
   'cashSessions',
   'notifications',
+  'subscriptions',
 ] as const;
 
 export function createResetDataHandler(admin: AdminDeps | null) {
@@ -133,6 +134,12 @@ export function createResetDataHandler(admin: AdminDeps | null) {
     for (const doc of compatSnap.docs) {
       await admin.firestore.collection('compatibilities').doc(doc.id).update({ dataEpoch });
     }
+
+    // Créditos do painel zeram junto, já na geração nova.
+    await admin.firestore.collection('meta').doc('panelCredits').set(
+      { credits: 0, dataEpoch },
+      { merge: true },
+    );
 
     // Conferência final: contagens zeradas na nuvem.
     const remaining: Record<string, number> = {};
