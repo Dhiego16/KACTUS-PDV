@@ -12,6 +12,7 @@ const Dashboard = lazy(() => import('./components/Dashboard'));
 const CashRegister = lazy(() => import('./components/CashRegister'));
 const Notifications = lazy(() => import('./components/Notifications'));
 const Compatibility = lazy(() => import('./components/Compatibility'));
+const Subscriptions = lazy(() => import('./components/Subscriptions'));
 import StatusLookup from './components/StatusLookup';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
@@ -32,10 +33,11 @@ const SHORT_LABELS: Partial<Record<Tab, string>> = {
   stock: 'Estoque',
   customers: 'Clientes',
   compat: 'Capas',
+  subscriptions: 'Assin.',
   notices: 'Avisos',
 };
 /** Abas principais da barrinha; o restante vai para o “Mais”. */
-const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'compat', 'customers', 'stock', 'notices'];
+const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'subscriptions', 'compat', 'customers', 'stock', 'notices'];
 
 const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'dashboard', label: 'Painel do dono', roles: ['admin'] },
@@ -45,6 +47,7 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'stock', label: 'Estoque', roles: ['admin', 'caixa', 'tecnico'] },
   { id: 'customers', label: 'Clientes', roles: ['admin', 'caixa'] },
   { id: 'compat', label: 'Compatibilidade', roles: ['admin', 'caixa', 'tecnico'] },
+  { id: 'subscriptions', label: 'Assinaturas', roles: ['admin', 'caixa'] },
   { id: 'notices', label: 'Avisos e configurações', roles: ['admin', 'caixa', 'tecnico'] },
 ];
 
@@ -280,8 +283,15 @@ export default function App() {
     .filter((t): t is (typeof TABS)[number] => Boolean(t));
   const mainBottomTabs = bottomTabs.slice(0, 4);
   const moreTabs = bottomTabs.slice(4);
+  const subsBadge = db.subscriptions.filter((x) => {
+    const end = new Date(x.expiresAt + 'T12:00:00').getTime();
+    const now = new Date(); now.setHours(12, 0, 0, 0);
+    return Math.round((end - now.getTime()) / 86400000) <= 3;
+  }).length;
   const badgeFor = (id: Tab) =>
-    id === 'notices'
+    id === 'subscriptions'
+      ? subsBadge
+      : id === 'notices'
       ? db.notifications.filter((n) => n.status === 'pendente').length
       : id === 'stock'
         ? db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length
@@ -308,6 +318,9 @@ export default function App() {
               )}
               {t.id === 'stock' && db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length > 0 && (
                 <span className="badge" style={{ background: '#b91c1c' }}>{db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length}</span>
+              )}
+              {t.id === 'subscriptions' && subsBadge > 0 && (
+                <span className="badge">{subsBadge}</span>
               )}
             </button>
           ))}
@@ -342,6 +355,7 @@ export default function App() {
         {tab === 'stock' && <Stock db={db} update={update} user={user} />}
         {tab === 'customers' && <Customers db={db} update={update} onNewOrder={(id) => { setNewOrderCustomerId(id); setTab('orders'); }} />}
         {tab === 'compat' && <Compatibility db={db} update={update} user={user} />}
+        {tab === 'subscriptions' && <Subscriptions db={db} update={update} user={user} />}
         {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
         </Suspense>
       </main>
