@@ -12,6 +12,7 @@ import {
   subscriptionSummary,
   subscriptionWhatsappMessage,
   mergeSubscriptionImport,
+  planPrice,
   parseSubscriptionImportRows,
   validateSubscriptionForm,
 } from '../subscriptions';
@@ -37,16 +38,13 @@ export default function Subscriptions({
   const [search, setSearch] = useState('');
   const [creditsInput, setCreditsInput] = useState<string | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
-  const [importPrice, setImportPrice] = useState(30);
 
   // Formulário de cadastro/edição (editing = null é cadastro novo).
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Subscription | null>(null);
-  const [customerId, setCustomerId] = useState('');
-  const [newName, setNewName] = useState('');
-  const [newPhone, setNewPhone] = useState('');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [plan, setPlan] = useState<SubscriptionPlan>('mensal');
-  const [price, setPrice] = useState(0);
   const [startedAt, setStartedAt] = useState(today);
   const [expiresAt, setExpiresAt] = useState(() => addPlanMonths(today, 'mensal'));
   const [username, setUsername] = useState('');
@@ -64,7 +62,10 @@ export default function Subscriptions({
   const [callMessage, setCallMessage] = useState('');
 
   const summary = subscriptionSummary(db.subscriptions, today);
-  const customerOf = (s: Subscription) => db.customers.find((c) => c.id === s.customerId);
+  const legacyCustomerOf = (s: Subscription) =>
+    s.customerId ? db.customers.find((c) => c.id === s.customerId) : undefined;
+  const nameOf = (s: Subscription) => s.name || legacyCustomerOf(s)?.name || s.username;
+  const phoneOf = (s: Subscription) => s.phone || legacyCustomerOf(s)?.phone || '';
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -73,11 +74,10 @@ export default function Subscriptions({
       if (filter === 'vencendo' && st !== 'vencendo') return false;
       if (filter === 'vencidos' && st !== 'vencido') return false;
       if (!q) return true;
-      const c = customerOf(s);
       return (
         s.username.toLowerCase().includes(q) ||
-        (c?.name || '').toLowerCase().includes(q) ||
-        (c?.phone || '').includes(q)
+        nameOf(s).toLowerCase().includes(q) ||
+        phoneOf(s).includes(q)
       );
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -85,11 +85,9 @@ export default function Subscriptions({
 
   function openNew() {
     setEditing(null);
-    setCustomerId('');
-    setNewName('');
-    setNewPhone('');
+    setName('');
+    setPhone('');
     setPlan('mensal');
-    setPrice(0);
     setStartedAt(today);
     setExpiresAt(addPlanMonths(today, 'mensal'));
     setUsername('');
@@ -99,11 +97,9 @@ export default function Subscriptions({
 
   function openEdit(s: Subscription) {
     setEditing(s);
-    setCustomerId(s.customerId);
-    setNewName('');
-    setNewPhone('');
+    setName(nameOf(s));
+    setPhone(phoneOf(s));
     setPlan(s.plan);
-    setPrice(s.price);
     setStartedAt(s.startedAt);
     setExpiresAt(s.expiresAt);
     setUsername(s.username);
@@ -124,25 +120,18 @@ export default function Subscriptions({
 
   function submitForm(e: React.FormEvent) {
     e.preventDefault();
-    const err = validateSubscriptionForm({
-      customerId, newName, newPhone, price, startedAt, expiresAt, username,
-    });
+    const err = validateSubscriptionForm({ name, phone, startedAt, expiresAt, username });
     if (err) { setFormError(err); return; }
+    // Assinante UniTV não entra no cadastro de clientes da assistência:
+    // nome/telefone vivem na própria assinatura, valor é o padrão.
     update((d) => {
-      let cid = customerId;
-      if (cid === '__new__') {
-        cid = uid();
-        d.customers.push({
-          id: cid, name: newName.trim(), phone: newPhone.trim(), cpf: '',
-          createdAt: new Date().toISOString(),
-        });
-      }
       if (editing) {
         const s = d.subscriptions.find((x) => x.id === editing.id);
         if (s) {
-          s.customerId = cid;
+          s.name = name.trim();
+          s.phone = phone.trim();
           s.plan = plan;
-          s.price = price;
+          s.price = planPrice(plan);
           s.startedAt = startedAt;
           s.expiresAt = expiresAt;
           s.username = username.trim();
@@ -150,9 +139,10 @@ export default function Subscriptions({
       } else {
         d.subscriptions.push({
           id: uid(),
-          customerId: cid,
+          name: name.trim(),
+          phone: phone.trim(),
           plan,
-          price,
+          price: planPrice(plan),
           startedAt,
           expiresAt,
           username: username.trim(),
@@ -168,9 +158,8 @@ export default function Subscriptions({
       await alertPopup('Somente o dono pode excluir uma assinatura.');
       return;
     }
-    const c = customerOf(s);
     if (!(await confirmPopup(
-      `Excluir a assinatura de ${c?.name || s.username} (usuário ${s.username})? O cadastro sai do PDV; a conta no painel não é mexida.`,
+      `Excluir a assinatura de ${nameOf(s)} (usuário ${s.username})? O cadastro sai do PDV; a conta no painel não é mexida.`,
       'Excluir assinatura',
     ))) return;
     update((d) => { d.subscriptions = d.subscriptions.filter((x) => x.id !== s.id); });
@@ -217,7 +206,7 @@ export default function Subscriptions({
       change: payment === 'Dinheiro' ? Math.max(0, received - renewing.price) : 0,
       orderId: null,
       orderIds: [],
-      customerId: renewing.customerId,
+      customerId: null,
       cashier: user.name,
       createdAt: new Date().toISOString(),
     };
@@ -236,13 +225,12 @@ export default function Subscriptions({
   }
 
   function openWhatsapp(s: Subscription) {
-    const c = customerOf(s);
-    if (!c?.phone) {
-      void alertPopup('Este cliente não tem telefone cadastrado. Edite o cliente para avisar no WhatsApp.');
+    if (!phoneOf(s)) {
+      void alertPopup('Este assinante não tem telefone cadastrado. Edite a assinatura para avisar no WhatsApp.');
       return;
     }
     setCalling(s);
-    setCallMessage(subscriptionWhatsappMessage(s, c.name, db.settings.shopName, today));
+    setCallMessage(subscriptionWhatsappMessage(s, nameOf(s), db.settings.shopName, today));
   }
 
   function saveCredits() {
@@ -265,22 +253,17 @@ export default function Subscriptions({
       const existing = new Set(db.subscriptions.map((x) => x.username.trim().toLowerCase()));
       const novos = records.filter((r) => !existing.has(r.username.toLowerCase())).length;
       const ok = await confirmPopup(
-        `Importar ${records.length} conta(s) da planilha como plano mensal de ${brl(importPrice)}? ${novos} nova(s) e ${records.length - novos} já existente(s) serão atualizada(s). A senha da planilha não é importada e nada é apagado.`,
+        `Importar ${records.length} conta(s) da planilha como plano mensal de ${brl(planPrice('mensal'))}? ${novos} nova(s) e ${records.length - novos} já existente(s) serão atualizada(s). A senha da planilha não é importada e nada é apagado.`,
         'Importar planilha',
       );
       if (!ok) return;
       const result = mergeSubscriptionImport(db, records, {
-        plan: 'mensal',
-        price: importPrice,
         nowISO: new Date().toISOString(),
         uid,
       });
-      update((d) => {
-        d.customers = result.customers;
-        d.subscriptions = result.subscriptions;
-      });
+      update((d) => { d.subscriptions = result.subscriptions; });
       await alertPopup(
-        `Importação pronta: ${result.imported} assinatura(s) nova(s), ${result.updated} atualizada(s), ${result.customersCreated} cliente(s) criado(s). Confira o selo de sincronização no topo.`,
+        `Importação pronta: ${result.imported} assinatura(s) nova(s), ${result.updated} atualizada(s). Confira o selo de sincronização no topo.`,
       );
     } catch {
       await alertPopup('Não consegui ler essa planilha. Tente exportar de novo do painel em .xlsx.');
@@ -299,14 +282,6 @@ export default function Subscriptions({
         <span className="spacer" />
         {user.role === 'admin' && (
           <>
-            <label className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              Valor mensal R$
-              <input
-                type="number" min={0} step="0.01" inputMode="decimal" aria-label="Valor mensal da importação"
-                value={importPrice || ''} onChange={(e) => setImportPrice(Number(e.target.value))}
-                style={{ width: 80 }}
-              />
-            </label>
             <button className="btn secondary" onClick={() => importFileRef.current?.click()}>
               Importar planilha
             </button>
@@ -396,13 +371,12 @@ export default function Subscriptions({
             </thead>
             <tbody>
               {visible.map((s) => {
-                const c = customerOf(s);
                 const st = subscriptionStatus(s, today);
                 return (
                   <tr key={s.id}>
                     <td data-label="Cliente">
-                      <strong>{c?.name || 'Cliente removido'}</strong>
-                      {c?.phone && <><br /><span className="muted small">{c.phone}</span></>}
+                      <strong>{nameOf(s)}</strong>
+                      {phoneOf(s) && <><br /><span className="muted small">{phoneOf(s)}</span></>}
                     </td>
                     <td data-label="Plano">{PLAN_LABELS[s.plan]}</td>
                     <td data-label="Valor" className="num">{brl(s.price)}</td>
@@ -436,22 +410,10 @@ export default function Subscriptions({
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{editing ? 'Editar assinatura' : 'Nova assinatura'}</h2>
             <form onSubmit={submitForm}>
-              <div className="field">
-                <label>Cliente</label>
-                <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-                  <option value="">Selecione…</option>
-                  {db.customers.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name} — {c.phone}</option>
-                  ))}
-                  <option value="__new__">+ Cadastrar cliente novo</option>
-                </select>
+              <div className="grid-2">
+                <div className="field"><label>Nome do assinante</label><input value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
+                <div className="field"><label>Telefone / WhatsApp</label><input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(62) 99999-9999" /></div>
               </div>
-              {customerId === '__new__' && (
-                <div className="grid-2">
-                  <div className="field"><label>Nome do cliente</label><input value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus /></div>
-                  <div className="field"><label>Telefone / WhatsApp</label><input value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="(62) 99999-9999" /></div>
-                </div>
-              )}
               <div className="grid-2">
                 <div className="field">
                   <label>Plano</label>
@@ -462,8 +424,8 @@ export default function Subscriptions({
                   </select>
                 </div>
                 <div className="field">
-                  <label>Valor (R$)</label>
-                  <input type="number" min={0} step="0.01" value={price || ''} onChange={(e) => setPrice(Number(e.target.value))} placeholder="35,00" />
+                  <label>Valor padrão</label>
+                  <p style={{ margin: '8px 0 0' }}><strong>{brl(planPrice(plan))}</strong></p>
                 </div>
               </div>
               <div className="grid-2">
@@ -495,7 +457,7 @@ export default function Subscriptions({
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>Renovar assinatura</h2>
             <p>
-              <strong>{customerOf(renewing)?.name || renewing.username}</strong> · Plano {PLAN_LABELS[renewing.plan]} · {brl(renewing.price)}
+              <strong>{nameOf(renewing)}</strong> · Plano {PLAN_LABELS[renewing.plan]} · {brl(renewing.price)}
               <br />
               <span className="muted">
                 Vencimento atual {fmtDate(renewing.expiresAt)} → novo vencimento{' '}
@@ -529,14 +491,14 @@ export default function Subscriptions({
       {calling && (
         <div className="modal-backdrop" onClick={() => setCalling(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Avisar {customerOf(calling)?.name}</h2>
+            <h2>Avisar {nameOf(calling)}</h2>
             <p className="muted small">Confira e edite a mensagem. O WhatsApp abre com ela pronta; o envio é seu.</p>
             <div className="field"><label>Mensagem</label><textarea rows={5} value={callMessage} onChange={(e) => setCallMessage(e.target.value)} /></div>
             <div className="actions">
               <button type="button" className="btn ghost" onClick={() => setCalling(null)}>Cancelar</button>
               <a
                 className="btn"
-                href={whatsappLink(customerOf(calling)?.phone || '', callMessage)}
+                href={whatsappLink(phoneOf(calling), callMessage)}
                 target="_blank"
                 rel="noreferrer"
                 onClick={() => setCalling(null)}
