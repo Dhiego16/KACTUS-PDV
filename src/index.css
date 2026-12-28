@@ -95,6 +95,41 @@ a { color: var(--blue-text); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn.block { width: 100%; }
 .link-btn { background: none; border: none; color: var(--blue-text); text-decoration: underline; padding: 4px; font-size: 14px; }
+/* Cliente da Nova OS por busca digitando: lista curta de parecidos,
+   sem despejar a base inteira (28/12/2026). */
+.customer-options {
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--input-bg);
+}
+.customer-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  padding: 11px 12px;
+  font-size: 15px;
+  min-height: 48px;
+}
+.customer-option:last-child { border-bottom: none; }
+.customer-option:hover { background: var(--blue-light); }
+.customer-add { margin-top: 8px; }
+.customer-selected {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input-bg);
+  min-height: 48px;
+}
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 .error { color: var(--red); font-weight: 600; }
