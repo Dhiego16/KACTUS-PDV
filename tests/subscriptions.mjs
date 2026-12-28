@@ -200,7 +200,10 @@ t('importação: botão só do dono na aba', () => {
   // Sem caixa de valor e sem juntar assinante com cliente da assistência.
   assert.equal(comp.includes('Valor mensal'), false);
   assert.equal(comp.includes('d.customers.push'), false);
-  assert.equal(comp.includes('result.customers'), false);
+  // result.customers só existe na limpeza dos importados (28/12/2026
+  // à noite), nunca na importação.
+  assert.ok(comp.includes('applyImportedUnitvCleanup'));
+  assert.ok(comp.includes('d.subscriptions = result.subscriptions'));
 });
 
 console.log(`\n${n} testes de assinaturas OK`);
