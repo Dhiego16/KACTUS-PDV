@@ -120,6 +120,9 @@ export interface SaleItem {
    * (Fase 2, item 2b). Ver Pos.chargeOrder / Pos.finishSale.
    */
   orderId?: string;
+  /** Id da assinatura renovada neste item (só na venda de renovação
+   * gerada pela aba Assinaturas). */
+  subscriptionId?: string;
 }
 
 export interface Sale {
@@ -213,8 +216,34 @@ export interface Compatibility {
   createdAt: string;
 }
 
+export type SubscriptionPlan = 'mensal' | 'trimestral' | 'anual';
+
+/** Assinatura UniTV controlada pela loja (28/12/2026). O PDV NÃO entra
+ * no painel de revenda nem guarda senha do cliente — só o usuário da
+ * conta, o plano, o valor e o vencimento. Ver src/subscriptions.ts. */
+export interface Subscription {
+  id: string;
+  customerId: string;
+  plan: SubscriptionPlan;
+  price: number;
+  /** Início do ciclo atual, "YYYY-MM-DD". */
+  startedAt: string;
+  /** Vencimento, "YYYY-MM-DD" (dia local de Brasília). */
+  expiresAt: string;
+  /** Usuário da conta no painel. Senha NUNCA é guardada. */
+  username: string;
+  createdAt: string;
+  /** Última renovação pelo PDV (ISO). Ausente se nunca renovou aqui. */
+  lastRenewedAt?: string;
+}
+
 export interface DB {
   users: User[];
+  /** Assinaturas UniTV da loja (coleção `subscriptions`). */
+  subscriptions: Subscription[];
+  /** Créditos restantes no painel de revenda, lançados manualmente
+   * (meta/panelCredits). O PDV avisa quando baixa de 5. */
+  panelCredits: number;
   /** Compatibilidades confirmadas na loja (cadastro manual). A base de
    * referência do sistema não mora aqui. Sobrevive à limpeza total:
    * é conhecimento da loja, não registro de venda/OS. */
