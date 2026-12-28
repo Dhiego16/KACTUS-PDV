@@ -59,12 +59,16 @@ t('fim de mês não estoura: 31/01 + mensal vence 28/02', () => {
 });
 
 t('validação do cadastro', () => {
-  const base = { customerId: 'c1', newName: '', newPhone: '', price: 35, startedAt: TODAY, expiresAt: '2027-01-28', username: 'joao' };
+  const base = { name: 'João', phone: '62999990000', startedAt: TODAY, expiresAt: '2027-01-28', username: 'joao' };
   assert.equal(subs.validateSubscriptionForm(base), null);
   assert.match(subs.validateSubscriptionForm({ ...base, username: ' ' }), /usuário/);
-  assert.match(subs.validateSubscriptionForm({ ...base, price: 0 }), /valor/);
+  assert.match(subs.validateSubscriptionForm({ ...base, name: ' ' }), /nome do assinante/);
   assert.match(subs.validateSubscriptionForm({ ...base, expiresAt: '2026-12-01' }), /antes do início/);
-  assert.match(subs.validateSubscriptionForm({ ...base, customerId: '__new__', newName: 'Ana', newPhone: '' }), /nome e telefone/);
+  // Valor padrão fixo: R$ 30 mensal, derivados sem caixa de valor.
+  assert.equal(subs.DEFAULT_MONTHLY_PRICE, 30);
+  assert.equal(subs.planPrice('mensal'), 30);
+  assert.equal(subs.planPrice('trimestral'), 90);
+  assert.equal(subs.planPrice('anual'), 360);
 });
 
 t('WhatsApp muda com o status e nunca leva senha', () => {
@@ -86,12 +90,17 @@ t('normalizeDB: backup antigo ganha campos; registro quebrado e senha caem', () 
     panelCredits: 7.9,
     subscriptions: [
       { ...mk('2027-01-28'), password: 'segredo' },
+      // Assinante sem vínculo com a assistência: nome/telefone próprios.
+      { id: 'z', name: 'Assinante Um', phone: '62999990001', plan: 'mensal', price: 30, startedAt: TODAY, expiresAt: '2027-01-28', username: 'assinante1', createdAt: '' },
       { id: 'x', customerId: 'c1', username: '', expiresAt: '2027-01-28' },
       { id: 'y', customerId: 'c1', username: 'ana', expiresAt: 'sem-data' },
     ],
   });
-  assert.equal(withSubs.subscriptions.length, 1);
+  assert.equal(withSubs.subscriptions.length, 2);
   assert.equal('password' in withSubs.subscriptions[0], false);
+  assert.equal(withSubs.subscriptions[1].name, 'Assinante Um');
+  assert.equal(withSubs.subscriptions[1].phone, '62999990001');
+  assert.equal(withSubs.subscriptions[1].customerId, undefined);
   assert.equal(withSubs.panelCredits, 7);
 });
 
@@ -157,7 +166,7 @@ t('tela: aba para admin/caixa, excluir só dono, modal e popup intactos', () => 
 });
 
 
-t('importação: planilha vira registro sem senha, cliente/assinatura sem duplicar', () => {
+t('importação: sem senha, sem juntar com cliente da assistência, valor padrão', () => {
   const rows = [
     ['Revendedor', 'Conta', 'Senha inicial', 'Data de validade da conta', 'Nome do comprador', 'Telefone do comprador', 'Data de criação', 'Nome do pacote'],
     ['loja@', 'user1', 'NAO-IMPORTAR', '2027-01-28 10:00:00', 'Cliente Um', '62 99999-0001', '2026-12-28 10:00:00', 'Plano Basico'],
@@ -168,23 +177,30 @@ t('importação: planilha vira registro sem senha, cliente/assinatura sem duplic
   assert.equal(JSON.stringify(records).includes('NAO-IMPORTAR'), false);
   assert.equal(records[1].name, 'user2');
   let seq = 0;
-  const opts = { plan: 'mensal', price: 30, nowISO: '2026-12-28T23:00:00.000Z', uid: () => 'id' + (++seq) };
-  const first = subs.mergeSubscriptionImport({ customers: [], subscriptions: [] }, records, opts);
+  const opts = { nowISO: '2026-12-28T23:00:00.000Z', uid: () => 'id' + (++seq) };
+  const first = subs.mergeSubscriptionImport({ subscriptions: [] }, records, opts);
   assert.equal(first.imported, 2);
-  assert.equal(first.customersCreated, 2);
   assert.equal(first.subscriptions[0].price, 30);
+  // Nome/telefone próprios na assinatura, nenhum vínculo com a assistência.
+  assert.equal(first.subscriptions[0].name, 'Cliente Um');
+  assert.equal(first.subscriptions[0].phone, '62999990001');
+  assert.equal(first.subscriptions[0].customerId, undefined);
+  assert.equal('customers' in first, false);
   // Reimportar a mesma planilha atualiza, não duplica.
   const again = subs.mergeSubscriptionImport(first, records, opts);
   assert.equal(again.imported, 0);
   assert.equal(again.updated, 2);
   assert.equal(again.subscriptions.length, 2);
-  assert.equal(again.customers.length, 2);
 });
 
 t('importação: botão só do dono na aba', () => {
   const comp = readFileSync('src/components/Subscriptions.tsx', 'utf8');
   assert.match(comp, /user\.role === 'admin' && \([\s\S]*?Importar planilha/);
   assert.match(comp, /A senha da planilha não é importada/);
+  // Sem caixa de valor e sem juntar assinante com cliente da assistência.
+  assert.equal(comp.includes('Valor mensal'), false);
+  assert.equal(comp.includes('d.customers.push'), false);
+  assert.equal(comp.includes('result.customers'), false);
 });
 
 console.log(`\n${n} testes de assinaturas OK`);
