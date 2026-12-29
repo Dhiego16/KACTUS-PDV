@@ -6,12 +6,19 @@
 export type PrintFormat = 'thermal-80' | 'thermal-58' | 'a4';
 
 export const OS_PRINT_FORMAT: PrintFormat = 'a4';
+
+/**
+ * A OS A4 sai por padrão em 2 vias, uma folha para cada (pedido do
+ * Dhiego em 29/12/2026): a primeira fica com o cliente, a segunda com
+ * a loja. Conteúdo idêntico nas duas, só muda o rótulo da via.
+ */
+export const OS_COPIES = ['Via do cliente', 'Via da loja'] as const;
 export const SALE_PRINT_FORMATS: PrintFormat[] = ['thermal-80', 'thermal-58'];
 
 export const PRINT_FORMAT_LABELS: Record<PrintFormat, string> = {
   'thermal-80': 'Térmica 80mm',
   'thermal-58': 'Térmica 58mm',
-  a4: 'Folha A4 (com assinaturas)',
+  a4: 'Folha A4 — 2 vias (cliente e loja)',
 };
 
 /**
