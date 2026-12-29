@@ -262,7 +262,7 @@ export default function Notifications({
         <div className="panel">
           <h2>Avisos de WhatsApp</h2>
           <div className="notice">
-            O sistema monta o aviso sozinho quando uma OS é aberta ou muda de status. Com o WhatsApp automático ligado neste PC, ele sai sozinho; senão, o envio é com um toque — clique em “Enviar no WhatsApp”, confira a mensagem e toque em enviar no WhatsApp. Depois marque como enviado aqui.
+            O sistema monta o aviso sozinho quando uma OS é aberta ou muda de status, e também os avisos de vencimento do UniTV (vencendo em 3 dias, vencendo hoje e vencido há 1 dia, em horário comercial). Com o WhatsApp automático ligado neste PC, ele sai sozinho; senão, o envio é com um toque — clique em “Enviar no WhatsApp”, confira a mensagem e toque em enviar no WhatsApp. Depois marque como enviado aqui.
           </div>
           <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
             <strong>WhatsApp automático (programa no PC da loja)</strong>
@@ -289,7 +289,7 @@ export default function Notifications({
           {db.notifications.map((n) => (
             <div key={n.id} style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                <strong>OS #{n.orderNumber} — {n.phone || 'cliente sem telefone (aviso interno)'}</strong>
+                <strong>{n.kind === 'unitv' ? (n.title || 'UniTV') : `OS #${n.orderNumber}`} — {n.phone || 'cliente sem telefone (aviso interno)'}</strong>
                 <span className={n.status === 'pendente' ? 'pill amber' : n.status === 'enviado' ? 'pill green' : 'pill gray'}>{n.status}{n.sentVia === 'automatico' ? ' · automático' : ''}</span>
               </div>
               <p className="small" style={{ margin: '8px 0' }}>{fmtDateTime(n.createdAt)}{n.autoError && n.status === 'pendente' ? ` — ${n.autoError}` : ''}</p>
@@ -308,7 +308,7 @@ export default function Notifications({
                 {n.status === 'pendente' && (
                   <>
                     <button className="btn success" onClick={() => update((d) => { const x = d.notifications.find((y) => y.id === n.id); if (x) { x.status = 'enviado'; x.sentVia = 'manual'; x.sentAt = new Date().toISOString(); } })}>Marcar como enviado</button>
-                    <button className="btn ghost" onClick={async () => { if (await confirmPopup(`Descartar o aviso da OS #${n.orderNumber}? Ele sai da lista de pendentes e não será enviado ao cliente.`, 'Descartar aviso')) update((d) => { const x = d.notifications.find((y) => y.id === n.id); if (x) x.status = 'descartado'; }); }}>Descartar</button>
+                    <button className="btn ghost" onClick={async () => { if (await confirmPopup(`Descartar ${n.kind === 'unitv' ? 'este aviso do UniTV' : `o aviso da OS #${n.orderNumber}`}? Ele sai da lista de pendentes e não será enviado ao cliente.`, 'Descartar aviso')) update((d) => { const x = d.notifications.find((y) => y.id === n.id); if (x) x.status = 'descartado'; }); }}>Descartar</button>
                   </>
                 )}
               </div>
