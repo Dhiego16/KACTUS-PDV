@@ -1,7 +1,12 @@
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LOGO_DATA_URI } from '../logo';
 import type { Customer, Sale, ServiceOrder, Settings } from '../types';
 import { brl, fmtDate, fmtDateTimeFull, fmtExpectedDateFull, orderTotal, warrantyEndDate, warrantyTermLines } from '../store';
+import {
+  canAutoPrint, currentPrintHtml, designatedPrinter, loadPrintAuto,
+  loadWhatsappConfig, printViaGateway, printerKindLabel, type PrinterKind,
+} from '../printers';
 
 import { OS_COPIES, PRINT_FORMAT_LABELS, PRINT_PAGE_CSS, resolvePrintFormat, type PrintFormat } from '../printFormat';
 
@@ -364,6 +369,13 @@ function OsA4({
   );
 }
 
+/**
+ * Modal de imprimir. Com impressora designada pelo Dono e o automático
+ * ligado neste PC, imprime sozinho na certa ao abrir (faixa verde, sem
+ * escolher impressora) — desenho aprovado em 29/12/2026. Sem designação,
+ * automático desligado ou programa do PC sem resposta: jeito manual de
+ * sempre, pela janela do navegador.
+ */
 export function PrintPreview({
   title,
   format,
@@ -371,6 +383,8 @@ export function PrintPreview({
   allowedFormats,
   hint,
   onClose,
+  settings,
+  kind,
   children,
 }: {
   title: string;
@@ -380,12 +394,67 @@ export function PrintPreview({
   allowedFormats: PrintFormat[];
   hint: string;
   onClose: () => void;
+  /** Configurações da loja (impressoras designadas). */
+  settings?: Settings;
+  /** OS vai para a A4 designada; cupom, para a térmica designada. */
+  kind?: PrinterKind;
   children: React.ReactNode;
 }) {
+  const cfg = loadWhatsappConfig();
+  const printerName = settings && kind ? designatedPrinter(settings, kind) : '';
+  const auto = !!(settings && kind && canAutoPrint(settings, kind, cfg, loadPrintAuto()));
+  const [estado, setEstado] = useState<'manual' | 'enviando' | 'impresso' | 'falhou'>(auto ? 'enviando' : 'manual');
+  const [erro, setErro] = useState('');
+  const jaImprimiu = useRef(false);
+
+  async function imprimirAutomatico() {
+    if (!kind || !printerName) return;
+    setEstado('enviando');
+    setErro('');
+    try {
+      const html = currentPrintHtml(format, title);
+      if (!html) throw new Error('documento não estava pronto');
+      await printViaGateway(cfg, { tipo: kind, impressora: printerName, titulo: title, html });
+      setEstado('impresso');
+    } catch (e) {
+      setEstado('falhou');
+      setErro(e instanceof Error ? e.message : 'sem resposta do programa do PC');
+    }
+  }
+
+  // Ao abrir com automático ligado, já manda para a designada — uma vez
+  // só (reabrir o modal é outra impressão; "Imprimir de novo" repete).
+  useEffect(() => {
+    if (auto && !jaImprimiu.current) {
+      jaImprimiu.current = true;
+      void imprimirAutomatico();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto]);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>{title}</h2>
+        {auto && estado !== 'falhou' && (
+          <div className="print-auto-banner" role="status">
+            {estado === 'impresso'
+              ? `Impresso na ${printerName} — ${kind ? printerKindLabel(kind) : ''}, sem escolher impressora.`
+              : `Imprimindo na ${printerName} — ${kind ? printerKindLabel(kind) : ''}, sem escolher impressora.`}
+          </div>
+        )}
+        {auto && estado === 'falhou' && (
+          <div className="notice" role="status">
+            Não consegui imprimir automático na {printerName} ({erro}). Confira se o programa do PC da loja
+            está aberto, ou imprima pelo navegador aqui embaixo escolhendo essa impressora.
+          </div>
+        )}
+        {!auto && printerName && (
+          <p className="muted small" style={{ margin: '0 0 10px' }}>
+            Impressora designada para {kind === 'os' ? 'a OS' : 'o cupom'}: <strong>{printerName}</strong>.
+            O automático está desligado neste aparelho, então escolha ela na janela de impressão.
+          </p>
+        )}
         <div className="toolbar">
           <label className="small" htmlFor="print-format"><strong>Formato:</strong></label>
           {allowedFormats.length > 1 ? (
@@ -404,7 +473,7 @@ export function PrintPreview({
           <span className="spacer" />
           <span className="kbd-hint">{hint}</span>
         </div>
-        {format !== 'a4' && (
+        {format !== 'a4' && !auto && (
           <p className="muted small" style={{ margin: '0 0 10px' }}>
             Na janela de impressão: papel {format === 'thermal-58' ? '58mm' : '80mm'},
             margens &quot;Nenhuma&quot; e escala 100%.
@@ -415,7 +484,18 @@ export function PrintPreview({
         </div>
         <div className="actions">
           <button className="btn ghost" onClick={onClose}>Fechar</button>
-          <button className="btn" onClick={() => window.print()} autoFocus>Imprimir</button>
+          {auto ? (
+            <>
+              <button className="btn secondary" onClick={() => window.print()}>
+                Imprimir pelo navegador (manual)
+              </button>
+              <button className="btn" onClick={() => void imprimirAutomatico()} disabled={estado === 'enviando'} autoFocus>
+                {estado === 'enviando' ? 'Imprimindo…' : 'Imprimir de novo'}
+              </button>
+            </>
+          ) : (
+            <button className="btn" onClick={() => window.print()} autoFocus>Imprimir</button>
+          )}
         </div>
       </div>
     </div>
