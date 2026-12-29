@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DB, Sale, SaleItem, User } from '../types';
-import { brl, canSeeProduct, cartStockProblem, collectSaleOrderIds, findProductByBarcode, fmtDateTime, orderTotal, saleOrderNumbers, todayISO, uid, orderChargeItems } from '../store';
+import { brl, canSeeProduct, cartStockProblem, collectSaleOrderIds, fmtDateTime, orderTotal, saleOrderNumbers, todayISO, uid, orderChargeItems } from '../store';
+import { POS_PAGE_SIZE, posGridView, resolvePosEnter } from '../productSearch';
+import { nextShown } from '../pagination';
 import { reserveSaleNumber, DataEpochChangedError } from '../cloud';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import { PrintDoc, PrintPreview } from './PrintDoc';
@@ -16,6 +18,10 @@ export default function Pos({
   user: User;
 }) {
   const [search, setSearch] = useState('');
+  // Grade limpa por padrão (29/12/2026): produto só aparece digitando
+  // na busca ou clicando em "Ver produtos" (aí em levas).
+  const [showAll, setShowAll] = useState(false);
+  const [shown, setShown] = useState(POS_PAGE_SIZE);
   const [cart, setCart] = useState<SaleItem[]>([]);
   const [discount, setDiscount] = useState(0);
   const [payment, setPayment] = useState('Pix');
@@ -36,12 +42,15 @@ export default function Pos({
   const readyOrders = db.orders.filter((o) => o.status === 'Pronto' && !o.paid);
 
   // PDV separado por perfil: atendente/caixa só vende acessórios; admin vê tudo.
-  const products = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return db.products.filter(
-      (p) => canSeeProduct(p, user.role) && (!q || p.name.toLowerCase().includes(q) || (p.barcode || '').includes(q)),
-    );
-  }, [db.products, search, user.role]);
+  const visibleProducts = useMemo(
+    () => db.products.filter((p) => canSeeProduct(p, user.role)),
+    [db.products, user.role],
+  );
+  // Sem digitar e sem clicar, a grade fica limpa (src/productSearch.ts).
+  const grid = useMemo(
+    () => posGridView(visibleProducts, search, showAll, shown),
+    [visibleProducts, search, showAll, shown],
+  );
 
   // Atalhos: "/" foca a busca, Ctrl+Enter finaliza a venda
   useEffect(() => {
@@ -78,14 +87,11 @@ export default function Pos({
   function onSearchEnter() {
     const code = search.trim();
     if (!code) return;
-    const byBarcode = findProductByBarcode(
-      db.products.filter((p) => canSeeProduct(p, user.role)),
-      code,
-    );
-    const target = byBarcode || (products.length === 1 ? products[0] : undefined);
+    const target = resolvePosEnter(visibleProducts, code);
     if (target) {
       addProduct(target.id);
       setSearch('');
+      setShown(POS_PAGE_SIZE);
       searchRef.current?.focus();
       return;
     }
@@ -251,23 +257,59 @@ export default function Pos({
               type="search"
               placeholder="Buscar produto ou bipar código…  ( / )"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setShown(POS_PAGE_SIZE); }}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onSearchEnter(); } }}
               autoFocus
             />
             <span className="spacer" />
-            <span className="muted small">{products.length} produto(s)</span>
+            <span className="muted small">
+              {grid.mode === 'search'
+                ? `${grid.matched} de ${grid.total} produto(s)`
+                : `${grid.total} produto(s)`}
+            </span>
           </div>
-          <div className="pos-grid">
-            {products.map((p) => (
-              <button key={p.id} className="pos-item" onClick={() => addProduct(p.id)} disabled={p.stock <= 0}>
-                <div className="name">{p.name}</div>
-                <div className="price">{brl(p.price)}</div>
-                <div className="stock">{p.category === 'peca' ? 'Peça' : 'Acessório'} • estoque: {p.stock}</div>
+          {grid.total === 0 ? (
+            <div className="empty">Nenhum produto. Cadastre no Estoque.</div>
+          ) : grid.mode === 'clean' ? (
+            <div className="pos-clean">
+              <p className="muted">Digite o nome do produto ou bipe o código para ele aparecer aqui.</p>
+              <button className="btn secondary" onClick={() => { setShowAll(true); setShown(POS_PAGE_SIZE); }}>
+                Ver produtos
               </button>
-            ))}
-            {products.length === 0 && <div className="empty">Nenhum produto. Cadastre no Estoque.</div>}
-          </div>
+            </div>
+          ) : (
+            <>
+              {grid.mode === 'all' && (
+                <div className="toolbar">
+                  <span className="muted small">Mostrando {grid.items.length} de {grid.total} produto(s)</span>
+                  <span className="spacer" />
+                  <button className="btn ghost" onClick={() => setShowAll(false)}>Esconder produtos</button>
+                </div>
+              )}
+              {grid.items.length === 0 ? (
+                <div className="empty">Nenhum produto encontrado para “{search.trim()}”.</div>
+              ) : (
+                <div className="pos-grid">
+                  {grid.items.map((p) => (
+                    <button key={p.id} className="pos-item" onClick={() => addProduct(p.id)} disabled={p.stock <= 0}>
+                      <div className="name">{p.name}</div>
+                      <div className="price">{brl(p.price)}</div>
+                      <div className="stock">{p.category === 'peca' ? 'Peça' : 'Acessório'} • estoque: {p.stock}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {grid.hasMore && (
+                <div className="toolbar" style={{ marginTop: 12 }}>
+                  <span className="muted small">Mostrando {grid.items.length} de {grid.matched} produto(s)</span>
+                  <span className="spacer" />
+                  <button className="btn secondary" onClick={() => setShown((v) => nextShown(v, grid.matched, POS_PAGE_SIZE))}>
+                    Mostrar mais
+                  </button>
+                </div>
+              )}
+            </>
+          )}
           <h3>Item avulso</h3>
           <div className="toolbar">
             <input placeholder="Descrição do item" value={customName} onChange={(e) => setCustomName(e.target.value)} />
@@ -278,7 +320,7 @@ export default function Pos({
 
         <div className="panel cart">
           <h2>Carrinho</h2>
-          {cart.length === 0 && <div className="empty">Carrinho vazio. Clique num produto para adicionar.</div>}
+          {cart.length === 0 && <div className="empty">Carrinho vazio. Busque um produto ou bipe o código para adicionar.</div>}
           {cart.map((i, idx) => (
             <div className="cart-line" key={idx}>
               <span>{i.name}<br /><span className="muted small">{brl(i.price)} un.</span></span>
