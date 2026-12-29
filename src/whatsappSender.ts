@@ -17,8 +17,8 @@
 //    o aviso para sempre) e o mesmo PC pode renovar a sua.
 
 export const CLAIM_MS = 10 * 60 * 1000;
-/** Sinal de vida do enviador oficial: online se bateu há até 3 min. */
-export const HEARTBEAT_ONLINE_MS = 3 * 60 * 1000;
+/** Sinal de vida do enviador oficial: online se bateu há até 5 min. */
+export const HEARTBEAT_ONLINE_MS = 5 * 60 * 1000;
 
 /** Documento especial na coleção notifications com o sinal de vida do
  * enviador e a última tentativa de outro PC. Não é aviso: fica fora
