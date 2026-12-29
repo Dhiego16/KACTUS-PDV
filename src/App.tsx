@@ -302,9 +302,11 @@ export default function App() {
         error?: string;
       };
       if (!res.ok || !data.token || !data.user) {
+        // 503 = banco/cota indisponível: mostra a mensagem honesta do
+        // servidor, nunca culpa a senha (cota estourou em 29/12/2026).
         setLoginError(
           res.status === 503
-            ? 'Login indisponível no momento: o servidor ainda não foi configurado (falta a chave da conta de serviço do Firebase). Avise o dono da loja.'
+            ? data.error || 'Login indisponível no momento. Aguarde e tente mais tarde.'
             : 'Usuário ou senha incorretos.',
         );
         return;
