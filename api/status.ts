@@ -14,6 +14,7 @@ import { getAdmin, type AdminDeps } from './_lib/admin.js';
 import { phoneMatches } from './_lib/phone.js';
 import { clientIp, readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
 import { rateLimited } from './_lib/rateLimit.js';
+import { dbErrorMessage } from './_lib/dbError.js';
 
 export const STATUS_RATE_LIMIT = 20;
 export const STATUS_RATE_WINDOW_MS = 60 * 1000;
@@ -70,6 +71,7 @@ export function createStatusHandler(admin: AdminDeps | null) {
       send(res, 429, { error: 'Muitas consultas. Aguarde um instante e tente novamente.' });
       return;
     }
+    try {
     const body = readJsonBody(req);
     const rawNumber = body.number;
     const number =
@@ -138,6 +140,9 @@ export function createStatusHandler(admin: AdminDeps | null) {
       shopPhone,
     };
     send(res, 200, result);
+    } catch (err) {
+      send(res, 503, { error: dbErrorMessage(err) });
+    }
   };
 }
 
