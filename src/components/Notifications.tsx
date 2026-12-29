@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { DB, OrderStatus, User } from '../types';
 import { ORDER_STATUSES } from '../types';
 import { fmtDateTime, normalizeDB, roleLabel, todayISO, uid, whatsappLink } from '../store';
@@ -9,6 +9,7 @@ import {
   gatewayEnviar, gatewayEstadoEnvio, gatewayStatus,
   loadWhatsappConfig, saveWhatsappConfig, type WhatsappLocalConfig,
 } from '../whatsappLocal';
+import { mergeShofImport, parseShofPacote, type ShofPacote } from '../shoficina';
 
 /** Chama POST /api/change-pin com o idToken do usuário logado. */
 async function callChangePin(body: Record<string, unknown>): Promise<string | null> {
@@ -52,6 +53,14 @@ export default function Notifications({
   // Senha digitada para trocar a senha de cada usuário (aba Equipe, admin).
   const [pinInputs, setPinInputs] = useState<Record<string, string>>({});
   const [resetting, setResetting] = useState(false);
+  // Importação do SHOficina (só Dono): pacote escolhido + prévia.
+  const [shofPacote, setShofPacote] = useState<ShofPacote | null>(null);
+  const [shofZerarSuspeito, setShofZerarSuspeito] = useState(true);
+  const [shofImportando, setShofImportando] = useState(false);
+  const shofPreview = useMemo(
+    () => (shofPacote ? mergeShofImport(db, shofPacote, { zerarEstoqueSuspeito: shofZerarSuspeito }) : null),
+    [db, shofPacote, shofZerarSuspeito],
+  );
 
   const pending = db.notifications.filter((n) => n.status === 'pendente');
   // WhatsApp automático pelo PC da loja: configuração só deste aparelho.
@@ -156,6 +165,52 @@ export default function Notifications({
       }
     };
     reader.readAsText(file);
+  }
+
+
+  function escolherPacoteShof(file: File) {
+    if (!isAdmin) {
+      void alertPopup('Somente o dono (admin) pode importar do SHOficina.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const pacote = parseShofPacote(JSON.parse(String(reader.result)));
+        if (!pacote) throw new Error('formato inválido');
+        setShofPacote(pacote);
+      } catch {
+        setShofPacote(null);
+        await alertPopup('Arquivo inválido. Escolha o pacote de importação do SHOficina (pacote-shoficina.json).');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  async function importarShof() {
+    if (!isAdmin || !shofPacote || !shofPreview || shofImportando) return;
+    const st = shofPreview.stats;
+    const ok = await confirmPopup(
+      `Importar do SHOficina? Entram ${st.clientesNovos} cliente(s) novo(s), ${st.produtosNovos} produto(s) novo(s) e ${st.osNovas} OS de 2025 em diante como histórico (sem mexer no caixa). Um backup do PDV atual baixa antes de gravar. Reimportar depois não duplica.`,
+      'Importar do SHOficina',
+    );
+    if (!ok) return;
+    setShofImportando(true);
+    try {
+      exportBackup();
+      const result = mergeShofImport(db, shofPacote, { zerarEstoqueSuspeito: shofZerarSuspeito });
+      update((d) => {
+        d.customers = result.customers;
+        d.products = result.products;
+        d.orders = result.orders;
+      });
+      setShofPacote(null);
+      await alertPopup(
+        `Importação concluída: ${result.stats.clientesNovos} cliente(s), ${result.stats.produtosNovos} produto(s) e ${result.stats.osNovas} OS entraram. Confira a sincronização e uma OS recente na tela de Ordens de Serviço.`,
+      );
+    } finally {
+      setShofImportando(false);
+    }
   }
 
   // Criar usuário: o doc vai SEM senha (o cliente nunca guarda PIN);
@@ -365,6 +420,54 @@ export default function Notifications({
             )}
           </div>
           <p className="muted small">{db.orders.length} OS • {db.sales.length} venda(s) • {db.customers.length} cliente(s) • {db.products.length} produto(s) neste aparelho.</p>
+        </div>
+      )}
+
+
+      {tab === 'loja' && isAdmin && (
+        <div className="panel">
+          <h2>Importar do SHOficina</h2>
+          <p className="muted">
+            Traz clientes, produtos e as OS de 2025 em diante do sistema antigo, como histórico,
+            sem mexer no caixa. Escolha o pacote de importação, confira a prévia e só então grave.
+            Reimportar o mesmo pacote atualiza sem duplicar.
+          </p>
+          <div className="toolbar">
+            <label className="btn secondary" style={{ cursor: 'pointer' }}>
+              Escolher pacote do SHOficina
+              <input type="file" accept="application/json,.json" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) escolherPacoteShof(f); e.target.value = ''; }} />
+            </label>
+          </div>
+          {shofPacote && shofPreview && (
+            <div>
+              <p className="small">
+                Prévia do pacote ({shofPacote.origem}): {shofPreview.stats.clientesNovos} cliente(s) novo(s),{' '}
+                {shofPreview.stats.clientesAtualizados} atualizado(s), {shofPreview.stats.clientesMesclados} duplicado(s) mesclado(s);{' '}
+                {shofPreview.stats.produtosNovos} produto(s) novo(s), {shofPreview.stats.produtosAtualizados} atualizado(s);{' '}
+                {shofPreview.stats.osNovas} OS nova(s), {shofPreview.stats.osAtualizadas} atualizada(s) —{' '}
+                {shofPreview.stats.osAbertasRecentes} aberta(s) recente(s) aguardando autorização e{' '}
+                {shofPreview.stats.osArquivadas} antiga(s) sem saída entrando arquivada(s).
+              </p>
+              {shofPreview.stats.estoqueSuspeito.length > 0 && (
+                <div>
+                  <p className="small">
+                    Estoque suspeito (não entra como está):{' '}
+                    {shofPreview.stats.estoqueSuspeito.map((x) => `${x.name} (${x.stock} un.)`).join('; ')}.
+                  </p>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input type="checkbox" checked={shofZerarSuspeito} onChange={(e) => setShofZerarSuspeito(e.target.checked)} />
+                    Zerar o estoque desses itens para conferir na prateleira (recomendado)
+                  </label>
+                </div>
+              )}
+              <div className="toolbar" style={{ marginTop: 10 }}>
+                <button className="btn" onClick={() => void importarShof()} disabled={shofImportando}>
+                  {shofImportando ? 'Importando…' : 'Baixar backup e importar'}
+                </button>
+                <button className="btn ghost" onClick={() => setShofPacote(null)} disabled={shofImportando}>Cancelar</button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
