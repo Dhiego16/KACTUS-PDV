@@ -207,6 +207,14 @@ export interface Notification {
   sentAt?: string;
   /** Último erro do envio automático (o aviso segue pendente). */
   autoError?: string;
+  /** Reivindicação de envio (29/12/2026): PC/programinha que pegou
+   * este aviso numa transação da nuvem antes de enviar, e até quando
+   * vale. Dois PCs em corrida: só um reivindica, o outro não envia —
+   * cliente nunca recebe duplicado de dois números. */
+  claimBy?: string;
+  claimNome?: string;
+  claimAt?: string;
+  claimUntil?: string;
 }
 
 export interface Settings {
@@ -228,6 +236,15 @@ export interface Settings {
    * (impressão manual pelo navegador). Ver src/printers.ts. */
   printerOs?: string;
   printerCupom?: string;
+  /** Enviador oficial do WhatsApp automático (29/12/2026): identidade
+   * do programinha do PC designado pelo Dono. Só esse PC envia
+   * automático; outro PC com programinha/WhatsApp diferente é
+   * bloqueado. Ausente = ainda não designado (envio segue como
+   * antes, com reivindicação atômica por aviso). Ver
+   * src/whatsappSender.ts. */
+  whatsappEnviadorId?: string;
+  whatsappEnviadorNome?: string;
+  whatsappEnviadorDesde?: string;
   templates: Record<string, string>;
 }
 
