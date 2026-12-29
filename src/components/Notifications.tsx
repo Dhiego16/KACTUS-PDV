@@ -10,6 +10,10 @@ import {
   loadWhatsappConfig, saveWhatsappConfig, type WhatsappLocalConfig,
 } from '../whatsappLocal';
 import { mergeShofImport, parseShofPacote, type ShofPacote } from '../shoficina';
+import {
+  listPrinters, loadPrintAuto, printTestPage, savePrintAuto,
+  type InstalledPrinter, type PrinterKind,
+} from '../printers';
 
 /** Chama POST /api/change-pin com o idToken do usuário logado. */
 async function callChangePin(body: Record<string, unknown>): Promise<string | null> {
@@ -103,6 +107,57 @@ export default function Notifications({
       setWaStatus('Não consegui falar com o programa neste PC. Confira se ele está aberto e a chave está certa.');
     }
   }
+  // Impressoras da loja (só Dono designa; vale para atendente e técnico):
+  // nomes salvos nas configurações da loja; automático é por aparelho.
+  const [printerOs, setPrinterOs] = useState(db.settings.printerOs || '');
+  const [printerCupom, setPrinterCupom] = useState(db.settings.printerCupom || '');
+  const [installedPrinters, setInstalledPrinters] = useState<InstalledPrinter[]>([]);
+  const [printerStatus, setPrinterStatus] = useState('');
+  const [printAuto, setPrintAuto] = useState<boolean>(() => loadPrintAuto());
+  const [testingPrinter, setTestingPrinter] = useState<PrinterKind | ''>('');
+
+  async function buscarImpressoras() {
+    setPrinterStatus('Buscando as impressoras instaladas neste PC…');
+    try {
+      const lista = await listPrinters(waCfg);
+      setInstalledPrinters(lista);
+      setPrinterStatus(lista.length
+        ? `${lista.length} impressora(s) neste PC. Escolha a da OS (A4) e a do cupom (térmica) e salve.`
+        : 'O programa respondeu, mas não achou impressora instalada neste PC.');
+    } catch {
+      setInstalledPrinters([]);
+      setPrinterStatus('Não achei o programa neste PC (janela preta fechada ou chave errada). Abra o programa no PC da loja e busque de novo — ou digite o nome exato da impressora como reserva.');
+    }
+  }
+
+  async function testarImpressora(kind: PrinterKind) {
+    const nome = (kind === 'os' ? printerOs : printerCupom).trim();
+    if (!nome) { void alertPopup('Escolha ou digite a impressora antes de testar.'); return; }
+    setTestingPrinter(kind);
+    setPrinterStatus(`Mandando a página de teste para ${nome}…`);
+    try {
+      await printTestPage(waCfg, kind, nome, db.settings.shopName);
+      setPrinterStatus(`Teste enviado para ${nome}. Confira se a folha saiu nela.`);
+    } catch (e) {
+      setPrinterStatus(`Não consegui testar: ${e instanceof Error ? e.message : 'programa do PC sem resposta'}. Confira se ele está aberto neste PC.`);
+    } finally {
+      setTestingPrinter('');
+    }
+  }
+
+  function salvarImpressoras() {
+    if (user.role !== 'admin') {
+      void alertPopup('Somente o dono (admin) pode designar as impressoras da loja.');
+      return;
+    }
+    update((d) => {
+      d.settings.printerOs = printerOs.trim() || undefined;
+      d.settings.printerCupom = printerCupom.trim() || undefined;
+    });
+    savePrintAuto(printAuto);
+    void alertPopup('Impressoras salvas. OS sai na A4 designada e cupom na térmica designada, para atendente e técnico, sem escolher na hora.');
+  }
+
   const isAdmin = user.role === 'admin';
 
   function saveSettings() {
@@ -401,6 +456,73 @@ export default function Notifications({
           <div className="field"><label>Comissão do técnico (% do serviço já lançado nas OS pagas e entregues)</label><input type="number" min={0} max={100} value={commission} onChange={(e) => setCommission(Number(e.target.value))} /></div>
           <button className="btn" onClick={saveSettings} disabled={!isAdmin}>Salvar dados da loja</button>
           {!isAdmin && <p className="muted small">Somente o dono (admin) pode alterar os dados da loja.</p>}
+        </div>
+      )}
+
+      {tab === 'loja' && isAdmin && (
+        <div className="panel">
+          <h2>Impressoras da loja</h2>
+          <p className="muted">
+            Designe uma vez e fica gravado para atendente e técnico: a OS sai sempre na impressora A4
+            e o cupom sempre na térmica, sem ninguém escolher na hora de imprimir. Quem imprime direto
+            na designada é o mesmo programinha do PC da loja (o do WhatsApp automático), com a mesma chave.
+            Se ele estiver desligado, a impressão volta para o jeito manual pelo navegador.
+          </p>
+          <div className="toolbar">
+            <button className="btn secondary" onClick={() => void buscarImpressoras()}>
+              Buscar impressoras neste PC
+            </button>
+          </div>
+          <div className="grid-2">
+            <div className="field">
+              <label>Impressora da OS (A4)</label>
+              {installedPrinters.length > 0 ? (
+                <select value={printerOs} onChange={(e) => setPrinterOs(e.target.value)}>
+                  <option value="">— escolher —</option>
+                  {installedPrinters.map((p) => (
+                    <option key={p.nome} value={p.nome}>{p.nome}{p.padrao ? ' (padrão do Windows)' : ''}</option>
+                  ))}
+                  {printerOs && !installedPrinters.some((p) => p.nome === printerOs) && (
+                    <option value={printerOs}>{printerOs} (salva)</option>
+                  )}
+                </select>
+              ) : (
+                <input value={printerOs} onChange={(e) => setPrinterOs(e.target.value)} placeholder="Nome exato da impressora A4" />
+              )}
+              <button className="btn secondary" style={{ marginTop: 8 }} disabled={testingPrinter !== ''} onClick={() => void testarImpressora('os')}>
+                {testingPrinter === 'os' ? 'Testando…' : 'Testar impressora da OS'}
+              </button>
+            </div>
+            <div className="field">
+              <label>Impressora do cupom (térmica)</label>
+              {installedPrinters.length > 0 ? (
+                <select value={printerCupom} onChange={(e) => setPrinterCupom(e.target.value)}>
+                  <option value="">— escolher —</option>
+                  {installedPrinters.map((p) => (
+                    <option key={p.nome} value={p.nome}>{p.nome}{p.padrao ? ' (padrão do Windows)' : ''}</option>
+                  ))}
+                  {printerCupom && !installedPrinters.some((p) => p.nome === printerCupom) && (
+                    <option value={printerCupom}>{printerCupom} (salva)</option>
+                  )}
+                </select>
+              ) : (
+                <input value={printerCupom} onChange={(e) => setPrinterCupom(e.target.value)} placeholder="Nome exato da impressora térmica" />
+              )}
+              <button className="btn secondary" style={{ marginTop: 8 }} disabled={testingPrinter !== ''} onClick={() => void testarImpressora('cupom')}>
+                {testingPrinter === 'cupom' ? 'Testando…' : 'Testar impressora do cupom'}
+              </button>
+            </div>
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+            <input type="checkbox" checked={printAuto} onChange={(e) => setPrintAuto(e.target.checked)} />
+            Imprimir automático neste PC (sem janela de escolher impressora)
+          </label>
+          <button className="btn" onClick={salvarImpressoras}>Salvar impressoras</button>
+          {printerStatus && <p className="small" style={{ marginTop: 10 }}>{printerStatus}</p>}
+          <p className="muted small">
+            A chave do programa é a mesma do WhatsApp automático (aba Avisos, neste aparelho).
+            No celular o automático não liga: lá continua a impressão manual.
+          </p>
         </div>
       )}
 
