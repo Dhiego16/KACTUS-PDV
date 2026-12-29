@@ -25,6 +25,7 @@ import {
   type ApiResponse,
 } from './_lib/http.js';
 import { GENERIC_LOGIN_ERROR, SEED_PIN, SEED_USER_IDS } from './login.js';
+import { dbErrorMessage } from './_lib/dbError.js';
 
 export const CHANGE_PIN_MIN_LENGTH = 4;
 
@@ -72,6 +73,7 @@ export function createChangePinHandler(admin: AdminDeps | null) {
       send(res, 401, { error: 'Não autorizado.' });
       return;
     }
+    try {
     const body = readJsonBody(req);
     const userId = typeof body.userId === 'string' ? body.userId : '';
     if (!userId) {
@@ -131,6 +133,9 @@ export function createChangePinHandler(admin: AdminDeps | null) {
       // a credencial já foi gravada, então não falha a requisição.
     }
     send(res, 200, { ok: true });
+    } catch (err) {
+      send(res, 503, { error: dbErrorMessage(err) });
+    }
   };
 }
 
