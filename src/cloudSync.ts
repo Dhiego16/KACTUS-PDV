@@ -128,7 +128,11 @@ export function dbToDocs(db: DB): CloudDocs {
 export function docsToDb(docs: CloudDocs): DB {
   const partial: Record<string, unknown> = {};
   for (const c of COLLECTIONS) {
-    partial[c] = Object.values(docs.collections[c] || {}).map((doc) => {
+    partial[c] = Object.entries(docs.collections[c] || {})
+      // Documento de sinal de vida do enviador do WhatsApp: mora na
+      // coleção notifications, mas não é aviso e nunca entra na lista.
+      .filter(([id]) => !(c === 'notifications' && id === '__whatsapp_enviador__'))
+      .map(([, doc]) => {
       const { dataEpoch: _epoch, ...rest } = doc as Record<string, unknown>;
       return rest;
     });
