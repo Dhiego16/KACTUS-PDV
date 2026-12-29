@@ -79,6 +79,12 @@ export interface ServiceOrder {
   deliveredAt: string;
   /** Fotos do aparelho na entrada (máx. 4, comprimidas). Ausente em OS antiga. */
   photos?: OrderPhoto[];
+  /** Id da OS no SHOficina (importação de 29/12/2026). Chave de
+   * idempotência: reimportar atualiza, não duplica. */
+  legacyId?: string;
+  /** Número original da OS no SHOficina, preservado como referência.
+   * O campo `number` guarda esse mesmo número nas OS importadas. */
+  legacyNumber?: number;
 }
 
 export interface Customer {
@@ -92,6 +98,8 @@ export interface Customer {
   /** Última vez que a loja chamou o cliente que sumiu (ISO). Sai da
    * lista de retorno por 90 dias. Ver src/dormant.ts. */
   lastContactedAt?: string;
+  /** Id do cliente no SHOficina (importação de 29/12/2026). */
+  legacyId?: string;
 }
 
 export interface Product {
@@ -106,6 +114,8 @@ export interface Product {
    * O leitor USB/Bluetooth funciona como teclado: digita o código e
    * aperta Enter — o PDV usa isso para jogar o produto no carrinho. */
   barcode?: string;
+  /** Id do produto no SHOficina (importação de 29/12/2026). */
+  legacyId?: string;
 }
 
 export interface SaleItem {
