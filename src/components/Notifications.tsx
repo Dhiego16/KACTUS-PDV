@@ -73,7 +73,7 @@ export default function Notifications({
   const [waStatus, setWaStatus] = useState('');
   const [waTesteNumero, setWaTesteNumero] = useState('');
   // Um enviador só: identidade do programinha deste PC + sinal de vida
-  // do enviador oficial na nuvem (atualiza a cada 2 min nesta tela).
+  // do enviador oficial na nuvem (atualiza a cada 5 min nesta tela).
   const [waGateway, setWaGateway] = useState<GatewayStatus | null>(null);
   const [waHeartbeat, setWaHeartbeat] = useState<SenderHeartbeat | null>(null);
   useEffect(() => {
@@ -88,7 +88,7 @@ export default function Notifications({
       if (vivo) setWaHeartbeat(hb);
     }
     void atualizar();
-    const timer = setInterval(() => void atualizar(), 120000);
+    const timer = setInterval(() => void atualizar(), 300000);
     return () => { vivo = false; clearInterval(timer); };
   }, []);
 
