@@ -79,6 +79,13 @@ export function stripUndefined<T>(value: T): T {
  */
 export function describeSyncError(err: unknown, context: string): string {
   const code = (err as { code?: unknown })?.code;
+  const msg = (err as { message?: unknown })?.message;
+  if (
+    (typeof code === 'string' && code.includes('resource-exhausted')) ||
+    (typeof msg === 'string' && /RESOURCE_EXHAUSTED|Quota exceeded/i.test(msg))
+  ) {
+    return 'Limite de uso do banco de dados atingido por hoje — salvando neste aparelho, sincroniza quando o limite resetar.';
+  }
   const message = (err as { message?: unknown })?.message;
   const detail =
     typeof code === 'string' && code
