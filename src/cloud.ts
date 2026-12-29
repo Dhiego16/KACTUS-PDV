@@ -25,11 +25,11 @@ import { initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, signInWithCustomToken, signOut } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   doc,
   getDocFromCache,
   getDocFromServer,
   getFirestore,
+  getCountFromServer,
   getDocsFromCache,
   getDocsFromServer,
   increment,
@@ -39,6 +39,7 @@ import {
   persistentMultipleTabManager,
   runTransaction,
   setDoc,
+  writeBatch,
   updateDoc,
   type DocumentSnapshot,
   type Firestore,
@@ -47,6 +48,8 @@ import {
 import type { DB } from './types';
 import {
   applyPendingDiffs,
+  cacheIsComplete,
+  chunkWrites,
   cloudIsEmpty,
   COLLECTIONS,
   dbToDocs,
@@ -63,6 +66,7 @@ import {
   META_SETTINGS_ID,
   nextCounterValue,
   OUTBOX_STORAGE_KEY,
+  pendingWriteCount,
   restampCompatibilitiesDiff,
   parseOutbox,
   serializeOutbox,
@@ -70,7 +74,7 @@ import {
   type Diff,
 } from './cloudSync';
 
-export type CloudStatus = 'off' | 'connecting' | 'online' | 'offline' | 'error';
+export type CloudStatus = 'off' | 'connecting' | 'syncing' | 'online' | 'offline' | 'error';
 
 export interface CloudHandle {
   /** Empurra o diff de uma mudança local (não bloqueia; retenta sozinho). */
@@ -190,11 +194,25 @@ function loadPersistedOutbox(): Diff[] {
  * o que já tem localmente e mostrar erro, em vez de apagar.
  */
 async function fetchCollectionCacheFirst(fs: Firestore, c: string): Promise<QuerySnapshot> {
+  let cached: QuerySnapshot | null = null;
   try {
-    const cached = await getDocsFromCache(collection(fs, c));
-    if (!cached.empty) return cached;
+    cached = await getDocsFromCache(collection(fs, c));
   } catch {
     // Sem cache persistente neste aparelho: vai ao servidor.
+  }
+  if (cached && !cached.empty) {
+    // Cache PARCIAL não é base completa (29/12/2026: aparelho com 5.000
+    // de 6.814 clientes no cache servia os 5.000 como se fosse tudo).
+    // Confere a contagem no servidor — agregação custa ~1 leitura a
+    // cada 1.000 documentos — e só usa o cache se fechar. Se a
+    // contagem falhar (offline/cota), serve o cache e o listener/erro
+    // mostra o estado; completar sem servidor é impossível mesmo.
+    try {
+      const count = await getCountFromServer(collection(fs, c));
+      if (cacheIsComplete(cached.size, count.data().count)) return cached;
+    } catch {
+      return cached;
+    }
   }
   return getDocsFromServer(collection(fs, c));
 }
@@ -316,10 +334,16 @@ export async function initCloud(opts: {
   const listenerOk = new Set<string>();
   let brokenListeners = 0;
   let lastErrorDetail = '';
+  // Registros ainda subindo: enquanto houver fila, o selo NÃO pode dizer
+  // "sincronizado" (29/12/2026: importação de 11 mil registros subindo
+  // um-a-um com selo verde; a aba fechou e a nuvem ficou parcial).
+  let pendingWrites = 0;
   const refreshStatus = () => {
     if (stopped) return;
     if (writeFailed || failedReads.size > 0 || brokenListeners > 0) {
       opts.onStatus(navigator.onLine ? 'error' : 'offline', lastErrorDetail || undefined);
+    } else if (pendingWrites > 0 && navigator.onLine) {
+      opts.onStatus('syncing', `enviando ${pendingWrites} registro(s) para a nuvem — não feche esta aba`);
     } else {
       opts.onStatus(online ? 'online' : 'offline');
     }
@@ -349,6 +373,7 @@ export async function initCloud(opts: {
   for (let i = outbox.length - 1; i >= 0; i--) {
     if ((outbox[i].dataEpoch ?? 0) !== knownEpoch) outbox.splice(i, 1);
   }
+  pendingWrites = pendingWriteCount(outbox);
   function noteEpoch(epoch: unknown): void {
     if (typeof epoch !== 'number' || epoch <= knownEpoch) return;
     knownEpoch = epoch;
@@ -374,6 +399,8 @@ export async function initCloud(opts: {
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   function persistOutbox(): void {
+    pendingWrites = pendingWriteCount(outbox);
+    refreshStatus();
     try {
       localStorage.setItem(OUTBOX_STORAGE_KEY, serializeOutbox(outbox));
     } catch {
@@ -392,43 +419,46 @@ export async function initCloud(opts: {
    * delta pode ser aplicado duas vezes na volta.
    */
   async function applyDiff(d: Diff): Promise<void> {
-    for (const w of diffToWrites(d)) {
-      const ref = doc(fs, w.collection, w.id);
-      try {
-      if (w.kind === 'set') {
-        await setDoc(ref, { ...w.data, updatedAt: Date.now() });
-      } else if (w.kind === 'update') {
-        try {
-          await updateDoc(ref, { ...w.data, updatedAt: Date.now() });
-        } catch (e) {
-          if ((e as { code?: string })?.code !== 'not-found') throw e;
-          // O doc foi apagado em outro aparelho entre a edição e o envio:
-          // recria com merge dos campos do patch em vez de travar a fila
-          // para sempre (o comportamento antigo, setDoc do doc inteiro,
-          // também ressuscitaria o doc — aqui ao menos só voltam os
-          // campos alterados).
-          await setDoc(ref, { ...w.data, updatedAt: Date.now() }, { merge: true });
-        }
-      } else if (w.kind === 'increment') {
-        try {
-          await updateDoc(ref, { [w.field]: increment(w.delta), dataEpoch: w.dataEpoch, updatedAt: Date.now() });
-        } catch (e) {
-          if ((e as { code?: string })?.code !== 'not-found') throw e;
-          // Doc do produto sumiu no servidor (excluído em outro aparelho):
-          // não há base para aplicar o delta; descarta e segue — a fila
-          // não pode travar por um produto que não existe mais (o
-          // snapshot vai remover o produto deste aparelho também).
-          console.warn(`[cloud] delta de estoque do produto ${w.id} descartado: doc não existe na nuvem.`);
-        }
-      } else {
-        await deleteDoc(ref);
+    const writes = diffToWrites(d);
+    const increments = writes.filter((w) => w.kind === 'increment');
+    const batchable = writes.filter((w) => w.kind !== 'increment');
+    // Lotes de 400 (WriteBatch): importação grande sobe em segundos, não
+    // em minutos um-a-um. Patch vai como set com merge (só os campos
+    // alterados; doc apagado em outro aparelho volta só com esses
+    // campos, igual ao fallback antigo) para caber no lote sem um
+    // updateDoc not-found derrubar o lote inteiro.
+    for (const chunk of chunkWrites(batchable)) {
+      const batch = writeBatch(fs);
+      for (const w of chunk) {
+        const ref = doc(fs, w.collection, w.id);
+        if (w.kind === 'set') batch.set(ref, { ...w.data, updatedAt: Date.now() });
+        else if (w.kind === 'update') batch.set(ref, { ...w.data, updatedAt: Date.now() }, { merge: true });
+        else if (w.kind === 'delete') batch.delete(ref);
       }
+      try {
+        await batch.commit();
       } catch (e) {
-        // Nomeia a escrita que falhou (coleção + operação) para o
-        // banner/console mostrarem a causa, não só "erro".
-        noteSyncError(describeSyncError(e, `escrita em ${w.collection} (${w.kind}, época do cadastro ${d.dataEpoch ?? 0}, geração conhecida ${knownEpoch})`));
+        noteSyncError(describeSyncError(e, `escrita em lote de ${chunk.length} registro(s) (${chunk[0]?.collection ?? ''}…, época do cadastro ${d.dataEpoch ?? 0}, geração conhecida ${knownEpoch})`));
         throw e;
       }
+      pendingWrites = Math.max(0, pendingWrites - chunk.length);
+      refreshStatus();
+    }
+    for (const w of increments) {
+      if (w.kind !== 'increment') continue;
+      const ref = doc(fs, w.collection, w.id);
+      try {
+        await updateDoc(ref, { [w.field]: increment(w.delta), dataEpoch: w.dataEpoch, updatedAt: Date.now() });
+      } catch (e) {
+        if ((e as { code?: string })?.code !== 'not-found') {
+          noteSyncError(describeSyncError(e, `escrita em ${w.collection} (increment, época do cadastro ${d.dataEpoch ?? 0}, geração conhecida ${knownEpoch})`));
+          throw e;
+        }
+        // Doc do produto sumiu no servidor: descarta o delta e segue.
+        console.warn(`[cloud] delta de estoque do produto ${w.id} descartado: doc não existe na nuvem.`);
+      }
+      pendingWrites = Math.max(0, pendingWrites - 1);
+      refreshStatus();
     }
     if (d.settings !== null) {
       try {
