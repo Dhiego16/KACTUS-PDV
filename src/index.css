@@ -141,6 +141,18 @@ a { color: var(--blue-text); }
   margin: 12px 0;
   font-size: 14px;
 }
+/* Faixa verde do modal de imprimir quando sai automático na impressora
+   designada pelo Dono (OS na A4, cupom na térmica — 29/12/2026). */
+.print-auto-banner {
+  background: var(--green-bg);
+  border: 1px solid #1f7a45;
+  color: var(--green);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 12px 0;
+  font-size: 14px;
+  font-weight: 600;
+}
 
 /* ---------- Shell desktop ---------- */
 .shell { display: flex; min-height: 100vh; }
