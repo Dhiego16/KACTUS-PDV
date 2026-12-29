@@ -37,6 +37,14 @@ export interface GatewayStatus {
   pareado: boolean;
   numero: string | null;
   naFila: number;
+  /** Identidade deste PC/programinha (29/12/2026): o Dono designa um
+   * PC como enviador oficial e os outros são bloqueados. Ausente em
+   * programinha antigo. */
+  pcId?: string;
+  nomePc?: string;
+  /** false = este programinha foi marcado como NÃO oficial e recusa
+   * envio. Ausente/true = pode (compatibilidade). */
+  oficial?: boolean;
 }
 
 async function chamar(cfg: WhatsappLocalConfig, rota: string, init?: RequestInit): Promise<Response> {
@@ -61,13 +69,17 @@ export type EstadoEnvio = 'fila' | 'enviado' | 'erro';
  * chamada com o mesmo id não duplica o envio (o gateway reconhece). */
 export async function gatewayEnviar(
   cfg: WhatsappLocalConfig,
-  aviso: { id: string; phone: string; message: string },
+  aviso: { id: string; phone: string; message: string; remetenteId?: string },
 ): Promise<EstadoEnvio> {
   const res = await chamar(cfg, '/enviar', {
     method: 'POST',
-    body: JSON.stringify({ id: aviso.id, telefone: aviso.phone, mensagem: aviso.message }),
+    body: JSON.stringify({
+      id: aviso.id, telefone: aviso.phone, mensagem: aviso.message,
+      remetenteId: aviso.remetenteId || undefined,
+    }),
   });
   if (res.status === 401) throw new Error('Chave incorreta.');
+  if (res.status === 403) throw new Error('Este PC não é o enviador oficial do WhatsApp. Nada foi enviado.');
   if (!res.ok) throw new Error('O programa do PC recusou o aviso.');
   const data = (await res.json()) as { estado: EstadoEnvio };
   return data.estado;
@@ -79,6 +91,17 @@ export async function gatewayEstadoEnvio(cfg: WhatsappLocalConfig, id: string): 
   if (!res.ok) throw new Error('O programa do PC respondeu com erro.');
   const data = (await res.json()) as { estado: EstadoEnvio };
   return data.estado;
+}
+
+/** Marca/desmarca este programinha como enviador oficial. O PDV
+ * sincroniza isso com a designação do Dono: PC que não é o oficial
+ * passa a recusar envio no próprio programa, não só na tela. */
+export async function gatewayDefinirOficial(cfg: WhatsappLocalConfig, oficial: boolean): Promise<void> {
+  const res = await chamar(cfg, '/enviador-oficial', {
+    method: 'POST',
+    body: JSON.stringify({ oficial }),
+  });
+  if (!res.ok) throw new Error('O programa do PC não aceitou a marcação de enviador.');
 }
 
 /** Só tenta automático: aviso pendente, com telefone, e ainda não
