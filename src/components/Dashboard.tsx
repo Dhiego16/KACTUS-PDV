@@ -231,7 +231,7 @@ export default function Dashboard({
       {printSale && (
         <>
           <PrintDoc format={printFormat} settings={db.settings} sale={printSale} orderNumbers={saleOrderNumbers(printSale, db.orders)} />
-          <PrintPreview title={`Reimprimir cupom #${printSale.number}`} format={printFormat} onFormat={setPrintFormat} allowedFormats={SALE_PRINT_FORMATS} hint="A venda sai na impressora térmica. Escolha a impressora de cupom na janela de impressão." onClose={() => setPrintSale(null)}>
+          <PrintPreview title={`Reimprimir cupom #${printSale.number}`} format={printFormat} onFormat={setPrintFormat} allowedFormats={SALE_PRINT_FORMATS} hint="A venda sai na impressora térmica designada pelo dono." settings={db.settings} kind="cupom" onClose={() => setPrintSale(null)}>
             <p>Venda #{printSale.number} — Total <strong>{brl(printSale.total)}</strong> ({printSale.paymentMethod})</p>
           </PrintPreview>
         </>
