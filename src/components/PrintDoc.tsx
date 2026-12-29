@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { LOGO_DATA_URI } from '../logo';
 import type { Customer, Sale, ServiceOrder, Settings } from '../types';
-import { brl, fmtDate, fmtDateTimeFull, fmtExpectedDateFull, orderTotal, warrantyEndDate, warrantyTermLines, warrantyText } from '../store';
+import { brl, fmtDate, fmtDateTimeFull, fmtExpectedDateFull, orderTotal, warrantyEndDate, warrantyTermLines } from '../store';
 
 import { PRINT_FORMAT_LABELS, PRINT_PAGE_CSS, resolvePrintFormat, type PrintFormat } from '../printFormat';
 
@@ -116,7 +116,8 @@ export function PrintDoc({
                   </tbody>
                 </table>
                 <hr />
-                <div>Garantia de {warrantyText(settings.warrantyMonths)} para produtos e serviços. Perde a garantia em caso de queda ou dano físico, líquido ou oxidação, mau uso, ou abertura/reparo por terceiros. O termo completo, por peça/serviço, sai na OS em folha A4.</div>
+                {/* Cupom de venda é só o básico de nota (pedido do Dhiego em
+                    29/12/2026). O termo por peça/serviço continua na OS A4. */}
                 <div className="p-center">Obrigado pela preferência!</div>
                 {format === 'a4' && (
                   <div className="sig">
