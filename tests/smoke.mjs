@@ -65,8 +65,13 @@ assert.match(msg, /R\$\s100,00/);
 assert.match(msg, /Rua 23/);
 assert.match(msg, /\(62\) 99128-2841/);
 
-// 6. Link wa.me com DDI 55
-assert.ok(store.whatsappLink('(62) 99128-2841', 'oi').startsWith('https://wa.me/5562991282841'));
+// 6. Link wa.me com DDI 55 e sem o nono dígito: conta antiga registrada
+// sem o 9 não abre com o 9 no link (relato do Dhiego em 29/12/2026).
+assert.ok(store.whatsappLink('(62) 99128-2841', 'oi').startsWith('https://wa.me/556291282841'));
+assert.ok(store.whatsappLink('62994477182', 'oi').startsWith('https://wa.me/556294477182'));
+assert.ok(store.whatsappLink('5562994477182', 'oi').startsWith('https://wa.me/556294477182'));
+assert.ok(store.whatsappLink('(62) 9447-7182', 'oi').startsWith('https://wa.me/556294477182'));
+assert.ok(store.whatsappLink('(62) 3234-5678', 'oi').startsWith('https://wa.me/556232345678'));
 
 // 7. Saldo esperado do caixa: abertura 100 + vendas 200 + suprimento 50 − despesas 30 − sangria 20 = 300
 const expected = 100 + 200 + 50 - 30 - 20;
