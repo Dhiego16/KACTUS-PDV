@@ -1,7 +1,18 @@
 import type { DB, OrderStatus, Product, Settings, User } from './types';
 import { normalizePhotos } from './photo';
+import { scheduleLocalSnapshotSave, snapshotRecordCount } from './localSnapshot';
 
 const KEY = 'kactus-pdv-db-v1';
+const KEY_SAVED_AT = 'kactus-pdv-db-v1-saved-at';
+
+/** Quando o cache do localStorage foi gravado (0 = nunca/sem marca). */
+export function localCacheSavedAt(): number {
+  try {
+    return Number(localStorage.getItem(KEY_SAVED_AT)) || 0;
+  } catch {
+    return 0;
+  }
+}
 
 export const DEFAULT_TEMPLATES: Record<string, string> = {
   'Recebido':
@@ -254,16 +265,44 @@ export function loadDB(): DB {
   return seedDB();
 }
 
-export function saveDB(db: DB) {
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSave: DB | null = null;
+
+function writeLocalCache(db: DB) {
   try {
     // Fotos da OS não vão para o cache local: 4 fotos por OS estourariam
     // a cota do localStorage e travariam a sincronização inteira. Elas
     // vivem na nuvem (e na fila offline) e voltam pelo listener.
     const cache = { ...db, orders: db.orders.map((o) => ({ ...o, photos: [] })) };
     localStorage.setItem(KEY, JSON.stringify(cache));
+    localStorage.setItem(KEY_SAVED_AT, String(Date.now()));
   } catch {
     // Cache cheio/bloqueado nunca pode travar a tela nem a sincronização.
+    // Com a base grande o localStorage estoura mesmo: quem guarda o
+    // backup local de verdade é o IndexedDB (localSnapshot.ts).
   }
+}
+
+export function saveDB(db: DB) {
+  // Backup local no IndexedDB a cada sincronização/mudança (debounce
+  // interno): é dele que a próxima abertura parte, buscando na nuvem
+  // só o que mudou.
+  scheduleLocalSnapshotSave(db);
+  // Base pequena: grava na hora, como sempre. Base grande (milhares de
+  // registros): stringify de megabytes a cada snapshot do listener
+  // travava a tela — grava com debounce, fora do caminho do clique.
+  if (snapshotRecordCount(db) <= 3000) {
+    writeLocalCache(db);
+    return;
+  }
+  pendingSave = db;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    const toSave = pendingSave;
+    pendingSave = null;
+    if (toSave) writeLocalCache(toSave);
+  }, 800);
 }
 
 export function uid(): string {
