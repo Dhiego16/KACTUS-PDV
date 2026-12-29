@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { DB, OrderStatus, User } from '../types';
 import { ORDER_STATUSES } from '../types';
 import { fmtDateTime, normalizeDB, roleLabel, todayISO, uid, whatsappLink } from '../store';
 import { clearedDB } from '../cloudSync';
-import { getIdToken } from '../cloud';
+import { getIdToken, lerHeartbeatWhatsapp } from '../cloud';
+import { senderGate, senderOnline, type SenderHeartbeat } from '../whatsappSender';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import {
-  gatewayEnviar, gatewayEstadoEnvio, gatewayStatus,
-  loadWhatsappConfig, saveWhatsappConfig, type WhatsappLocalConfig,
+  gatewayDefinirOficial, gatewayEnviar, gatewayEstadoEnvio, gatewayStatus,
+  loadWhatsappConfig, saveWhatsappConfig, type GatewayStatus, type WhatsappLocalConfig,
 } from '../whatsappLocal';
 import { mergeShofImport, parseShofPacote, type ShofPacote } from '../shoficina';
 import {
@@ -71,6 +72,53 @@ export default function Notifications({
   const [waCfg, setWaCfg] = useState<WhatsappLocalConfig>(() => loadWhatsappConfig());
   const [waStatus, setWaStatus] = useState('');
   const [waTesteNumero, setWaTesteNumero] = useState('');
+  // Um enviador só: identidade do programinha deste PC + sinal de vida
+  // do enviador oficial na nuvem (atualiza a cada 30s nesta tela).
+  const [waGateway, setWaGateway] = useState<GatewayStatus | null>(null);
+  const [waHeartbeat, setWaHeartbeat] = useState<SenderHeartbeat | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    async function atualizar() {
+      const cfg = loadWhatsappConfig();
+      if (cfg.chave) {
+        try { const st = await gatewayStatus(cfg); if (vivo) setWaGateway(st); }
+        catch { if (vivo) setWaGateway(null); }
+      }
+      const hb = await lerHeartbeatWhatsapp();
+      if (vivo) setWaHeartbeat(hb);
+    }
+    void atualizar();
+    const timer = setInterval(() => void atualizar(), 30000);
+    return () => { vivo = false; clearInterval(timer); };
+  }, []);
+
+  async function designarEstePc() {
+    if (user.role !== 'admin') {
+      void alertPopup('Somente o dono (admin) pode designar o PC enviador oficial.');
+      return;
+    }
+    try {
+      const st = await gatewayStatus(waCfg);
+      if (!st.pcId) {
+        void alertPopup('O programinha deste PC ainda é a versão antiga, sem identidade. Atualize o programa no PC da loja e tente de novo.');
+        return;
+      }
+      if (!await confirmPopup(
+        `Usar este PC (${st.nomePc || 'PC da loja'}) como o único enviador automático do WhatsApp? Outro PC com programinha será bloqueado e não enviará nada.`,
+        'Usar este PC como enviador',
+      )) return;
+      update((d) => {
+        d.settings.whatsappEnviadorId = st.pcId;
+        d.settings.whatsappEnviadorNome = st.nomePc || 'PC da loja';
+        d.settings.whatsappEnviadorDesde = new Date().toISOString();
+      });
+      try { await gatewayDefinirOficial(waCfg, true); } catch { /* marcação local é reforço */ }
+      setWaGateway({ ...st, oficial: true });
+      void alertPopup('Pronto: este PC é o enviador oficial. Só ele manda os avisos automáticos.');
+    } catch {
+      void alertPopup('Não achei o programa neste PC. Abra o programinha (janela preta) neste PC e tente de novo.');
+    }
+  }
 
   function salvarWaCfg(cfg: WhatsappLocalConfig) {
     setWaCfg(cfg);
@@ -394,6 +442,43 @@ export default function Notifications({
               </label>
             </div>
             {waStatus && <p className="small" style={{ margin: 0 }}>{waStatus}</p>}
+            <div style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>
+              <strong>Enviador oficial (um PC só)</strong>
+              {db.settings.whatsappEnviadorId ? (
+                <p className="small" style={{ margin: '8px 0' }}>
+                  Quem envia os avisos automáticos é o PC <strong>{db.settings.whatsappEnviadorNome || 'designado'}</strong>
+                  {db.settings.whatsappEnviadorDesde ? `, designado em ${fmtDateTime(db.settings.whatsappEnviadorDesde)}` : ''}.
+                  {' '}{senderOnline(waHeartbeat, Date.now()) && waHeartbeat?.pcId === db.settings.whatsappEnviadorId
+                    ? `Online agora${waHeartbeat.desde ? ` desde ${fmtDateTime(waHeartbeat.desde)}` : ''}${waHeartbeat.numero ? `, no número ${waHeartbeat.numero}` : ''}.`
+                    : 'Sem sinal de vida recente — confira se o programinha está aberto nesse PC.'}
+                  {' '}Outro PC com programinha é bloqueado e não envia nada, para o cliente nunca receber duplicado de dois números.
+                </p>
+              ) : (
+                <p className="small" style={{ margin: '8px 0' }}>
+                  Nenhum PC designado ainda. Designe o PC da loja como enviador oficial: assim, se outro PC tiver o programinha com outro WhatsApp, ele é bloqueado e o cliente não recebe a mensagem duplicada.
+                </p>
+              )}
+              {waHeartbeat?.bloqueadoAt && (
+                <p className="small" style={{ margin: '8px 0', color: 'var(--danger, #b42318)' }}>
+                  Atenção: o PC {waHeartbeat.bloqueadoNome || 'sem nome'} tentou enviar em {fmtDateTime(waHeartbeat.bloqueadoAt)} e foi bloqueado por não ser o enviador oficial. Nada saiu dele.
+                </p>
+              )}
+              {waGateway?.pcId && senderGate(db.settings.whatsappEnviadorId, waGateway.pcId).motivo === 'outro-pc' && (
+                <p className="small" style={{ margin: '8px 0', color: 'var(--danger, #b42318)' }}>
+                  Este PC ({waGateway.nomePc || 'sem nome'}) não é o enviador oficial: os avisos automáticos não saem daqui.
+                </p>
+              )}
+              {waGateway && !waGateway.pcId && (
+                <p className="small" style={{ margin: '8px 0' }}>
+                  O programinha deste PC ainda é a versão antiga. Atualize o programa no PC da loja para valer a trava de um enviador só.
+                </p>
+              )}
+              {user.role === 'admin' && (
+                <button className="btn secondary" onClick={() => void designarEstePc()}>
+                  Usar este PC como enviador oficial
+                </button>
+              )}
+            </div>
           </div>
           {db.notifications.length === 0 && <p className="muted">Nenhum aviso gerado ainda. Abra uma OS ou mude o status de uma OS existente.</p>}
           {db.notifications.map((n) => (
