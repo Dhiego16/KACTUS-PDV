@@ -355,7 +355,7 @@ export default function Subscriptions({
             <span className="muted small">
               Vencendo em 3 dias, vencendo hoje e vencido há 1 dia, uma vez por ciclo,
               seg–sáb das 8h às 19h pelo WhatsApp da loja (programa no PC). PC desligado
-              deixa pendente, sem duplicar. O botão WhatsApp de cada assinante continua manual.
+              deixa pendente por até 4 dias e sai quando ele voltar, sem duplicar. O botão WhatsApp de cada assinante continua manual.
             </span>
           </span>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
