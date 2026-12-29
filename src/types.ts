@@ -174,6 +174,16 @@ export type NotificationStatus = 'pendente' | 'enviado' | 'descartado';
 
 export interface Notification {
   id: string;
+  /** 'os' (padrão, aviso de ordem de serviço) ou 'unitv' (aviso de
+   * vencimento de assinatura, 29/12/2026). Ausente = OS. */
+  kind?: 'os' | 'unitv';
+  /** Assinatura do aviso UniTV e o ciclo (vencimento) que o gerou:
+   * se o vencimento mudar, o aviso pendente perde o sentido. */
+  subscriptionId?: string;
+  unitvStage?: 'vencendo' | 'hoje' | 'vencido';
+  cycleExpiresAt?: string;
+  /** Título na lista de avisos (UniTV). OS usa "OS #N". */
+  title?: string;
   orderId: string;
   orderNumber: number;
   phone: string;
@@ -198,6 +208,9 @@ export interface Settings {
   cnpj?: string;
   warrantyMonths: number;
   commissionPercent: number;
+  /** Avisos automáticos do UniTV no WhatsApp (29/12/2026). Ausente =
+   * ligado (pedido do dono); só o Dono desliga, na aba Assinaturas. */
+  unitvWhatsappAuto?: boolean;
   templates: Record<string, string>;
 }
 
