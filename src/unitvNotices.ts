@@ -4,8 +4,8 @@
 // notifications + programa local no PC da loja, ver whatsappLocal.ts).
 // Nunca entra usuário/senha da conta UniTV na mensagem.
 import type { Customer, Notification, Settings, Subscription } from './types';
-import { planPrice, subscriptionStatus, subscriptionWhatsappMessage } from './subscriptions';
-import { todayISO } from './store';
+import { PLAN_LABELS, planPrice, subscriptionStatus } from './subscriptions';
+import { brl, fmtDate, todayISO } from './store';
 
 export type UnitvStage = 'vencendo' | 'hoje' | 'vencido';
 
@@ -15,6 +15,15 @@ const STAGE_ORDER: UnitvStage[] = ['vencendo', 'hoje', 'vencido'];
  * Fora disso o aviso fica pendente e sai na manhã seguinte. */
 export const UNITV_SEND_START_HOUR = 8;
 export const UNITV_SEND_END_HOUR = 19;
+
+/** Retenção do aviso já nascido e não enviado (decisão de 29/12/2026):
+ * se o PC da loja ficar desligado no feriado (31/12 e 01/01), o aviso
+ * gerado na janela exata fica segurado na fila e sai quando o programa
+ * local voltar, em horário comercial, por até 4 dias depois do dia em
+ * que nasceu. Passou disso, descarta — aviso velho demais não sai.
+ * O nascimento continua só na janela exata (-1/0/+3): segurar a
+ * entrega não reabre a enxurrada retroativa. */
+export const UNITV_HOLD_DAYS = 4;
 
 /** Telefone brasileiro discável: DDD + 8 ou 9 dígitos (com ou sem 55). */
 export function validWhatsappPhone(phone: string): boolean {
@@ -49,6 +58,39 @@ export function unitvStageForDays(daysRemaining: number): UnitvStage | null {
  * = ids novos. */
 export function unitvNoticeId(sub: { id: string; expiresAt: string }, stage: UnitvStage): string {
   return `unitv-${sub.id}-${sub.expiresAt.slice(0, 10)}-${stage}`;
+}
+
+/** Dia em que o aviso nasceu, derivado do ciclo+etapa (vencendo =
+ * 3 dias antes do vencimento, hoje = no vencimento, vencido = 1 dia
+ * depois). Derivar em vez de ler createdAt evita fuso/hora da geração. */
+function unitvNoticeBirthDay(cycleExpiresAt: string, stage: UnitvStage): string {
+  const offset = stage === 'vencendo' ? -3 : stage === 'vencido' ? 1 : 0;
+  const d = new Date(cycleExpiresAt.slice(0, 10) + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Idade do aviso em dias civis: 0 no dia em que nasceu. */
+export function unitvNoticeAgeDays(
+  n: { cycleExpiresAt?: string; unitvStage?: UnitvStage },
+  today: string = todayISO(),
+): number {
+  if (!n.cycleExpiresAt || !n.unitvStage) return Number.POSITIVE_INFINITY;
+  const birth = unitvNoticeBirthDay(n.cycleExpiresAt, n.unitvStage);
+  const ms = Date.parse(today + 'T12:00:00Z') - Date.parse(birth + 'T12:00:00Z');
+  return Math.round(ms / 86400000);
+}
+
+/** Texto do aviso automático: só data explícita, sem "vence hoje"/
+ * "venceu ontem" — se a entrega segurar no feriado e sair dias
+ * depois, a mensagem continua verdadeira. */
+function unitvNoticeMessage(
+  s: Subscription, name: string, shopName: string,
+): string {
+  const first = (name || '').trim().split(/\s+/)[0] || 'tudo bem';
+  const price = s.price > 0 ? s.price : planPrice(s.plan);
+  const plan = `plano ${PLAN_LABELS[s.plan].toLowerCase()} (${brl(price)})`;
+  return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV (${plan}) tem vencimento em ${fmtDate(s.expiresAt)}. Quer renovar pra não ficar sem? É só responder aqui que a gente ativa pra você.`;
 }
 
 export function unitvNoticesEnabled(settings: Settings): boolean {
@@ -95,7 +137,6 @@ export function planUnitvNotices(
     if (later.some((st) => existing.has(unitvNoticeId(s, st)))) continue;
     const { name, phone } = namePhoneOf(db, s);
     if (!validWhatsappPhone(phone)) continue;
-    const priced = { ...s, price: s.price > 0 ? s.price : planPrice(s.plan) };
     out.push({
       id,
       kind: 'unitv',
@@ -106,7 +147,7 @@ export function planUnitvNotices(
       orderId: '',
       orderNumber: 0,
       phone,
-      message: subscriptionWhatsappMessage(priced, name, db.settings.shopName, today),
+      message: unitvNoticeMessage(s, name, db.settings.shopName),
       status: 'pendente',
       createdAt: nowISO,
     });
@@ -114,19 +155,24 @@ export function planUnitvNotices(
   return out;
 }
 
-/** Avisos pendentes do UniTV que perderam o sentido (assinante
- * renovou, vencimento mudou, assinatura saiu ou o dia exato da etapa
- * já passou): descartar em vez de mandar cobrança de um ciclo que
- * já não existe ou aviso atrasado fora da janela. */
+/** Avisos pendentes do UniTV que perderam o sentido: assinante
+ * renovou, vencimento mudou, assinatura saiu, etapa posterior do
+ * mesmo ciclo já existe (ela assume) ou a retenção de
+ * UNITV_HOLD_DAYS passou. Dentro da retenção, pendente NÃO é
+ * descartado ao virar o dia: fica segurado (feriado/PC desligado)
+ * e sai quando o programa local voltar. */
 export function staleUnitvNoticeIds(db: UnitvDb, today: string = todayISO()): string[] {
   const byId = new Map(db.subscriptions.map((s) => [s.id, s]));
+  const existing = new Set(db.notifications.map((n) => n.id));
   return db.notifications
     .filter((n) => n.kind === 'unitv' && n.status === 'pendente')
     .filter((n) => {
       const s = n.subscriptionId ? byId.get(n.subscriptionId) : undefined;
       if (!s || s.expiresAt.slice(0, 10) !== n.cycleExpiresAt) return true;
-      const { daysRemaining } = subscriptionStatus(s, today);
-      return unitvStageForDays(daysRemaining) !== n.unitvStage;
+      const age = unitvNoticeAgeDays(n, today);
+      if (age < 0 || age > UNITV_HOLD_DAYS) return true;
+      const later = STAGE_ORDER.slice(STAGE_ORDER.indexOf(n.unitvStage as UnitvStage) + 1);
+      return later.some((st) => existing.has(unitvNoticeId(s, st)));
     })
     .map((n) => n.id);
 }
@@ -148,7 +194,9 @@ export function isUnitvSendTime(now: Date = new Date()): boolean {
 /**
  * Um aviso pendente do UniTV pode sair automaticamente agora?
  * Exige recurso ligado, horário comercial, ciclo ainda atual e
- * vencimento ainda dentro da janela (aviso velho não sai atrasado).
+ * idade dentro da retenção: aviso segurado no feriado sai na volta
+ * do PC, mas passou de UNITV_HOLD_DAYS não sai mais. Etapa
+ * posterior do mesmo ciclo assume e segura a anterior.
  */
 export function unitvNoticeSendable(
   n: Notification,
@@ -160,8 +208,11 @@ export function unitvNoticeSendable(
   if (!unitvNoticesEnabled(db.settings) || !isUnitvSendTime(now)) return false;
   const s = db.subscriptions.find((x) => x.id === n.subscriptionId);
   if (!s || s.expiresAt.slice(0, 10) !== n.cycleExpiresAt) return false;
-  const { daysRemaining } = subscriptionStatus(s, today);
-  return unitvStageForDays(daysRemaining) === n.unitvStage;
+  const age = unitvNoticeAgeDays(n, today);
+  if (age < 0 || age > UNITV_HOLD_DAYS) return false;
+  const existing = new Set(db.notifications.map((x) => x.id));
+  const later = STAGE_ORDER.slice(STAGE_ORDER.indexOf(n.unitvStage as UnitvStage) + 1);
+  return !later.some((st) => existing.has(unitvNoticeId(s, st)));
 }
 
 export function unitvNoticeCounts(notifications: Notification[]): {
