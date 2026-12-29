@@ -3,7 +3,7 @@ import { LOGO_DATA_URI } from '../logo';
 import type { Customer, Sale, ServiceOrder, Settings } from '../types';
 import { brl, fmtDate, fmtDateTimeFull, fmtExpectedDateFull, orderTotal, warrantyEndDate, warrantyTermLines } from '../store';
 
-import { PRINT_FORMAT_LABELS, PRINT_PAGE_CSS, resolvePrintFormat, type PrintFormat } from '../printFormat';
+import { OS_COPIES, PRINT_FORMAT_LABELS, PRINT_PAGE_CSS, resolvePrintFormat, type PrintFormat } from '../printFormat';
 
 export type { PrintFormat };
 
@@ -57,7 +57,14 @@ export function PrintDoc({
       <style>{PRINT_PAGE_CSS[format]}</style>
       <div className={cls} id="print-area">
         {format === 'a4' && order ? (
-          <OsA4 settings={settings} order={order} customer={customer} technicianName={technicianName} printedBy={printedBy} />
+          /* 2 vias por padrão (29/12/2026): cliente e loja, uma folha
+             para cada — a quebra de página entre elas vai no CSS
+             (.os-via em index.css). */
+          OS_COPIES.map((via) => (
+            <div className="os-via" key={via}>
+              <OsA4 settings={settings} order={order} customer={customer} technicianName={technicianName} printedBy={printedBy} via={via} />
+            </div>
+          ))
         ) : (
           <>
             <div className="p-center">
@@ -155,12 +162,15 @@ function OsA4({
   customer,
   technicianName,
   printedBy,
+  via,
 }: {
   settings: Settings;
   order: ServiceOrder;
   customer?: Customer | null;
   technicianName?: string;
   printedBy?: string;
+  /** Rótulo da via impressa ("Via do cliente" / "Via da loja"). */
+  via: string;
 }) {
   const partsTotal = order.parts.reduce((s, p) => s + p.price * p.qty, 0);
   const subtotal = partsTotal + order.laborCost;
@@ -186,6 +196,7 @@ function OsA4({
           <div className="os-number">
             <div className="os-number-label">Ordem de serviço</div>
             <div className="os-number-value">#{order.number}</div>
+            <div className="os-via-label">{via}</div>
           </div>
         </div>
 
