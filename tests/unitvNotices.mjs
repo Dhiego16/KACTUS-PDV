@@ -52,7 +52,9 @@ t('etapas exatas: +3, hoje e -1 geram; +2, +4, -2 e -3 não geram', () => {
 t('mensagem tem nome, vencimento e R$ 30, nunca usuário/senha', () => {
   const [aviso] = plan(db([sub('a', '2027-01-01')]));
   assert.match(aviso.message, /Cliente/);
-  assert.match(aviso.message, /01\/01\/2027/);
+  assert.match(aviso.message, /vencimento em 01\/01\/2027/);
+  // Sem relativo ("vence hoje"/"amanhã"): entrega segurada não mente.
+  assert.doesNotMatch(aviso.message, /vence hoje|venceu ontem|amanhã/);
   assert.match(aviso.message, /R\$\s?30/);
   assert.doesNotMatch(aviso.message, /usuario\.teste/);
 });
@@ -72,10 +74,13 @@ t('janela perdida não nasce atrasada, nem com PC desligado por dias', () => {
   assert.equal(plan(db([sub('a', '2027-01-01')]), '2026-12-31').length, 0);
   // Vencido há 3 dias ao reabrir: nada nasce (relato de 29/12/2026).
   assert.equal(plan(db([sub('a', '2026-12-26')])).length, 0);
-  // Pendente cujo dia exato passou é descartado, não sai atrasado.
+  // Pendente já nascido fica segurado ao virar o dia (feriado/PC
+  // desligado), até o teto de retenção de 4 dias.
   const d = db([sub('a', '2027-01-01')]);
   const [pendente] = plan(d);
-  assert.deepEqual(un.staleUnitvNoticeIds(db(d.subscriptions, [pendente]), '2026-12-30'), [pendente.id]);
+  assert.deepEqual(un.staleUnitvNoticeIds(db(d.subscriptions, [pendente]), '2026-12-30'), []);
+  assert.deepEqual(un.staleUnitvNoticeIds(db(d.subscriptions, [pendente]), '2027-01-02'), []); // idade 4
+  assert.deepEqual(un.staleUnitvNoticeIds(db(d.subscriptions, [pendente]), '2027-01-03'), [pendente.id]); // idade 5
   assert.deepEqual(un.staleUnitvNoticeIds(db(d.subscriptions, [pendente]), TODAY), []);
 });
 
@@ -110,7 +115,43 @@ t('horário comercial seg–sáb 8h–19h em Brasília', () => {
   assert.equal(un.isUnitvSendTime(new Date('2027-01-02T15:00:00Z')), true); // sábado 12h
 });
 
-t('envio exige ciclo atual e janela; aviso velho não sai atrasado', () => {
+t('feriado: aviso segurado sai na volta do PC, dentro da retenção', () => {
+  // Nasce 31/12 (vence hoje), loja fechada 31/12 e 01/01, PC volta
+  // sábado 02/01 de manhã: sai segurado, uma vez só.
+  const d = db([sub('a', '2026-12-31')]);
+  const [aviso] = plan(d, '2026-12-31');
+  assert.equal(aviso.unitvStage, 'hoje');
+  const comPendente = db(d.subscriptions, [aviso]);
+  assert.deepEqual(un.staleUnitvNoticeIds(comPendente, '2027-01-01'), []);
+  assert.equal(un.unitvNoticeSendable(aviso, comPendente, '2027-01-02', new Date('2027-01-02T13:00:00Z')), true);
+  // Fora de horário comercial continua segurado, sem descartar.
+  assert.equal(un.unitvNoticeSendable(aviso, comPendente, '2027-01-02', new Date('2027-01-02T23:30:00Z')), false);
+  assert.deepEqual(un.staleUnitvNoticeIds(comPendente, '2027-01-02'), []);
+  // Teto: 05/01 (idade 5) não sai mais e é descartado.
+  assert.equal(un.unitvNoticeSendable(aviso, comPendente, '2027-01-05', new Date('2027-01-05T13:00:00Z')), false);
+  assert.deepEqual(un.staleUnitvNoticeIds(comPendente, '2027-01-05'), [aviso.id]);
+  // Texto com data explícita continua verdadeiro na entrega atrasada.
+  assert.match(aviso.message, /vencimento em 31\/12\/2026/);
+  assert.doesNotMatch(aviso.message, /vence hoje|venceu ontem/);
+  // Renovou enquanto segurado: descarta, não cobra ciclo morto.
+  const renovado = db([sub('a', '2027-01-31')], [aviso]);
+  assert.deepEqual(un.staleUnitvNoticeIds(renovado, '2027-01-02'), [aviso.id]);
+  assert.equal(un.unitvNoticeSendable(aviso, renovado, '2027-01-02', new Date('2027-01-02T13:00:00Z')), false);
+  // Nascimento continua exato: abrir só na volta não cria retroativo.
+  assert.equal(plan(db([sub('b', '2026-12-31')]), '2027-01-02').length, 0);
+});
+
+t('etapa posterior assume e segura a anterior retida', () => {
+  const d = db([sub('a', '2027-01-01')]);
+  const [vencendo] = plan(d); // nasce 29/12
+  const [hoje] = plan(db(d.subscriptions, [vencendo]), '2027-01-01');
+  const ambos = db(d.subscriptions, [vencendo, hoje]);
+  assert.deepEqual(un.staleUnitvNoticeIds(ambos, '2027-01-01'), [vencendo.id]);
+  assert.equal(un.unitvNoticeSendable(vencendo, ambos, '2027-01-01', new Date('2027-01-01T13:00:00Z')), false);
+  assert.equal(un.unitvNoticeSendable(hoje, ambos, '2027-01-01', new Date('2027-01-01T13:00:00Z')), true);
+});
+
+t('envio exige ciclo atual e retenção; aviso velho demais não sai', () => {
   const d = db([sub('a', '2026-12-29')]);
   const [aviso] = plan(d);
   const manha = new Date('2026-12-29T13:00:00Z');
@@ -119,8 +160,11 @@ t('envio exige ciclo atual e janela; aviso velho não sai atrasado', () => {
   const renovado = db([sub('a', '2027-01-29')], [aviso]);
   assert.equal(un.unitvNoticeSendable(aviso, renovado, TODAY, manha), false);
   assert.equal(un.unitvNoticeSendable(aviso, d, '2027-01-10', manha), false);
-  // Dia seguinte ao vencimento o aviso "hoje" não sai atrasado.
-  assert.equal(un.unitvNoticeSendable(aviso, d, '2026-12-30', manha), false);
+  // Dia seguinte o aviso "hoje" segurado ainda sai (retenção);
+  // passado o teto de 4 dias, não sai mais.
+  assert.equal(un.unitvNoticeSendable(aviso, d, '2026-12-30', manha), true);
+  assert.equal(un.unitvNoticeSendable(aviso, d, '2027-01-02', new Date('2027-01-02T13:00:00Z')), true);
+  assert.equal(un.unitvNoticeSendable(aviso, d, '2027-01-03', new Date('2027-01-03T13:00:00Z')), false);
 });
 
 t('contagens do controle do Dono só contam UniTV', () => {
