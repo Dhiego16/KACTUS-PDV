@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { DB } from '../types';
 import { brl, fmtDate, formatCpfCnpj, isValidCpfCnpj, orderTotal, uid, whatsappLink } from '../store';
 import { dormantCustomers, dormantMessage, type DormantCustomer } from '../dormant';
+import { filterCustomers } from '../customerSearch';
+import { LIST_PAGE_SIZE, nextShown, pageOf } from '../pagination';
 
 export default function Customers({
   db,
@@ -23,12 +25,22 @@ export default function Customers({
   const [selectedId, setSelectedId] = useState('');
   const [calling, setCalling] = useState<DormantCustomer | null>(null);
   const [callMessage, setCallMessage] = useState('');
-  const dormant = dormantCustomers(db);
-
-  const filtered = db.customers.filter((c) => {
-    const q = search.toLowerCase();
-    return !q || c.name.toLowerCase().includes(q) || c.phone.includes(q) || (c.cpf || '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '\0');
-  });
+  const dormant = useMemo(() => dormantCustomers(db), [db]);
+  // Base grande (6.814 clientes do SHOficina): a busca varre a base
+  // local inteira, mas a tela desenha em levas — desenhar tudo de uma
+  // vez travava o PC ("parou nos 5 mil clientes", 29/12/2026).
+  const [shown, setShown] = useState(LIST_PAGE_SIZE);
+  const [dormantShown, setDormantShown] = useState(50);
+  const filtered = useMemo(() => filterCustomers(db.customers, search), [db.customers, search]);
+  const visible = pageOf(filtered, shown);
+  const dormantVisible = pageOf(dormant, dormantShown);
+  // Contagem de OS por cliente num mapa só: antes cada linha varria
+  // as 4.374 OS (6.814 x 4.374 por desenho).
+  const orderCount = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const o of db.orders) map.set(o.customerId, (map.get(o.customerId) || 0) + 1);
+    return map;
+  }, [db.orders]);
 
   const selected = db.customers.find((c) => c.id === selectedId);
   const history = selected ? db.orders.filter((o) => o.customerId === selected.id).sort((a, b) => b.number - a.number) : [];
@@ -46,7 +58,7 @@ export default function Customers({
       <h1>Clientes</h1>
       <p className="subtitle">Cadastro com histórico de ordens de serviço e WhatsApp.</p>
       <div className="toolbar">
-        <input type="search" placeholder="Buscar por nome, telefone ou CPF…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input type="search" placeholder="Buscar por nome, telefone ou CPF…" value={search} onChange={(e) => { setSearch(e.target.value); setShown(LIST_PAGE_SIZE); }} />
         <span className="spacer" />
         <button className="btn" onClick={() => setShowForm(true)}>+ Novo cliente</button>
       </div>
@@ -56,17 +68,23 @@ export default function Customers({
           <table className="data">
             <thead><tr><th>Nome</th><th>Telefone</th><th>OS</th><th></th></tr></thead>
             <tbody>
-              {filtered.map((c) => (
+              {visible.map((c) => (
                 <tr key={c.id} className="clickable" onClick={() => setSelectedId(c.id)}>
                   <td data-label="Nome"><strong>{c.name}</strong></td>
                   <td data-label="Telefone">{c.phone}</td>
-                  <td data-label="OS">{db.orders.filter((o) => o.customerId === c.id).length}</td>
+                  <td data-label="OS">{orderCount.get(c.id) || 0}</td>
                   <td><a href={whatsappLink(c.phone, '')} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>WhatsApp</a></td>
                 </tr>
               ))}
               {filtered.length === 0 && <tr><td colSpan={4}><div className="empty">Nenhum cliente. Cadastre o primeiro.</div></td></tr>}
             </tbody>
           </table>
+          </div>
+          <div style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center' }}>
+            <span className="muted small">Mostrando {visible.length.toLocaleString('pt-BR')} de {filtered.length.toLocaleString('pt-BR')} cliente(s){search ? ' na busca' : ''}.</span>
+            {visible.length < filtered.length && (
+              <button className="btn secondary" onClick={() => setShown((v) => nextShown(v, filtered.length))}>Mostrar mais</button>
+            )}
           </div>
         </div>
         <div className="panel">
@@ -123,7 +141,7 @@ export default function Customers({
           <table className="data">
             <thead><tr><th>Cliente</th><th>Telefone</th><th>Último serviço/compra</th><th>Sumiu há</th><th></th></tr></thead>
             <tbody>
-              {dormant.map((x) => (
+              {dormantVisible.map((x) => (
                 <tr key={x.customer.id}>
                   <td data-label="Cliente"><strong>{x.customer.name}</strong></td>
                   <td data-label="Telefone">{x.customer.phone}</td>
@@ -139,6 +157,14 @@ export default function Customers({
             </tbody>
           </table>
         </div>
+        {dormant.length > 0 && (
+          <div style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center' }}>
+            <span className="muted small">Mostrando {dormantVisible.length.toLocaleString('pt-BR')} de {dormant.length.toLocaleString('pt-BR')} cliente(s) sumido(s).</span>
+            {dormantVisible.length < dormant.length && (
+              <button className="btn secondary" onClick={() => setDormantShown((v) => nextShown(v, dormant.length, 50))}>Mostrar mais</button>
+            )}
+          </div>
+        )}
       </div>
       {calling && (
         <div className="modal-backdrop" onClick={() => setCalling(null)}>
