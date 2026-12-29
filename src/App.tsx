@@ -19,9 +19,13 @@ import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
 import { initialTabForRole, type AppTab } from './initialTab';
 import {
-  deveEnviarAutomatico, gatewayEnviar, gatewayEstadoEnvio, gatewayStatus,
-  loadWhatsappConfig,
+  deveEnviarAutomatico, gatewayDefinirOficial, gatewayEnviar, gatewayEstadoEnvio,
+  gatewayStatus, loadWhatsappConfig,
 } from './whatsappLocal';
+import { senderGate } from './whatsappSender';
+import {
+  claimNotification, heartbeatWhatsappSender, registrarBloqueioWhatsapp,
+} from './cloud';
 import {
   planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
 } from './unitvNotices';
@@ -174,31 +178,71 @@ export default function App() {
 
   // WhatsApp automático pelo PC da loja: se este aparelho tem o gateway
   // local configurado e ligado (Avisos → WhatsApp automático), os avisos
-  // pendentes com telefone são enviados sozinhos. O gateway reconhece o
-  // id do aviso, então repetir a tentativa nunca duplica a mensagem.
-  // Sem gateway no ar, o aviso segue pendente e o botão manual é a reserva.
+  // pendentes com telefone são enviados sozinhos. Sem gateway no ar, o
+  // aviso segue pendente e o botão manual é a reserva.
+  //
+  // UM ENVIADOR SÓ (29/12/2026): dois PCs com programinha e WhatsApps
+  // diferentes mandariam o mesmo aviso duas vezes, um de cada número.
+  // Trava dupla: (1) só o PC designado pelo Dono como enviador oficial
+  // envia — outro PC é bloqueado e a tentativa fica registrada para o
+  // Dono ver; (2) cada aviso é reivindicado numa transação da nuvem
+  // antes de enviar — em corrida, só um PC ganha. Sem reivindicação
+  // (nuvem fora, programinha antigo sem identidade), não envia: o
+  // aviso espera o próximo ciclo.
   const enviandoRef = useRef(false);
+  const bloqueioRegistradoRef = useRef(0);
   useEffect(() => {
     if (!user) return;
     let vivo = true;
     async function tentarEnviar() {
       const cfg = loadWhatsappConfig();
       if (!cfg.ativo || !cfg.chave || enviandoRef.current) return;
-      // Aviso de OS sai a qualquer hora; o do UniTV só em horário
-      // comercial, com o recurso ligado e o ciclo ainda atual.
-      const pendentes = dbRef.current.notifications.filter(
-        (n) => deveEnviarAutomatico(n) &&
-          (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)),
-      );
-      if (pendentes.length === 0) return;
       enviandoRef.current = true;
       try {
         const st = await gatewayStatus(cfg);
         if (!st.conectado || !st.pareado) return;
+        const oficialId = dbRef.current.settings.whatsappEnviadorId;
+        const gate = senderGate(oficialId, st.pcId);
+        // Mantém a marcação dentro do programinha em dia com a
+        // designação do Dono: PC não oficial recusa no próprio programa.
+        try {
+          if (gate.motivo === 'oficial' && st.oficial === false) await gatewayDefinirOficial(cfg, true);
+          if (gate.motivo === 'outro-pc' && st.oficial !== false) await gatewayDefinirOficial(cfg, false);
+        } catch { /* programinha antigo sem a rota: o portão daqui já bloqueia */ }
+        if (!gate.pode) {
+          if (st.pcId && Date.now() - bloqueioRegistradoRef.current > 10 * 60 * 1000) {
+            bloqueioRegistradoRef.current = Date.now();
+            void registrarBloqueioWhatsapp(
+              { pcId: st.pcId, nomePc: st.nomePc || 'PC sem nome' },
+              dbRef.current.dataEpoch ?? 0,
+            );
+          }
+          return;
+        }
+        if (st.pcId) {
+          void heartbeatWhatsappSender(
+            { pcId: st.pcId, nomePc: st.nomePc || 'PC da loja', numero: st.numero },
+            dbRef.current.dataEpoch ?? 0,
+          );
+        }
+        // Aviso de OS sai a qualquer hora; o do UniTV só em horário
+        // comercial, com o recurso ligado e o ciclo ainda atual.
+        const pendentes = dbRef.current.notifications.filter(
+          (n) => deveEnviarAutomatico(n) &&
+            (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)),
+        );
         for (const aviso of pendentes) {
           if (!vivo) break;
           try {
-            let estado = await gatewayEnviar(cfg, aviso);
+            // Reivindicação atômica na nuvem antes de enviar. Sem
+            // identidade do PC ou sem ganhar a reivindicação, este
+            // aviso não sai por aqui.
+            if (!st.pcId) break;
+            const ganhou = await claimNotification(
+              aviso.id, st.pcId, st.nomePc || 'PC da loja', dbRef.current.dataEpoch ?? 0,
+            );
+            if (!ganhou) continue;
+            let estado = await gatewayEnviar(cfg, { ...aviso, remetenteId: st.pcId });
             // Espera a fila do PC confirmar (pausa anti-bloqueio inclusa).
             for (let i = 0; estado === 'fila' && i < 20 && vivo; i++) {
               await new Promise((r) => setTimeout(r, 3000));
