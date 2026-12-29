@@ -206,7 +206,7 @@ export default function Notifications({
       });
       setShofPacote(null);
       await alertPopup(
-        `Importação concluída: ${result.stats.clientesNovos} cliente(s), ${result.stats.produtosNovos} produto(s) e ${result.stats.osNovas} OS entraram. Confira a sincronização e uma OS recente na tela de Ordens de Serviço.`,
+        `Importação gravada neste aparelho: ${result.stats.clientesNovos} cliente(s), ${result.stats.produtosNovos} produto(s) e ${result.stats.osNovas} OS. AGUARDE o selo da nuvem voltar para \"sincronizado\" antes de fechar esta aba — enquanto ele mostrar \"enviando\", os dados ainda estão subindo. Depois confira uma OS recente na tela de Ordens de Serviço.`,
       );
     } finally {
       setShofImportando(false);
