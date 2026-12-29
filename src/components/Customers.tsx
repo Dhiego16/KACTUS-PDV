@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import type { DB } from '../types';
 import { brl, fmtDate, formatCpfCnpj, isValidCpfCnpj, orderTotal, uid, whatsappLink } from '../store';
 import { dormantCustomers, dormantMessage, type DormantCustomer } from '../dormant';
 import { filterCustomers } from '../customerSearch';
-import { LIST_PAGE_SIZE, nextShown, pageOf } from '../pagination';
+import { nextShown, pageOf } from '../pagination';
 
 export default function Customers({
   db,
@@ -25,13 +25,29 @@ export default function Customers({
   const [selectedId, setSelectedId] = useState('');
   const [calling, setCalling] = useState<DormantCustomer | null>(null);
   const [callMessage, setCallMessage] = useState('');
-  const dormant = useMemo(() => dormantCustomers(db), [db]);
+  // Só recalcula quando clientes/OS/vendas mudam — não a cada
+  // sincronização de outra coleção com a aba aberta.
+  const dormant = useMemo(
+    () => dormantCustomers(db),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [db.customers, db.orders, db.sales],
+  );
   // Base grande (6.814 clientes do SHOficina): a busca varre a base
   // local inteira, mas a tela desenha em levas — desenhar tudo de uma
   // vez travava o PC ("parou nos 5 mil clientes", 29/12/2026).
-  const [shown, setShown] = useState(LIST_PAGE_SIZE);
-  const [dormantShown, setDormantShown] = useState(50);
-  const filtered = useMemo(() => filterCustomers(db.customers, search), [db.customers, search]);
+  // Levas menores que as outras listas: nesta aba são DUAS tabelas na
+  // tela (clientes + sumidos); 100+50 linhas em cartão no celular
+  // pesavam na abertura. Busca continua na base inteira.
+  const PAGE = 50;
+  const [shown, setShown] = useState(PAGE);
+  const [dormantShown, setDormantShown] = useState(20);
+  // Digitar não espera a lista: o campo responde na hora e o filtro
+  // acompanha (useDeferredValue), sem travar tecla a tecla.
+  const deferredSearch = useDeferredValue(search);
+  const filtered = useMemo(
+    () => filterCustomers(db.customers, deferredSearch),
+    [db.customers, deferredSearch],
+  );
   const visible = pageOf(filtered, shown);
   const dormantVisible = pageOf(dormant, dormantShown);
   // Contagem de OS por cliente num mapa só: antes cada linha varria
@@ -42,8 +58,17 @@ export default function Customers({
     return map;
   }, [db.orders]);
 
-  const selected = db.customers.find((c) => c.id === selectedId);
-  const history = selected ? db.orders.filter((o) => o.customerId === selected.id).sort((a, b) => b.number - a.number) : [];
+  const customerById = useMemo(
+    () => new Map(db.customers.map((c) => [c.id, c])),
+    [db.customers],
+  );
+  const selected = customerById.get(selectedId);
+  const history = useMemo(
+    () => (selectedId
+      ? db.orders.filter((o) => o.customerId === selectedId).sort((a, b) => b.number - a.number)
+      : []),
+    [db.orders, selectedId],
+  );
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -58,7 +83,7 @@ export default function Customers({
       <h1>Clientes</h1>
       <p className="subtitle">Cadastro com histórico de ordens de serviço e WhatsApp.</p>
       <div className="toolbar">
-        <input type="search" placeholder="Buscar por nome, telefone ou CPF…" value={search} onChange={(e) => { setSearch(e.target.value); setShown(LIST_PAGE_SIZE); }} />
+        <input type="search" placeholder="Buscar por nome, telefone ou CPF…" value={search} onChange={(e) => { setSearch(e.target.value); setShown(PAGE); }} />
         <span className="spacer" />
         <button className="btn" onClick={() => setShowForm(true)}>+ Novo cliente</button>
       </div>
@@ -83,7 +108,7 @@ export default function Customers({
           <div style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center' }}>
             <span className="muted small">Mostrando {visible.length.toLocaleString('pt-BR')} de {filtered.length.toLocaleString('pt-BR')} cliente(s){search ? ' na busca' : ''}.</span>
             {visible.length < filtered.length && (
-              <button className="btn secondary" onClick={() => setShown((v) => nextShown(v, filtered.length))}>Mostrar mais</button>
+              <button className="btn secondary" onClick={() => setShown((v) => nextShown(v, filtered.length, PAGE))}>Mostrar mais</button>
             )}
           </div>
         </div>
@@ -161,7 +186,7 @@ export default function Customers({
           <div style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center' }}>
             <span className="muted small">Mostrando {dormantVisible.length.toLocaleString('pt-BR')} de {dormant.length.toLocaleString('pt-BR')} cliente(s) sumido(s).</span>
             {dormantVisible.length < dormant.length && (
-              <button className="btn secondary" onClick={() => setDormantShown((v) => nextShown(v, dormant.length, 50))}>Mostrar mais</button>
+              <button className="btn secondary" onClick={() => setDormantShown((v) => nextShown(v, dormant.length, 20))}>Mostrar mais</button>
             )}
           </div>
         )}
