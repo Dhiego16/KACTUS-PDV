@@ -161,6 +161,19 @@ export function reserveSaleNumber(localValue: number, localEpoch = 0): Promise<n
 import {
   decideClaim, SENDER_DOC_ID, type SenderHeartbeat,
 } from './whatsappSender';
+import {
+  ECO_MODE_MS, HEARTBEAT_INTERVAL_MS, ecoActive, isQuotaError,
+  listenerRetryDelay, outboxRetryDelay,
+} from './quotaGuard';
+
+/** Modo econômico (quotaGuard): erro de cota detectado neste aparelho
+ * pausa o consumo repetido por 30 min. A loja segue no backup local. */
+let ecoUntilMs = 0;
+function noteQuotaError(err: unknown): boolean {
+  if (!isQuotaError(err)) return false;
+  ecoUntilMs = Date.now() + ECO_MODE_MS;
+  return true;
+}
 
 function firestoreAtivo(): Firestore | null {
   if (!activeHandle) return null;
@@ -212,11 +225,13 @@ export async function heartbeatWhatsappSender(
 ): Promise<void> {
   const fs = firestoreAtivo();
   if (!fs) return;
-  // Sinal de vida no máximo a cada 2 min (antes: a cada 20s, e cada
-  // batida era leitura+escrita e acordava o listener de avisos em
-  // todos os aparelhos — consumo à toa contra a cota gratuita).
+  // Sinal de vida no máximo a cada 5 min (antes: 20s, depois 2 min;
+  // cada batida é leitura+escrita e acorda o listener de avisos em
+  // todos os aparelhos). Em modo econômico, nem bate: sinal de vida
+  // é informativo e não vale gastar cota estourada com ele.
   const agoraMs = Date.now();
-  if (hb.pcId === ultimoHeartbeatPc && agoraMs - ultimoHeartbeat < 2 * 60 * 1000) return;
+  if (ecoActive(ecoUntilMs, agoraMs)) return;
+  if (hb.pcId === ultimoHeartbeatPc && agoraMs - ultimoHeartbeat < HEARTBEAT_INTERVAL_MS) return;
   ultimoHeartbeat = agoraMs;
   ultimoHeartbeatPc = hb.pcId;
   try {
@@ -226,7 +241,7 @@ export async function heartbeatWhatsappSender(
       const atual = (snap.exists() ? snap.data() : {}) as SenderHeartbeat;
       const agora = new Date().toISOString();
       const mesmaSessao = atual.pcId === hb.pcId && atual.heartbeatAt
-        && Date.now() - Date.parse(atual.heartbeatAt) <= 3 * 60 * 1000;
+        && Date.now() - Date.parse(atual.heartbeatAt) <= 12 * 60 * 1000;
       tx.set(ref, {
         ...atual,
         pcId: hb.pcId,
@@ -237,7 +252,7 @@ export async function heartbeatWhatsappSender(
         dataEpoch,
       });
     });
-  } catch { /* sinal de vida é informativo: falhar não trava envio */ }
+  } catch (e) { noteQuotaError(e); /* sinal de vida é informativo: falhar não trava envio */ }
 }
 
 /** Registra que outro PC tentou enviar e foi bloqueado (para o Dono
@@ -524,6 +539,7 @@ export async function initCloud(opts: {
   }
   let flushing = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let outboxAttempt = 0;
 
   function persistOutbox(): void {
     pendingWrites = pendingWriteCount(outbox);
@@ -639,6 +655,7 @@ export async function initCloud(opts: {
           if (at >= 0) outbox.splice(at, 1);
           persistOutbox();
         } catch (e) {
+          noteQuotaError(e);
           // Escrita negada: pode ser época do cadastro divergente da
           // geração real em meta/counters (aparelho com época local
           // velha que a leitura inicial não corrigiu). Confere a
@@ -683,9 +700,14 @@ export async function initCloud(opts: {
     } finally {
       flushing = false;
     }
+    if (outbox.length === 0) outboxAttempt = 0;
     if (outbox.length > 0 && !stopped) {
+      // Retry com espera crescente (teto 5 min; modo econômico já no
+      // teto): fila presa por cota não martela o banco a cada 10s.
       if (retryTimer) clearTimeout(retryTimer);
-      retryTimer = setTimeout(() => void flushOutbox(), 10000);
+      const wait = outboxRetryDelay(outboxAttempt, ecoActive(ecoUntilMs, Date.now()));
+      outboxAttempt += 1;
+      retryTimer = setTimeout(() => void flushOutbox(), wait);
     }
   }
 
@@ -808,6 +830,7 @@ export async function initCloud(opts: {
           onNext(snap);
         },
         (e) => {
+          const quota = noteQuotaError(e);
           noteSyncError(describeSyncError(e, `leitura de ${label}`));
           if (!broken) {
             broken = true;
@@ -815,8 +838,10 @@ export async function initCloud(opts: {
           }
           setOnline(false);
           if (stopped) return;
-          const delays = [5000, 15000, 30000, 60000];
-          const wait = delays[Math.min(attempt, delays.length - 1)];
+          // Cota estourada: reinscrever só em 5 min (quotaGuard) —
+          // 13 listeners tentando a cada 5-60s contra o limite só
+          // gastam tentativa; a loja segue no backup local.
+          const wait = listenerRetryDelay(attempt, quota);
           attempt += 1;
           listenerTimers.push(setTimeout(go, wait));
         },
