@@ -368,7 +368,7 @@ export default function App() {
           <p className="small" style={{ color: '#bfdbfe', margin: '10px 0 0' }}>{db.settings.address}<br />WhatsApp {db.settings.phone}</p>
           {cloudStatus !== 'off' && (
             <p className="small" style={{ color: '#bfdbfe', margin: '6px 0 0' }}>
-              Nuvem: {cloudStatus === 'online' ? 'sincronizado' : cloudStatus === 'offline' ? 'sem internet — salvando local' : cloudStatus === 'connecting' ? 'conectando…' : 'erro de sincronização'}
+              Nuvem: {cloudStatus === 'online' ? 'sincronizado' : cloudStatus === 'offline' ? 'sem internet — salvando local' : cloudStatus === 'connecting' ? 'conectando…' : cloudStatus === 'syncing' ? `enviando para a nuvem… ${cloudDetail}` : 'erro de sincronização'}
             </p>
           )}
         </div>
@@ -428,7 +428,7 @@ export default function App() {
               className="more-cloud small"
               style={{ '--i': moreTabs.length } as React.CSSProperties}
             >
-              Nuvem: {cloudStatus === 'online' ? 'sincronizado' : cloudStatus === 'offline' ? 'sem internet — salvando local' : cloudStatus === 'connecting' ? 'conectando…' : cloudStatus === 'error' ? 'erro de sincronização' : 'desligada'}
+              Nuvem: {cloudStatus === 'online' ? 'sincronizado' : cloudStatus === 'offline' ? 'sem internet — salvando local' : cloudStatus === 'connecting' ? 'conectando…' : cloudStatus === 'syncing' ? `enviando para a nuvem… ${cloudDetail}` : cloudStatus === 'error' ? 'erro de sincronização' : 'desligada'}
             </p>
             <button
               tabIndex={showMoreTabs ? 0 : -1}
