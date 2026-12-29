@@ -153,6 +153,119 @@ export function reserveSaleNumber(localValue: number, localEpoch = 0): Promise<n
   return activeHandle ? activeHandle.reserveNumber('sale', localValue, localEpoch) : Promise.resolve(null);
 }
 
+// ---------- um enviador só do WhatsApp (29/12/2026) ----------
+// Reivindicação atômica por aviso + sinal de vida do enviador oficial.
+// Ver src/whatsappSender.ts para o desenho. Sem nuvem ativa, nada aqui
+// envia: a reivindicação falha e o aviso espera (fail closed — melhor
+// atrasar do que duplicar de dois números).
+import {
+  decideClaim, SENDER_DOC_ID, type SenderHeartbeat,
+} from './whatsappSender';
+
+function firestoreAtivo(): Firestore | null {
+  if (!activeHandle) return null;
+  const app = ensureFirebaseApp();
+  if (!app) return null;
+  try { return getFirestore(app); } catch { return null; }
+}
+
+/** Reivindica o aviso para este PC numa transação: dois PCs em
+ * corrida, só um ganha. false = outro PC pegou (ou aviso não está
+ * mais pendente na nuvem, ou ainda não subiu) — não enviar. */
+export async function claimNotification(
+  id: string,
+  pcId: string,
+  nomePc: string,
+  dataEpoch: number,
+): Promise<boolean> {
+  const fs = firestoreAtivo();
+  if (!fs || !pcId) return false;
+  try {
+    return await runTransaction(fs, async (tx) => {
+      const ref = doc(fs, 'notifications', id);
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return false;
+      const atual = snap.data() as { status?: string; claimBy?: string; claimUntil?: string };
+      const decisao = decideClaim(atual, pcId, Date.now());
+      if (!decisao.ganha) return false;
+      tx.update(ref, {
+        claimBy: pcId,
+        claimNome: nomePc,
+        claimAt: new Date().toISOString(),
+        claimUntil: decisao.claimUntil,
+        dataEpoch,
+      });
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Sinal de vida do enviador oficial (documento especial fora da
+ * lista de avisos). `desde` preserva o início da sessão atual. */
+export async function heartbeatWhatsappSender(
+  hb: { pcId: string; nomePc: string; numero: string | null },
+  dataEpoch: number,
+): Promise<void> {
+  const fs = firestoreAtivo();
+  if (!fs) return;
+  try {
+    await runTransaction(fs, async (tx) => {
+      const ref = doc(fs, 'notifications', SENDER_DOC_ID);
+      const snap = await tx.get(ref);
+      const atual = (snap.exists() ? snap.data() : {}) as SenderHeartbeat;
+      const agora = new Date().toISOString();
+      const mesmaSessao = atual.pcId === hb.pcId && atual.heartbeatAt
+        && Date.now() - Date.parse(atual.heartbeatAt) <= 3 * 60 * 1000;
+      tx.set(ref, {
+        ...atual,
+        pcId: hb.pcId,
+        nomePc: hb.nomePc,
+        numero: hb.numero,
+        heartbeatAt: agora,
+        desde: mesmaSessao && atual.desde ? atual.desde : agora,
+        dataEpoch,
+      });
+    });
+  } catch { /* sinal de vida é informativo: falhar não trava envio */ }
+}
+
+/** Registra que outro PC tentou enviar e foi bloqueado (para o Dono
+ * ver na tela de Avisos). */
+export async function registrarBloqueioWhatsapp(
+  bloqueado: { pcId: string; nomePc: string },
+  dataEpoch: number,
+): Promise<void> {
+  const fs = firestoreAtivo();
+  if (!fs) return;
+  try {
+    await runTransaction(fs, async (tx) => {
+      const ref = doc(fs, 'notifications', SENDER_DOC_ID);
+      const snap = await tx.get(ref);
+      const atual = (snap.exists() ? snap.data() : {}) as SenderHeartbeat;
+      tx.set(ref, {
+        ...atual,
+        bloqueadoId: bloqueado.pcId,
+        bloqueadoNome: bloqueado.nomePc,
+        bloqueadoAt: new Date().toISOString(),
+        dataEpoch,
+      });
+    });
+  } catch { /* idem */ }
+}
+
+export async function lerHeartbeatWhatsapp(): Promise<SenderHeartbeat | null> {
+  const fs = firestoreAtivo();
+  if (!fs) return null;
+  try {
+    const snap = await getDocFromServer(doc(fs, 'notifications', SENDER_DOC_ID));
+    return snap.exists() ? (snap.data() as SenderHeartbeat) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Lançado quando a nuvem já está numa geração nova (limpeza total feita
  * em outro aparelho): criar OS/venda com o contador antigo reusaria
  * número e ressuscitaria dado apagado. Quem chama avisa e aborta. */
