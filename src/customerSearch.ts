@@ -16,6 +16,27 @@ export function normalizeName(s: string): string {
 
 const digits = (s: string) => (s || '').replace(/\D/g, '');
 
+// Índice de busca pré-computado (29/12/2026, base de 6.814): nome sem
+// acento, telefone e CPF só dígitos, calculados UMA vez por versão da
+// lista de clientes (WeakMap pela identidade do array — lista nova da
+// sincronização gera índice novo, o antigo some com ela). Antes, cada
+// tecla digitada normalizava os 6.814 nomes de novo.
+interface CustomerIndexEntry { c: Customer; name: string; phone: string; cpf: string }
+const indexCache = new WeakMap<Customer[], CustomerIndexEntry[]>();
+function customerIndex(customers: Customer[]): CustomerIndexEntry[] {
+  let idx = indexCache.get(customers);
+  if (!idx) {
+    idx = customers.map((c) => ({
+      c,
+      name: normalizeName(c.name),
+      phone: digits(c.phone),
+      cpf: digits(c.cpf || ''),
+    }));
+    indexCache.set(customers, idx);
+  }
+  return idx;
+}
+
 /**
  * Opções enquanto a atendente digita: só quem combina com o texto
  * (nome sem acento/caixa, todas as palavras; ou telefone com 3+ dígitos).
@@ -31,9 +52,7 @@ export function searchCustomers(
   if (q.length < 2 && qDigits.length < 3) return [];
   const tokens = q.split(' ').filter(Boolean);
   const scored: { c: Customer; score: number }[] = [];
-  for (const c of customers) {
-    const name = normalizeName(c.name);
-    const phone = digits(c.phone);
+  for (const { c, name, phone } of customerIndex(customers)) {
     const nameHit = tokens.length > 0 && tokens.every((t) => name.includes(t));
     const phoneHit = qDigits.length >= 3 && phone.includes(qDigits);
     if (!nameHit && !phoneHit) continue;
@@ -58,18 +77,20 @@ export function filterCustomers(customers: Customer[], query: string): Customer[
   const q = normalizeName(query);
   const qDigits = digits(query);
   if (!q && !qDigits) return customers;
-  return customers.filter((c) => {
-    if (q && normalizeName(c.name).includes(q)) return true;
-    if (qDigits && digits(c.phone).includes(qDigits)) return true;
-    if (qDigits && digits(c.cpf || '').includes(qDigits)) return true;
-    return false;
-  });
+  const out: Customer[] = [];
+  for (const e of customerIndex(customers)) {
+    if (
+      (q && e.name.includes(q)) ||
+      (qDigits && (e.phone.includes(qDigits) || e.cpf.includes(qDigits)))
+    ) out.push(e.c);
+  }
+  return out;
 }
 
 /** Já existe cliente com esse nome exato (sem acento/caixa)? */
 export function hasExactCustomer(customers: Customer[], name: string): boolean {
   const q = normalizeName(name);
-  return !!q && customers.some((c) => normalizeName(c.name) === q);
+  return !!q && customerIndex(customers).some((e) => e.name === q);
 }
 
 // ── Limpeza da primeira importação UniTV (28/12/2026) ───────────────
