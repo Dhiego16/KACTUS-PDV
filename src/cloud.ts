@@ -204,12 +204,21 @@ export async function claimNotification(
 
 /** Sinal de vida do enviador oficial (documento especial fora da
  * lista de avisos). `desde` preserva o início da sessão atual. */
+let ultimoHeartbeat = 0;
+let ultimoHeartbeatPc = '';
 export async function heartbeatWhatsappSender(
   hb: { pcId: string; nomePc: string; numero: string | null },
   dataEpoch: number,
 ): Promise<void> {
   const fs = firestoreAtivo();
   if (!fs) return;
+  // Sinal de vida no máximo a cada 2 min (antes: a cada 20s, e cada
+  // batida era leitura+escrita e acordava o listener de avisos em
+  // todos os aparelhos — consumo à toa contra a cota gratuita).
+  const agoraMs = Date.now();
+  if (hb.pcId === ultimoHeartbeatPc && agoraMs - ultimoHeartbeat < 2 * 60 * 1000) return;
+  ultimoHeartbeat = agoraMs;
+  ultimoHeartbeatPc = hb.pcId;
   try {
     await runTransaction(fs, async (tx) => {
       const ref = doc(fs, 'notifications', SENDER_DOC_ID);
@@ -313,7 +322,10 @@ async function fetchCollectionCacheFirst(fs: Firestore, c: string): Promise<Quer
   } catch {
     // Sem cache persistente neste aparelho: vai ao servidor.
   }
-  if (cached && !cached.empty) {
+  // Contagem de conferência só nas coleções grandes (clientes/OS):
+  // nas pequenas o cache parcial se completa pelo listener sem custo
+  // relevante, e cada contagem é leitura cobrada a cada abertura.
+  if (cached && !cached.empty && (c === 'customers' || c === 'orders')) {
     // Cache PARCIAL não é base completa (29/12/2026: aparelho com 5.000
     // de 6.814 clientes no cache servia os 5.000 como se fosse tudo).
     // Confere a contagem no servidor — agregação custa ~1 leitura a
@@ -326,6 +338,8 @@ async function fetchCollectionCacheFirst(fs: Firestore, c: string): Promise<Quer
     } catch {
       return cached;
     }
+  } else if (cached && !cached.empty) {
+    return cached;
   }
   return getDocsFromServer(collection(fs, c));
 }
