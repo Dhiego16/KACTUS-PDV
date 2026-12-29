@@ -48,3 +48,12 @@ assert.match(printDoc, /os-compact/);
 assert.match(css, /\.os-form\.os-compact \{ font-size: 9pt; line-height: 1\.22; \}/);
 assert.match(css, /\.os-form\.os-compact \.os-sig \{ margin-top: 22px; \}/);
 console.log('printFormat OS A4 compacta: ok');
+
+// Cupom de venda é só o básico de nota (pedido do Dhiego em 29/12/2026):
+// sem o bloco longo de garantia. O termo completo continua na OS A4.
+const saleBlock = printDoc.slice(printDoc.indexOf('CUPOM DE VENDA'), printDoc.indexOf('function warrantyUntil'));
+assert.doesNotMatch(saleBlock, /Garantia de|Perde a garantia|termo completo/);
+assert.match(saleBlock, /Obrigado pela preferência!/);
+assert.match(printDoc, /Termo de garantia/);
+assert.match(printDoc, /warrantyTermLines\(order, settings\.warrantyMonths, until\)/);
+console.log('printFormat cupom de venda sem garantia: ok');
