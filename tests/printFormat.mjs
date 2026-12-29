@@ -57,3 +57,16 @@ assert.match(saleBlock, /Obrigado pela preferência!/);
 assert.match(printDoc, /Termo de garantia/);
 assert.match(printDoc, /warrantyTermLines\(order, settings\.warrantyMonths, until\)/);
 console.log('printFormat cupom de venda sem garantia: ok');
+
+// OS A4 em 2 vias por padrão (pedido do Dhiego em 29/12/2026): uma
+// folha para o cliente, outra para a loja, conteúdo idêntico e só o
+// rótulo muda. A venda/cupom térmico não ganha via nenhuma.
+assert.deepEqual([...pf.OS_COPIES], ['Via do cliente', 'Via da loja']);
+assert.match(printDoc, /OS_COPIES\.map\(\(via\) =>/);
+assert.match(printDoc, /className="os-via"/);
+assert.match(printDoc, /className="os-via-label">\{via\}/);
+assert.match(css, /\.print-area \.os-via \{ break-after: page; page-break-after: always; \}/);
+assert.match(css, /\.print-area \.os-via:last-child \{ break-after: auto; page-break-after: auto; \}/);
+// O bloco da venda continua sem via/quebra: duas vias são só da OS A4.
+assert.doesNotMatch(saleBlock, /os-via|Via do cliente|Via da loja/);
+console.log('printFormat OS A4 duas vias: ok');
