@@ -308,6 +308,46 @@ export function diffToWrites(d: Diff): DiffWrite[] {
   return writes;
 }
 
+/**
+ * Escritas em lotes para o WriteBatch do Firestore (máx. 500 por lote;
+ * 400 dá folga). Defeito de 29/12/2026: a importação do SHOficina gerou
+ * um diff de 11.325 escritas e o envio era um-a-um com await — minutos
+ * de envio com o selo dizendo "sincronizado". A aba da importação fechou
+ * no meio e a nuvem ficou com exatamente os primeiros 5.000 clientes,
+ * 0 produtos e 0 OS (clientes vêm primeiro no diff). Em lotes, a mesma
+ * importação sobe em segundos.
+ */
+export const WRITE_BATCH_SIZE = 400;
+
+export function chunkWrites<T>(writes: T[], size: number = WRITE_BATCH_SIZE): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < writes.length; i += size) {
+    chunks.push(writes.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/** Quantos registros ainda faltam subir (para o selo "enviando X…"). */
+export function pendingWriteCount(diffs: Diff[]): number {
+  let total = 0;
+  for (const d of diffs) {
+    total += d.upserts.length + d.patches.length + d.stockDeltas.length + d.deletes.length;
+    if (d.settings !== null) total += 1;
+    if (typeof d.panelCredits === 'number') total += 1;
+  }
+  return total;
+}
+
+/**
+ * O cache persistente deste aparelho está completo para a coleção?
+ * Cache parcial (ex.: 5.000 de 6.814 clientes) NÃO pode ser servido como
+ * se fosse a base inteira: a abertura confere a contagem no servidor
+ * (agregação barata) e só usa o cache se os números fecharem.
+ */
+export function cacheIsComplete(cacheSize: number, serverCount: number): boolean {
+  return cacheSize > 0 && cacheSize === serverCount;
+}
+
 /** Chave versionada da fila offline persistida (Fase 2, item 2f). */
 export const OUTBOX_STORAGE_KEY = 'kactus-pdv-outbox-v1';
 
