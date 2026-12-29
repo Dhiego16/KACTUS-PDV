@@ -221,6 +221,13 @@ export interface Settings {
   /** Avisos automáticos do UniTV no WhatsApp (29/12/2026). Ausente =
    * ligado (pedido do dono); só o Dono desliga, na aba Assinaturas. */
   unitvWhatsappAuto?: boolean;
+  /** Impressoras padrão da loja (29/12/2026): o Dono designa uma vez,
+   * nas configurações, e vale para atendente e técnico — OS sempre na
+   * A4, cupom sempre na térmica, sem escolher na hora. Nome exato da
+   * impressora instalada no PC da loja. Ausente = ainda não designada
+   * (impressão manual pelo navegador). Ver src/printers.ts. */
+  printerOs?: string;
+  printerCupom?: string;
   templates: Record<string, string>;
 }
 
