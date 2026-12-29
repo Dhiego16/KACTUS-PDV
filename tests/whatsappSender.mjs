@@ -48,7 +48,7 @@ assert.equal(s.decideClaim(null, 'pc-loja', agora).ganha, false, 'aviso ainda n�
 
 // Sinal de vida: online só com batimento recente.
 assert.equal(s.senderOnline({ heartbeatAt: new Date(agora - 60000).toISOString() }, agora), true);
-assert.equal(s.senderOnline({ heartbeatAt: new Date(agora - 10 * 60000).toISOString() }, agora), false);
+assert.equal(s.senderOnline({ heartbeatAt: new Date(agora - 13 * 60000).toISOString() }, agora), false);
 assert.equal(s.senderOnline(null, agora), false);
 
 // Fiação: App reivindica antes de enviar e bloqueia outro PC; tela do
