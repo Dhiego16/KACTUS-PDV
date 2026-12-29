@@ -552,6 +552,15 @@ kbd {
   }
   .print-area .os-form.os-compact .os-sig { margin-top: 22px; }
   .print-area .os-foot.os-compact { margin-top: 4px; }
+  /* OS A4 em 2 vias (29/12/2026): via do cliente e via da loja, cada
+     uma na sua folha. A última via não quebra — nada de folha em
+     branco no fim. */
+  .print-area .os-via { break-after: page; page-break-after: always; }
+  .print-area .os-via:last-child { break-after: auto; page-break-after: auto; }
+  .print-area .os-via-label {
+    font-size: 8.5pt; font-weight: 800; text-transform: uppercase;
+    letter-spacing: .04em; margin-top: 2px;
+  }
 }
 
 /* Barrinha inferior liquid glass: só existe no celular (media query
