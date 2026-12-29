@@ -282,6 +282,13 @@ table.data tr.clickable { cursor: pointer; }
 /* ---------- PDV ---------- */
 .pos-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
 .pos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+/* Grade limpa por padrão (29/12/2026): sem digitar/clicar, só a dica
+   e o botão "Ver produtos" — nada de despejar o estoque na tela. */
+.pos-clean {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 12px;
+  padding: 8px 0 4px;
+}
+.pos-clean p { margin: 0; }
 .pos-item {
   background: var(--card);
   border: 1px solid var(--line);
