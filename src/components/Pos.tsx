@@ -371,7 +371,7 @@ export default function Pos({
       {printSale && (
         <>
           <PrintDoc format={printFormat} settings={db.settings} sale={printSale} orderNumbers={saleOrderNumbers(printSale, db.orders)} />
-          <PrintPreview title={`Imprimir cupom #${printSale.number}`} format={printFormat} onFormat={setPrintFormat} allowedFormats={SALE_PRINT_FORMATS} hint="A venda sai na impressora térmica. Escolha a impressora de cupom na janela de impressão." onClose={() => setPrintSale(null)}>
+          <PrintPreview title={`Imprimir cupom #${printSale.number}`} format={printFormat} onFormat={setPrintFormat} allowedFormats={SALE_PRINT_FORMATS} hint="A venda sai na impressora térmica designada pelo dono." settings={db.settings} kind="cupom" onClose={() => setPrintSale(null)}>
             <p>Venda #{printSale.number} — Total <strong>{brl(printSale.total)}</strong> ({printSale.paymentMethod})</p>
             <p className="muted small">O documento impresso sai com logo, endereço e WhatsApp no cupom térmico.</p>
           </PrintPreview>
