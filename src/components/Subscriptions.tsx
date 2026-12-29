@@ -16,6 +16,7 @@ import {
   parseSubscriptionImportRows,
   validateSubscriptionForm,
 } from '../subscriptions';
+import { unitvNoticeCounts, unitvNoticesEnabled } from '../unitvNotices';
 import { readSpreadsheetRows } from '../xlsxRows';
 import { applyImportedUnitvCleanup, planImportedUnitvCleanup } from '../customerSearch';
 import { reserveSaleNumber, DataEpochChangedError } from '../cloud';
@@ -342,6 +343,31 @@ export default function Subscriptions({
           <div className="value" style={{ color: 'var(--red)' }}>{summary.vencidos}</div>
         </div>
       </div>
+
+      {user.role === 'admin' && (
+        <div className="panel subs-credits">
+          <span>
+            <strong>Avisos automáticos do UniTV no WhatsApp:</strong>{' '}
+            {unitvNoticesEnabled(db.settings) ? 'ligados' : 'desligados'}
+            {' · '}{unitvNoticeCounts(db.notifications).pendentes} pendente(s)
+            {' · '}{unitvNoticeCounts(db.notifications).enviados} enviado(s)
+            <br />
+            <span className="muted small">
+              Vencendo em 3 dias, vencendo hoje e vencido há 1 dia, uma vez por ciclo,
+              seg–sáb das 8h às 19h pelo WhatsApp da loja (programa no PC). PC desligado
+              deixa pendente, sem duplicar. O botão WhatsApp de cada assinante continua manual.
+            </span>
+          </span>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <input
+              type="checkbox"
+              checked={unitvNoticesEnabled(db.settings)}
+              onChange={(e) => update((d) => { d.settings.unitvWhatsappAuto = e.target.checked; })}
+            />
+            Enviar avisos do UniTV automaticamente
+          </label>
+        </div>
+      )}
 
       <div className={lowCredits ? 'notice subs-credits low' : 'panel subs-credits'}>
         <span>
