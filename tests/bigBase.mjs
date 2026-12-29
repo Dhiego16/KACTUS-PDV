@@ -71,10 +71,10 @@ t('telas usam paginação + contagem total (sem despejar a base)', () => {
   assert.doesNotMatch(ord, /\{filtered\.map/);
 });
 
-t('abertura cache-first: servidor só para coleção vazia no aparelho', () => {
+t('abertura cache-first: cache só vale se a contagem fechar com o servidor', () => {
   const cloud = readFileSync('src/cloud.ts', 'utf8');
   assert.match(cloud, /getDocsFromCache/);
-  assert.match(cloud, /if \(!cached\.empty\) return cached;/);
+  assert.match(cloud, /cacheIsComplete\(cached\.size, count\.data\(\)\.count\)/);
   assert.match(cloud, /fetchCollectionCacheFirst/);
   // Listeners em tempo real continuam (sincronização intacta).
   assert.match(cloud, /onSnapshot\(collection\(fs, c\)/);
