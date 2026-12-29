@@ -47,6 +47,25 @@ export function searchCustomers(
     .map((x) => x.c);
 }
 
+/**
+ * Filtro da tela de Clientes sobre a base local INTEIRA (6.814 depois
+ * do SHOficina): nome sem acento/caixa, telefone ou CPF/CNPJ por
+ * dígitos. Sem texto, volta todo mundo — quem pagina o desenho é a
+ * tela (src/pagination.ts), nunca a busca, para cliente antigo além
+ * dos primeiros continuar sendo achado.
+ */
+export function filterCustomers(customers: Customer[], query: string): Customer[] {
+  const q = normalizeName(query);
+  const qDigits = digits(query);
+  if (!q && !qDigits) return customers;
+  return customers.filter((c) => {
+    if (q && normalizeName(c.name).includes(q)) return true;
+    if (qDigits && digits(c.phone).includes(qDigits)) return true;
+    if (qDigits && digits(c.cpf || '').includes(qDigits)) return true;
+    return false;
+  });
+}
+
 /** Já existe cliente com esse nome exato (sem acento/caixa)? */
 export function hasExactCustomer(customers: Customer[], name: string): boolean {
   const q = normalizeName(name);
