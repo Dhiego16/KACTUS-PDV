@@ -608,9 +608,14 @@ export function isValidCpfCnpj(value: string): boolean {
 }
 
 export function whatsappLink(phone: string, message: string): string {
-  const digits = phone.replace(/\D/g, '');
-  const num = digits.startsWith('55') ? digits : '55' + digits;
-  return `https://wa.me/${num}?text=${encodeURIComponent(message)}`;
+  let digits = phone.replace(/\D/g, '');
+  if (digits.startsWith('55') && digits.length > 11) digits = digits.slice(2);
+  // Conta antiga está registrada sem o nono dígito: com o 9 o wa.me diz
+  // que o número não está no WhatsApp (relato do Dhiego em 29/12/2026);
+  // sem o 9 o WhatsApp resolve as duas contas. O envio automático pelo
+  // PC confere as duas formas no próprio WhatsApp antes de mandar.
+  if (digits.length === 11 && digits[2] === '9') digits = digits.slice(0, 2) + digits.slice(3);
+  return `https://wa.me/55${digits}?text=${encodeURIComponent(message)}`;
 }
 
 /**
