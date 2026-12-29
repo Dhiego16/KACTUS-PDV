@@ -29,17 +29,24 @@ const db = (subscriptions, notifications = [], settings = {}) => ({
 });
 const plan = (d, today = TODAY) => un.planUnitvNotices(d, today, '2026-12-29T12:00:00.000Z');
 
-t('etapas: 3 dias, hoje e vencido há 1; fora da janela nada nasce', () => {
+t('etapas exatas: +3, hoje e -1 geram; +2, +4, -2 e -3 não geram', () => {
   const d = db([
-    sub('a', '2027-01-01'), // vence em 3 dias
+    sub('a', '2027-01-01'), // vence em exatamente 3 dias
     sub('b', '2026-12-29'), // vence hoje
-    sub('c', '2026-12-28'), // vencido há 1 dia
-    sub('d', '2027-01-20'), // ativo longe
-    sub('e', '2026-12-10'), // vencido há muito: sem enxurrada na estreia
+    sub('c', '2026-12-28'), // vencido há exatamente 1 dia
+    sub('d', '2026-12-31'), // +2: janela ainda não chegou
+    sub('e', '2027-01-02'), // +4: janela ainda não chegou
+    sub('f', '2026-12-27'), // -2: janela já passou, sem atraso
+    sub('g', '2026-12-26'), // -3: caso relatado em 29/12, não gera
+    sub('h', '2026-12-10'), // vencido há muito: sem enxurrada na estreia
   ]);
   const out = plan(d);
   assert.deepEqual(out.map((x) => x.unitvStage).sort(), ['hoje', 'vencendo', 'vencido']);
   assert.ok(out.every((x) => x.kind === 'unitv' && x.status === 'pendente'));
+  assert.equal(un.unitvStageForDays(3), 'vencendo');
+  assert.equal(un.unitvStageForDays(0), 'hoje');
+  assert.equal(un.unitvStageForDays(-1), 'vencido');
+  for (const dias of [4, 2, 1, -2, -3]) assert.equal(un.unitvStageForDays(dias), null);
 });
 
 t('mensagem tem nome, vencimento e R$ 30, nunca usuário/senha', () => {
@@ -60,14 +67,16 @@ t('dedupe: mesmo ciclo não recria, nem enviado nem descartado', () => {
   assert.equal(plan(db([sub('a', '2027-01-01')]))[0].id, aviso.id);
 });
 
-t('atraso não empilha etapas: só a etapa atual nasce', () => {
-  // PDV fechado nos 3 dias: ao abrir no dia do vencimento, só "hoje".
-  const out = plan(db([sub('a', '2026-12-29')]));
-  assert.deepEqual(out.map((x) => x.unitvStage), ['hoje']);
-  // Etapa posterior já enviada segura a anterior do mesmo ciclo.
-  const d = db([sub('a', '2026-12-30')]); // vence amanhã (vencendo)
-  const hoje = { id: un.unitvNoticeId(d.subscriptions[0], 'hoje'), status: 'enviado' };
-  assert.equal(plan(db(d.subscriptions, [hoje])).length, 0);
+t('janela perdida não nasce atrasada, nem com PC desligado por dias', () => {
+  // Vencia em 3 dias no sábado; PDV só abre 2 dias depois: nada nasce.
+  assert.equal(plan(db([sub('a', '2027-01-01')]), '2026-12-31').length, 0);
+  // Vencido há 3 dias ao reabrir: nada nasce (relato de 29/12/2026).
+  assert.equal(plan(db([sub('a', '2026-12-26')])).length, 0);
+  // Pendente cujo dia exato passou é descartado, não sai atrasado.
+  const d = db([sub('a', '2027-01-01')]);
+  const [pendente] = plan(d);
+  assert.deepEqual(un.staleUnitvNoticeIds(db(d.subscriptions, [pendente]), '2026-12-30'), [pendente.id]);
+  assert.deepEqual(un.staleUnitvNoticeIds(db(d.subscriptions, [pendente]), TODAY), []);
 });
 
 t('ciclo novo após renovar gera aviso novo; pendente velho é descartado', () => {
@@ -110,6 +119,8 @@ t('envio exige ciclo atual e janela; aviso velho não sai atrasado', () => {
   const renovado = db([sub('a', '2027-01-29')], [aviso]);
   assert.equal(un.unitvNoticeSendable(aviso, renovado, TODAY, manha), false);
   assert.equal(un.unitvNoticeSendable(aviso, d, '2027-01-10', manha), false);
+  // Dia seguinte ao vencimento o aviso "hoje" não sai atrasado.
+  assert.equal(un.unitvNoticeSendable(aviso, d, '2026-12-30', manha), false);
 });
 
 t('contagens do controle do Dono só contam UniTV', () => {
