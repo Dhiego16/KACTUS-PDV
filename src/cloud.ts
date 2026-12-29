@@ -621,8 +621,22 @@ export async function initCloud(opts: {
   let latestSettings: Record<string, unknown> | null = null;
   let latestCounters: Record<string, unknown> | null = null;
   let latestPanelCredits: Record<string, unknown> | null = null;
+  // Snapshots chegam coleção por coleção (13 listeners): remontar o DB
+  // inteiro e avisar o App a cada um travava a abertura com a base
+  // grande. Coalesce: vários snapshots no mesmo instante viram UMA
+  // remontagem com o estado mais novo de todas as coleções. O que
+  // mudou em outro aparelho continua chegando na hora (microtask).
+  let rebuildQueued = false;
   const rebuild = () => {
-    if (!ready || stopped) return;
+    if (!ready || stopped || rebuildQueued) return;
+    rebuildQueued = true;
+    queueMicrotask(() => {
+      rebuildQueued = false;
+      if (!ready || stopped) return;
+      rebuildNow();
+    });
+  };
+  const rebuildNow = () => {
     const docs: CloudDocs = {
       collections: {},
       settings: latestSettings,
