@@ -21,6 +21,9 @@ import {
   deveEnviarAutomatico, gatewayEnviar, gatewayEstadoEnvio, gatewayStatus,
   loadWhatsappConfig,
 } from './whatsappLocal';
+import {
+  planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
+} from './unitvNotices';
 
 type Tab = AppTab;
 
@@ -116,6 +119,36 @@ export default function App() {
     cloudRef.current?.pushDiff(prev, next);
   }
 
+  // Avisos automáticos do UniTV (29/12/2026): vencendo em 3 dias,
+  // vencendo hoje e vencido há 1 dia nascem sozinhos na fila de avisos
+  // (id determinístico por ciclo — reabrir ou outro aparelho não
+  // duplica). Aviso de ciclo que já renovou é descartado. Só Dono e
+  // Atendente geram (técnico não mexe com assinatura); o envio em si
+  // é o mesmo caminho dos avisos de OS, logo abaixo, com trava de
+  // horário comercial só para o UniTV.
+  useEffect(() => {
+    if (!user || user.role === 'tecnico') return;
+    function gerarAvisosUnitv() {
+      const atual = dbRef.current;
+      const novos = planUnitvNotices(atual);
+      const velhos = staleUnitvNoticeIds(atual);
+      if (!novos.length && !velhos.length) return;
+      update((d) => {
+        for (const n of novos) {
+          if (!d.notifications.some((y) => y.id === n.id)) d.notifications.unshift(n);
+        }
+        for (const id of velhos) {
+          const x = d.notifications.find((y) => y.id === id);
+          if (x && x.status === 'pendente') x.status = 'descartado';
+        }
+      });
+    }
+    gerarAvisosUnitv();
+    const timer = setInterval(gerarAvisosUnitv, 60000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, db.subscriptions, db.notifications, db.settings]);
+
   // WhatsApp automático pelo PC da loja: se este aparelho tem o gateway
   // local configurado e ligado (Avisos → WhatsApp automático), os avisos
   // pendentes com telefone são enviados sozinhos. O gateway reconhece o
@@ -128,7 +161,12 @@ export default function App() {
     async function tentarEnviar() {
       const cfg = loadWhatsappConfig();
       if (!cfg.ativo || !cfg.chave || enviandoRef.current) return;
-      const pendentes = dbRef.current.notifications.filter(deveEnviarAutomatico);
+      // Aviso de OS sai a qualquer hora; o do UniTV só em horário
+      // comercial, com o recurso ligado e o ciclo ainda atual.
+      const pendentes = dbRef.current.notifications.filter(
+        (n) => deveEnviarAutomatico(n) &&
+          (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)),
+      );
       if (pendentes.length === 0) return;
       enviandoRef.current = true;
       try {
