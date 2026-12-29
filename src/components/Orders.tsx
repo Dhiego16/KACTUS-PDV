@@ -252,7 +252,7 @@ export default function Orders({
       {printLive && (
         <>
           <PrintDoc format={OS_PRINT_FORMAT} settings={db.settings} order={printLive} customer={db.customers.find((c) => c.id === printLive.customerId)} technicianName={techName(printLive.technicianId)} printedBy={user.name} />
-          <PrintPreview title={`Imprimir OS #${printLive.number}`} format={OS_PRINT_FORMAT} onFormat={() => {}} allowedFormats={[OS_PRINT_FORMAT]} hint="A OS sai sempre em folha A4, com as assinaturas. Escolha a impressora A4 na janela de impressão." onClose={() => setPrintOrder(null)}>
+          <PrintPreview title={`Imprimir OS #${printLive.number}`} format={OS_PRINT_FORMAT} onFormat={() => {}} allowedFormats={[OS_PRINT_FORMAT]} hint="A OS sai em folha A4 em 2 vias (cliente e loja), com as assinaturas. Escolha a impressora A4 na janela de impressão." onClose={() => setPrintOrder(null)}>
             <PrintDocPreview order={printLive} customerName={customerName(printLive.customerId)} />
           </PrintPreview>
         </>
