@@ -8,6 +8,7 @@ import { PrintDoc, PrintPreview } from './PrintDoc';
 import { OS_PRINT_FORMAT } from '../printFormat';
 import OrderPhotos from './OrderPhotos';
 import { assistanceCustomers, hasExactCustomer, searchCustomers } from '../customerSearch';
+import { LIST_PAGE_SIZE, nextShown, pageOf } from '../pagination';
 
 function statusPill(s: OrderStatus): string {
   if (s === 'Pronto') return 'pill green';
@@ -57,8 +58,11 @@ export default function Orders({
     return () => window.removeEventListener('keydown', h);
   }, [showForm, selected]);
 
-  const customerName = (id: string) => db.customers.find((c) => c.id === id)?.name || '—';
-  const customerPhone = (id: string) => db.customers.find((c) => c.id === id)?.phone || '';
+  // Mapa id→cliente: com 6.814 clientes e 4.374 OS, procurar na lista
+  // a cada linha/filtro era dezenas de milhões de comparações.
+  const customerById = useMemo(() => new Map(db.customers.map((c) => [c.id, c])), [db.customers]);
+  const customerName = (id: string) => customerById.get(id)?.name || '—';
+  const customerPhone = (id: string) => customerById.get(id)?.phone || '';
 
   const technicians = db.users.filter((u) => u.role === 'tecnico' || u.role === 'admin');
   const techName = (id: string) => db.users.find((u) => u.id === id)?.name || '—';
@@ -80,6 +84,12 @@ export default function Orders({
       .sort((a, b) => b.number - a.number);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [db.orders, db.customers, search, statusFilter, techFilter]);
+
+  // Desenho em levas (base do SHOficina: 4.374 OS): filtro/busca na
+  // base inteira, tela mostra 100 por vez com a contagem total.
+  const [shown, setShown] = useState(LIST_PAGE_SIZE);
+  useEffect(() => { setShown(LIST_PAGE_SIZE); }, [search, statusFilter, techFilter]);
+  const visible = pageOf(filtered, shown);
 
   function notify(order: ServiceOrder, status: OrderStatus) {
     const name = customerName(order.customerId);
@@ -213,7 +223,7 @@ export default function Orders({
             <tr><th>OS</th><th>Cliente</th><th>Aparelho</th><th>Defeito</th><th>Técnico</th><th>Status</th><th>Previsão</th><th className="num">Total</th><th>Pago</th><th>Aberta</th></tr>
           </thead>
           <tbody>
-            {filtered.map((o) => (
+            {visible.map((o) => (
               <tr key={o.id} className="clickable" onClick={() => setSelected(o)}>
                 <td data-label="OS"><strong>#{o.number}</strong></td>
                 <td data-label="Cliente">{customerName(o.customerId)}</td>
@@ -232,6 +242,12 @@ export default function Orders({
             )}
           </tbody>
         </table>
+        </div>
+        <div style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center' }}>
+          <span className="muted small">Mostrando {visible.length.toLocaleString('pt-BR')} de {filtered.length.toLocaleString('pt-BR')} OS.</span>
+          {visible.length < filtered.length && (
+            <button className="btn secondary" onClick={() => setShown((v) => nextShown(v, filtered.length))}>Mostrar mais</button>
+          )}
         </div>
       </div>
 
