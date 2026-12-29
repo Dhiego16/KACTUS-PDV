@@ -18,6 +18,7 @@ import { getAdmin, type AdminDeps } from './_lib/admin.js';
 import { DELETE_FIELD } from './_lib/types.js';
 import { hashPin, verifyPin } from './_lib/crypto.js';
 import { readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
+import { dbErrorMessage } from './_lib/dbError.js';
 
 export const GENERIC_LOGIN_ERROR = 'Usuário ou senha incorretos.';
 export const MAX_FAILED_ATTEMPTS = 5;
@@ -38,6 +39,7 @@ export function createLoginHandler(admin: AdminDeps | null) {
       send(res, 503, { error: SERVICE_ACCOUNT_MISSING_ERROR });
       return;
     }
+    try {
     const body = readJsonBody(req);
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
@@ -110,6 +112,11 @@ export function createLoginHandler(admin: AdminDeps | null) {
       token,
       user: { id: userId, name: user.name, role: user.role },
     });
+    } catch (err) {
+      // Cota estourada / banco fora: 503 honesto, nunca "senha incorreta"
+      // (29/12/2026 a cota gratuita estourou e parecia senha errada).
+      send(res, 503, { error: dbErrorMessage(err) });
+    }
   };
 }
 
