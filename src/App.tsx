@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DB, User } from './types';
-import { loadDB, roleLabel, saveDB, canSeeProduct } from './store';
+import { loadDB, localCacheSavedAt, normalizeDB, roleLabel, saveDB, canSeeProduct } from './store';
+import { loadLocalSnapshot, shouldUseSnapshot } from './localSnapshot';
 import { applyRemoteDB, deepEqual } from './cloudSync';
 import type { CloudHandle, CloudStatus } from './cloud';
 import { LOGO_DATA_URI } from './logo';
@@ -78,6 +79,26 @@ export default function App() {
   // Depois, cada mudança local é empurrada e cada mudança remota chega
   // pelo listener em tempo real.
   const cloudRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Já houve mudança nesta sessão (local ou da nuvem)? O backup local
+  // da abertura nunca atropela dado mais novo que já entrou.
+  const dbTouchedRef = useRef(false);
+
+  // Abertura pelo backup local (29/12/2026, pedido do Dhiego): a tela
+  // parte do que está guardado neste aparelho (IndexedDB) e a nuvem só
+  // traz o que mudou, pelos listeners. O localStorage sozinho não
+  // guardava a base grande (cota), então a abertura dependia da nuvem.
+  useEffect(() => {
+    let alive = true;
+    void loadLocalSnapshot().then((snap) => {
+      if (!alive || dbTouchedRef.current || !snap) return;
+      const current = dbRef.current;
+      if (!shouldUseSnapshot(current, snap, localCacheSavedAt())) return;
+      const fromLocal = normalizeDB(snap.db);
+      dbRef.current = fromLocal;
+      setDb(fromLocal);
+    });
+    return () => { alive = false; };
+  }, []);
 
   async function startCloud(attempt = 0) {
     cloudRef.current?.stop();
@@ -89,6 +110,7 @@ export default function App() {
         const prev = dbRef.current;
         const merged = applyRemoteDB(prev, remote);
         if (!deepEqual(prev, merged)) {
+          dbTouchedRef.current = true;
           dbRef.current = merged;
           setDb(merged);
           saveDB(merged);
@@ -110,6 +132,7 @@ export default function App() {
   }
 
   function update(fn: (d: DB) => void) {
+    dbTouchedRef.current = true;
     const prev = dbRef.current;
     const next = structuredClone(prev);
     fn(next);
