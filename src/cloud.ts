@@ -27,8 +27,10 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocFromCache,
   getDocFromServer,
   getFirestore,
+  getDocsFromCache,
   getDocsFromServer,
   increment,
   initializeFirestore,
@@ -168,12 +170,45 @@ function loadPersistedOutbox(): Diff[] {
 }
 
 /**
- * Leitura autoritativa inicial, resiliente por coleção: uma coleção
- * negada pelas regras (ex.: coleção nova antes de publicar a regra) não
- * pode derrubar a sincronização inteira nem fazer o app tratar a nuvem
- * como vazia. Coleções que falharam voltam em `failed` para o chamador
- * preservar o que já tem localmente e mostrar erro, em vez de apagar.
+ * Leitura inicial CACHE-FIRST (29/12/2026, base do SHOficina com
+ * 6.814 clientes + 4.374 OS): antes, toda abertura forçava
+ * getDocsFromServer de TODAS as coleções — mais de 11 mil leituras
+ * pagas por abertura, contra o teto gratuito de 50 mil/dia, e os
+ * listeners entregavam tudo de novo logo depois. Agora a leitura
+ * inicial usa o cache persistente do Firestore (IndexedDB) e só vai
+ * ao servidor na coleção que ainda está vazia neste aparelho
+ * (primeira abertura / aparelho novo). Os listeners em tempo real
+ * seguem sendo a fonte da verdade: o que mudou em outro aparelho
+ * chega por eles, e leitura de listener só cobra documento que vem
+ * do servidor. A decisão de migração (nuvem vazia → subir o local)
+ * continua autoritativa: cache vazio em tudo cai para o servidor.
+ *
+ * Resiliente por coleção: uma coleção negada pelas regras (ex.:
+ * coleção nova antes de publicar a regra) não pode derrubar a
+ * sincronização inteira nem fazer o app tratar a nuvem como vazia.
+ * Coleções que falharam voltam em `failed` para o chamador preservar
+ * o que já tem localmente e mostrar erro, em vez de apagar.
  */
+async function fetchCollectionCacheFirst(fs: Firestore, c: string): Promise<QuerySnapshot> {
+  try {
+    const cached = await getDocsFromCache(collection(fs, c));
+    if (!cached.empty) return cached;
+  } catch {
+    // Sem cache persistente neste aparelho: vai ao servidor.
+  }
+  return getDocsFromServer(collection(fs, c));
+}
+
+async function fetchMetaCacheFirst(fs: Firestore, id: string): Promise<DocumentSnapshot> {
+  try {
+    const cached = await getDocFromCache(doc(fs, 'meta', id));
+    if (cached.exists()) return cached;
+  } catch {
+    // Sem cache persistente neste aparelho: vai ao servidor.
+  }
+  return getDocFromServer(doc(fs, 'meta', id));
+}
+
 async function fetchAllFromServer(
   fs: Firestore,
 ): Promise<{ docs: CloudDocs; failed: string[]; reasons: Record<string, string> }> {
@@ -181,7 +216,7 @@ async function fetchAllFromServer(
   const failed: string[] = [];
   const reasons: Record<string, string> = {};
   const snaps = await Promise.allSettled(
-    COLLECTIONS.map((c) => getDocsFromServer(collection(fs, c))),
+    COLLECTIONS.map((c) => fetchCollectionCacheFirst(fs, c)),
   );
   COLLECTIONS.forEach((c, i) => {
     const snap = snaps[i];
@@ -195,9 +230,9 @@ async function fetchAllFromServer(
     }
   });
   const [settingsSnap, countersSnap, panelCreditsSnap] = await Promise.allSettled([
-    getDocFromServer(doc(fs, 'meta', META_SETTINGS_ID)),
-    getDocFromServer(doc(fs, 'meta', META_COUNTERS_ID)),
-    getDocFromServer(doc(fs, 'meta', META_PANEL_CREDITS_ID)),
+    fetchMetaCacheFirst(fs, META_SETTINGS_ID),
+    fetchMetaCacheFirst(fs, META_COUNTERS_ID),
+    fetchMetaCacheFirst(fs, META_PANEL_CREDITS_ID),
   ]);
   if (settingsSnap.status === 'fulfilled') {
     if (settingsSnap.value.exists()) {
