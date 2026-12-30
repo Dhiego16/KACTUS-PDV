@@ -9,6 +9,7 @@ import {
 } from '../printers';
 
 import { OS_COPIES, PRINT_FORMAT_LABELS, PRINT_PAGE_CSS, resolvePrintFormat, type PrintFormat } from '../printFormat';
+import { orderQrUrl, qrSvg } from '../qr';
 
 export type { PrintFormat };
 
@@ -40,6 +41,7 @@ export function PrintDoc({
   orderNumbers,
   technicianName,
   printedBy,
+  qrLabel,
 }: {
   format: PrintFormat;
   settings: Settings;
@@ -54,10 +56,12 @@ export function PrintDoc({
   technicianName?: string;
   /** Quem está imprimindo (rodapé da folha A4, como no modelo da loja). */
   printedBy?: string;
+  /** Etiqueta QR da OS na térmica 80mm (colar no aparelho). */
+  qrLabel?: boolean;
 }) {
   // OS e venda de aparelho sempre em A4 (assinaturas); venda comum
   // sempre na térmica.
-  format = deviceSale ? 'a4' : resolvePrintFormat({ order, sale }, format);
+  format = qrLabel ? 'thermal-80' : deviceSale ? 'a4' : resolvePrintFormat({ order, sale }, format);
   const cls = `print-area ${format === 'a4' ? 'a4' : format}`;
   return createPortal(
     <>
@@ -65,7 +69,16 @@ export function PrintDoc({
           térmica com margem zero para o navegador não encolher o cupom. */}
       <style>{PRINT_PAGE_CSS[format]}</style>
       <div className={cls} id="print-area">
-        {format === 'a4' && deviceSale ? (
+        {qrLabel && order ? (
+          <div className="p-center">
+            <div style={{ fontSize: '20pt', fontWeight: 900 }}>OS #{order.number}</div>
+            <div dangerouslySetInnerHTML={{ __html: qrSvg(orderQrUrl(window.location.origin, order.id), 36) }} />
+            <div style={{ fontWeight: 700 }}>{(customer?.name || '').slice(0, 40)}</div>
+            <div>{`${order.deviceBrand} ${order.deviceModel}`.trim().slice(0, 40)}</div>
+            <div>Entrada: {fmtDate(order.createdAt)} • {order.status}</div>
+            <div className="small">Aponte a câmera: abre a OS pedindo login.</div>
+          </div>
+        ) : format === 'a4' && deviceSale ? (
           /* Venda de aparelho em 2 vias (30/12/2026), igual à OS:
              cliente e loja, uma folha para cada, conteúdo idêntico
              e só o rótulo da via muda. */

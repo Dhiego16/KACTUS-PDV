@@ -43,6 +43,7 @@ export default function Orders({
   const [showForm, setShowForm] = useState(false);
   const [selected, setSelected] = useState<ServiceOrder | null>(null);
   const [printOrder, setPrintOrder] = useState<ServiceOrder | null>(null);
+  const [labelOrder, setLabelOrder] = useState<ServiceOrder | null>(null);
   // Busca de garantia do balcão: o texto digitado e a consulta já feita
   // (null = ainda não buscou; os resultados acompanham o banco ao vivo).
   const [warrantyQuery, setWarrantyQuery] = useState('');
@@ -277,8 +278,18 @@ export default function Orders({
           onClose={() => setSelected(null)}
           onStatusChange={(o, s) => saveOrderStatus(o, s)}
           onPrint={() => setPrintOrder(selectedLive)}
+          onPrintLabel={() => setLabelOrder(selectedLive)}
           onChanged={(o) => setSelected(o)}
         />
+      )}
+      {labelOrder && (
+        <>
+          <PrintDoc format="thermal-80" settings={db.settings} order={db.orders.find((o) => o.id === labelOrder.id) || labelOrder} customer={db.customers.find((c) => c.id === labelOrder.customerId)} qrLabel />
+          <PrintPreview title={`Etiqueta QR da OS #${labelOrder.number}`} format="thermal-80" onFormat={() => {}} allowedFormats={['thermal-80']} hint="Etiqueta para colar no aparelho: sai na térmica designada. O QR abre a OS pedindo login." settings={db.settings} kind="cupom" onClose={() => setLabelOrder(null)}>
+            <p><strong>OS #{labelOrder.number}</strong> — {customerName(labelOrder.customerId)}</p>
+            <p className="muted small">Número grande, QR, cliente, aparelho, data e status. Sem telefone, CPF, IMEI ou senha. Reimprimir é só abrir de novo.</p>
+          </PrintPreview>
+        </>
       )}
       {printLive && (
         <>
@@ -551,6 +562,7 @@ function OrderDetail({
   onClose,
   onStatusChange,
   onPrint,
+  onPrintLabel,
   onChanged,
 }: {
   db: DB;
@@ -560,6 +572,7 @@ function OrderDetail({
   onClose: () => void;
   onStatusChange: (o: ServiceOrder, s: OrderStatus) => void;
   onPrint: () => void;
+  onPrintLabel: () => void;
   onChanged: (o: ServiceOrder) => void;
 }) {
   const [diagnosis, setDiagnosis] = useState(order.diagnosis);
@@ -809,6 +822,7 @@ function OrderDetail({
         <div className="actions">
           <button className="btn ghost" onClick={onClose}>Fechar sem salvar</button>
           <button className="btn secondary" onClick={onPrint}>Imprimir OS</button>
+          <button className="btn secondary" onClick={onPrintLabel}>Etiqueta QR</button>
           <button className="btn" onClick={save}>Salvar e fechar</button>
         </div>
         <p className="muted small">Quem pode editar: técnico e admin. {user.role === 'caixa' ? 'Você está no perfil caixa: a edição de diagnóstico é feita pelo técnico.' : ''}</p>
