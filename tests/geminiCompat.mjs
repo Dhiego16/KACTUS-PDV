@@ -181,4 +181,39 @@ await t('endpoint sem IA responde available:false para a tela cair no plano B', 
   assert.deepEqual(res.body, { available: false, candidates: [], reason: 'sem-chave' });
 });
 
+
+await t('ramo Supabase: JWT da equipe pesquisa, token inválido não', async () => {
+  const supa = await bundle('api/_lib/supabase.ts', 'gemini-supa.mjs');
+  const deps = {
+    jwtSecret: 'segredo-de-teste',
+    rpc: async (name, args) => {
+      assert.equal(name, 'auth_lookup_user_by_id');
+      return {
+        user: { id: args.p_user_id, authUuid: 'uuid-1', name: 'Atendente', role: 'caixa', active: true },
+        credential: { salt: null, hash: null, params: {}, failedAttempts: 0, lockedUntil: null, tokenVersion: 1 },
+      };
+    },
+  };
+  const { token } = supa.signStaffJwt(deps, { id: 'u1', authUuid: 'uuid-1', role: 'caixa' }, 1);
+  const handler = endpoint.createSupabaseCompatibilityAiHandler(deps, async () => ({
+    ok: true,
+    candidates: [{ model: 'Galaxy M15', kind: 'capa', confidence: 'alta', note: '' }],
+  }));
+  let res = fakeRes();
+  await handler(
+    { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: { model: 'Galaxy A15' } },
+    res,
+  );
+  assert.equal(res.code, 200);
+  assert.equal(res.body.available, true);
+  assert.equal(res.body.candidates[0].model, 'Galaxy M15');
+  res = fakeRes();
+  await handler(
+    { method: 'POST', headers: { authorization: 'Bearer token-do-firebase' }, body: { model: 'Galaxy A15' } },
+    res,
+  );
+  assert.equal(res.code, 401);
+});
+
 console.log(`\n${n} testes do Gemini passaram.`);
+
