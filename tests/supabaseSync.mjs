@@ -43,7 +43,7 @@ const docs = {
     id: 'o1', number: 1001, customerId: 'c1', technicianId: 'u1',
     deviceBrand: 'Marca', deviceModel: 'Modelo', imei: 'imei-x',
     devicePassword: 'senha-x', defect: 'não liga', diagnosis: 'placa',
-    serviceDone: 'troca', priority: 'Alta', status: 'Pronto',
+    serviceDone: 'troca', priority: 'Alta', status: 'Pronto', statusChangedAt: '2026-12-02T10:00:00.000Z',
     expectedDate: '2026-12-31T18:00', laborCost: 50, discount: 5,
     parts: [{ productId: 'p1', name: 'Tela', price: 99.9, qty: 1 }],
     paid: true, paymentMethod: 'pix', internalNotes: 'nota interna',

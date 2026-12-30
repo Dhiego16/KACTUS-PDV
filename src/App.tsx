@@ -48,6 +48,7 @@ import {
   isShofNotice, planShofNotices, repararAvisosShof, shofNoticeSendable,
   staleShofNoticeIds,
 } from './shofNotices';
+import { pendingReminderSendable } from './pendingOrders';
 
 type Tab = AppTab | 'devices';
 
@@ -95,6 +96,9 @@ export default function App() {
   const [loggingIn, setLoggingIn] = useState(false);
   // Cliente pré-selecionado para a próxima OS (botão "Nova OS" em Clientes)
   const [newOrderCustomerId, setNewOrderCustomerId] = useState<string | null>(null);
+  const [initialOrderId, setInitialOrderId] = useState<string | null>(() => {
+    try { return new URLSearchParams(window.location.search).get('os'); } catch { return null; }
+  });
   const [showMoreTabs, setShowMoreTabs] = useState(false);
   // Auditoria 30/12/2026: refresh na abertura / entrada offline /
   // troca obrigatória de senha fraca.
@@ -276,7 +280,10 @@ export default function App() {
         const pendentes = dbRef.current.notifications.filter(
           (n) => deveEnviarAutomatico(n) &&
             (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)) &&
-            (!isShofNotice(n) || shofNoticeSendable(n, dbRef.current)),
+            (!isShofNotice(n) || shofNoticeSendable(n, dbRef.current)) &&
+            (!n.reminderType || (n.reminderType === 'os-parada'
+              ? pendingReminderSendable(n, dbRef.current)
+              : false)),
         );
         for (const aviso of pendentes) {
           if (!vivo) break;
@@ -544,7 +551,7 @@ export default function App() {
     setUser(u);
     // Tela inicial por função: atendente no PDV, técnico nas OS,
     // dono no Painel. Só na entrada; depois a navegação é livre.
-    setTab(initialTabForRole(u.role));
+    setTab(initialOrderId ? 'orders' : initialTabForRole(u.role));
     setCloudStatus('connecting');
     void startCloud();
   }
@@ -925,8 +932,8 @@ export default function App() {
           </div>
         )}
         <Suspense fallback={null}>
-        {tab === 'dashboard' && <Dashboard db={db} update={update} />}
-        {tab === 'orders' && <Orders db={db} update={update} user={user} prefillCustomerId={newOrderCustomerId} onPrefillConsumed={() => setNewOrderCustomerId(null)} />}
+        {tab === 'dashboard' && <Dashboard db={db} update={update} user={user} onOpenOrder={(o) => { setInitialOrderId(o.id); setTab('orders'); }} />}
+        {tab === 'orders' && <Orders db={db} update={update} user={user} prefillCustomerId={newOrderCustomerId} onPrefillConsumed={() => setNewOrderCustomerId(null)} initialOrderId={initialOrderId} onInitialOrderConsumed={() => { setInitialOrderId(null); try { const u = new URL(window.location.href); u.searchParams.delete('os'); window.history.replaceState(null, '', u); } catch { /* ok */ } }} />}
         {tab === 'pos' && <Pos db={db} update={update} user={user} />}
         {tab === 'cash' && <CashRegister db={db} update={update} user={user} />}
         {tab === 'stock' && <Stock db={db} update={update} user={user} />}

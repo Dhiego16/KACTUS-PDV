@@ -9,6 +9,7 @@ import { OS_PRINT_FORMAT } from '../printFormat';
 import OrderPhotos from './OrderPhotos';
 import { assistanceCustomers, hasExactCustomer, searchCustomers } from '../customerSearch';
 import { LIST_PAGE_SIZE, nextShown, pageOf } from '../pagination';
+import PendingOrders from './PendingOrders';
 
 function statusPill(s: OrderStatus): string {
   if (s === 'Pronto') return 'pill green';
@@ -24,6 +25,8 @@ export default function Orders({
   user,
   prefillCustomerId,
   onPrefillConsumed,
+  initialOrderId,
+  onInitialOrderConsumed,
 }: {
   db: DB;
   update: (fn: (d: DB) => void) => void;
@@ -31,6 +34,8 @@ export default function Orders({
   /** Cliente pré-selecionado (ex.: "Nova OS" a partir da tela de Clientes). */
   prefillCustomerId?: string | null;
   onPrefillConsumed?: () => void;
+  initialOrderId?: string | null;
+  onInitialOrderConsumed?: () => void;
 }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('todos');
@@ -122,6 +127,13 @@ export default function Orders({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillCustomerId]);
 
+  useEffect(() => {
+    if (!initialOrderId) return;
+    const found = db.orders.find((o) => o.id === initialOrderId);
+    if (found) { setSelected(found); onInitialOrderConsumed?.(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOrderId, db.orders]);
+
   // Detalhe e impressão sempre a partir da OS atual do banco (que recebe
   // as mudanças dos outros aparelhos em tempo real), nunca da foto tirada
   // ao clicar na lista. Se a OS sumiu (excluída em outro aparelho), cai
@@ -131,14 +143,16 @@ export default function Orders({
 
   function saveOrderStatus(order: ServiceOrder, status: OrderStatus) {
     const deliveredAt = status === 'Entregue' ? todayISO() : order.deliveredAt || '';
+    const statusChangedAt = new Date().toISOString();
     update((d) => {
       const o = d.orders.find((x) => x.id === order.id);
       if (o) {
         o.status = status;
+        o.statusChangedAt = statusChangedAt;
         if (status === 'Entregue' && !o.deliveredAt) o.deliveredAt = todayISO();
       }
     });
-    const updated = { ...order, status, deliveredAt };
+    const updated = { ...order, status, deliveredAt, statusChangedAt };
     setSelected(updated);
     notify(updated, status);
   }
@@ -147,6 +161,7 @@ export default function Orders({
     <div>
       <h1>Ordens de Serviço</h1>
       <p className="subtitle">Fila de consertos da loja. Clique numa OS para abrir os detalhes. Atalho: <kbd>N</kbd> nova OS.</p>
+      {user.role !== 'tecnico' && <PendingOrders db={db} update={update} user={user} onOpen={setSelected} />}
 
       <div className="panel warranty-panel">
         <h2>Buscar garantia</h2>
@@ -406,6 +421,7 @@ function OrderForm({
       paymentMethod: '',
       internalNotes: '',
       createdAt: new Date().toISOString(),
+      statusChangedAt: new Date().toISOString(),
       deliveredAt: '',
       photos,
     };

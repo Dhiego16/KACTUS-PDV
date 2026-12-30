@@ -192,6 +192,8 @@ export function normalizeDB(parsed: unknown): DB {
   merged.orders = (p.orders || []).map((o) => ({
     ...o,
     technicianId: o.technicianId || '',
+    statusChangedAt: typeof o.statusChangedAt === 'string' ? o.statusChangedAt : '',
+    ...(typeof o.warrantyOfOrderId === 'string' && o.warrantyOfOrderId ? { warrantyOfOrderId: o.warrantyOfOrderId } : {}),
     deliveredAt: (o as { deliveredAt?: string }).deliveredAt || '',
     // laborCost é legado (mão de obra separada, extinta em 25/12/2026):
     // valor positivo de OS antiga é preservado para o total não mudar;

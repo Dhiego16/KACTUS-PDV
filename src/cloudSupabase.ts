@@ -178,6 +178,8 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('service_done', 'serviceDone', str(doc.serviceDone));
       put('priority', 'priority', str(doc.priority) || 'Normal');
       put('status', 'status', str(doc.status) || 'Recebido');
+      put('status_changed_at', 'statusChangedAt', isoOrNull(doc.statusChangedAt));
+      put('warranty_of_order_id', 'warrantyOfOrderId', strOrNull(doc.warrantyOfOrderId));
       put('expected_date', 'expectedDate', str(doc.expectedDate));
       put('labor_cost', 'laborCost', num(doc.laborCost));
       put('discount', 'discount', num(doc.discount));
@@ -221,6 +223,9 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
     case 'notifications': {
       const createdBy = (doc.createdBy ?? {}) as Doc;
       put('kind', 'kind', doc.kind === 'unitv' ? 'unitv' : 'os');
+      put('reminder_type', 'reminderType', doc.reminderType === 'os-parada' || doc.reminderType === 'conta-receber' ? doc.reminderType : null);
+      put('receivable_id', 'receivableId', strOrNull(doc.receivableId));
+      put('installment_id', 'installmentId', strOrNull(doc.installmentId));
       put('subscription_id', 'subscriptionId', strOrNull(doc.subscriptionId));
       put('unitv_stage', 'unitvStage', strOrNull(doc.unitvStage));
       put('cycle_expires_at', 'cycleExpiresAt', doc.cycleExpiresAt ? dateOnly(doc.cycleExpiresAt) : null);
@@ -330,6 +335,8 @@ export function rowToDoc(collection: string, row: Row): Doc {
         serviceDone: str(row.service_done),
         priority: str(row.priority) || 'Normal',
         status: str(row.status) || 'Recebido',
+        statusChangedAt: iso(row.status_changed_at),
+        ...(row.warranty_of_order_id ? { warrantyOfOrderId: str(row.warranty_of_order_id) } : {}),
         expectedDate: str(row.expected_date),
         laborCost: num(row.labor_cost), discount: num(row.discount),
         parts: Array.isArray(row.parts) ? row.parts : [],
@@ -367,6 +374,9 @@ export function rowToDoc(collection: string, row: Row): Doc {
       return {
         id,
         ...(row.kind === 'unitv' ? { kind: 'unitv' } : {}),
+        ...(row.reminder_type ? { reminderType: str(row.reminder_type) } : {}),
+        ...(row.receivable_id ? { receivableId: str(row.receivable_id) } : {}),
+        ...(row.installment_id ? { installmentId: str(row.installment_id) } : {}),
         ...(row.subscription_id ? { subscriptionId: str(row.subscription_id) } : {}),
         ...(row.unitv_stage ? { unitvStage: str(row.unitv_stage) } : {}),
         ...(row.cycle_expires_at ? { cycleExpiresAt: dateOnly(row.cycle_expires_at) } : {}),

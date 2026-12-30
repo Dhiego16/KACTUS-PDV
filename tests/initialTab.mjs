@@ -18,7 +18,7 @@ assert.equal(it.initialTabForRole('desconhecido'), 'orders', 'função desconhec
 
 // A entrada usa a regra (e só na entrada: nada força a aba depois).
 const app = readFileSync('src/App.tsx', 'utf8');
-assert.match(app, /setTab\(initialTabForRole\(u\.role\)\)/);
+assert.match(app, /initialOrderId \? 'orders' : initialTabForRole\(u\.role\)/);
 assert.doesNotMatch(app, /role === 'admin' \? 'dashboard' : 'orders'/);
 
 // As telas iniciais são visíveis para cada função no menu.

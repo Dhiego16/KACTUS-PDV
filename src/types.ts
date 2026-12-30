@@ -66,6 +66,11 @@ export interface ServiceOrder {
   serviceDone: string;
   priority: 'Baixa' | 'Normal' | 'Alta' | 'Urgente';
   status: OrderStatus;
+  /** Quando entrou no status atual (30/12/2026, OS parada). Ausente em
+   * OS antiga: o painel usa entrada/previsão e rotula a base. */
+  statusChangedAt?: string;
+  /** OS original quando esta é retorno em garantia (30/12/2026). */
+  warrantyOfOrderId?: string;
   /** Previsão de entrega: "YYYY-MM-DD" (só data, valores antigos) ou
    * "YYYY-MM-DDTHH:mm" (data + hora local, sem fuso — ver fmtExpectedDate,
    * quickExpectedDate e normalizeExpectedDate em store.ts). */
@@ -197,6 +202,11 @@ export interface Notification {
   /** 'os' (padrão, aviso de ordem de serviço) ou 'unitv' (aviso de
    * vencimento de assinatura, 29/12/2026). Ausente = OS. */
   kind?: 'os' | 'unitv';
+  /** Lembrete manual enfileirado (OS parada/conta a receber): só sai
+   * em horário comercial pelo enviador oficial. */
+  reminderType?: 'os-parada' | 'conta-receber';
+  receivableId?: string;
+  installmentId?: string;
   /** Assinatura do aviso UniTV e o ciclo (vencimento) que o gerou:
    * se o vencimento mudar, o aviso pendente perde o sentido. */
   subscriptionId?: string;

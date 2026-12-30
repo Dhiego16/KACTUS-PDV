@@ -304,6 +304,7 @@ function buildShofOrder(
     paymentMethod: '',
     internalNotes: notes,
     createdAt: noon(diaDoPacote(rec.entrada)) || nowISO,
+    statusChangedAt: noon(diaDoPacote(rec.pronto) || diaDoPacote(rec.saida) || diaDoPacote(rec.entrada)) || nowISO,
     deliveredAt: status === 'Entregue' && diaDoPacote(rec.saida) ? noon(diaDoPacote(rec.saida)) : '',
     legacyId: rec.legacyId,
     legacyNumber,
@@ -1035,6 +1036,8 @@ export function mergeShofSync(
         // Pago só vira true sozinho quando a OS passa a Entregue agora;
         // nos outros casos o que está no PDV manda.
         paid: built.status === 'Entregue' && statusAntigo !== 'Entregue' ? true : existing.paid,
+        statusChangedAt: built.status !== statusAntigo ? built.statusChangedAt : existing.statusChangedAt,
+        warrantyOfOrderId: existing.warrantyOfOrderId,
       });
       mudou = pdvHash !== builtHash;
       if (mudou) {
