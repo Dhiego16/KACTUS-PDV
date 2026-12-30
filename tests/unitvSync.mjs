@@ -311,7 +311,7 @@ await t('telas: lembrete do painel, laço no App e painel em Dados da loja', () 
   const dados = readFileSync('src/components/Notifications.tsx', 'utf8');
   assert.match(dados, /Importação automática do UniTV/);
   assert.match(dados, /Última importação:/);
-  assert.match(dados, /só clientes e OS de 01\/01\/2026 em diante/);
+  assert.match(dados, /clientes, OS e vendas de aparelho de 01\/01\/2026 em diante/);
   assert.equal(dados.includes('OS de 2025 em diante'), false);
   assert.equal(dados.includes('produtosNovos'), false);
 });
