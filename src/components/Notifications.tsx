@@ -791,9 +791,24 @@ export default function Notifications({
                       <strong>Conflitos para resolver ({shofSync.conflitos.length})</strong>
                       <p className="small" style={{ margin: '8px 0' }}>
                         Estes registros mudaram dos dois lados (ou já estavam diferentes no PDV).
-                        O PDV foi mantido. Escolha registro a registro qual vale.
+                        O PDV foi mantido. Escolha registro a registro qual vale, ou mantenha
+                        todos do PDV de uma vez (não apaga dado nenhum).
                       </p>
-                      {shofSync.conflitos.map((c) => (
+                      <div className="toolbar" style={{ marginBottom: 12 }}>
+                        <button
+                          className="btn secondary"
+                          disabled={shofResolvendo !== ''}
+                          onClick={() => void resolverConflitoShof('*', 'todos', 'pdv')}
+                        >
+                          Manter todos do PDV ({shofSync.conflitos.length})
+                        </button>
+                      </div>
+                      {shofSync.conflitos.length > 50 && (
+                        <p className="small" style={{ margin: '8px 0' }}>
+                          Mostrando os 50 primeiros de {shofSync.conflitos.length}.
+                        </p>
+                      )}
+                      {shofSync.conflitos.slice(0, 50).map((c) => (
                         <div key={c.chave} style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
                           <strong>
                             {c.tipo === 'cliente' ? 'Cliente' : c.tipo === 'produto' ? 'Produto' : 'OS'}: {c.rotulo}
