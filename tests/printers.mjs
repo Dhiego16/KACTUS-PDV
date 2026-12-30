@@ -36,6 +36,13 @@ const osHtml = pr.buildPrintHtml({
 assert.match(osHtml, /@page \{ size: A4 portrait; margin: 10mm; \}/);
 assert.match(osHtml, /Via do cliente/);
 assert.match(osHtml, /Via da loja/);
+// Sem moldura escura: o CSS do app tem tema escuro (color-scheme:
+// dark) e, sem forçar claro no documento do programinha, o navegador
+// pinta a margem da folha de escuro (foto do Dhiego em 30/12/2026).
+assert.match(osHtml, /:root \{ color-scheme: light; \}/, 'documento impresso em esquema claro');
+assert.match(osHtml, /html, body \{ background: #fff !important; margin: 0; \}/, 'fundo branco forçado');
+const indexCss = readFileSync('src/index.css', 'utf8');
+assert.match(indexCss, /@media print \{[\s\S]*?:root \{ color-scheme: light; \}/, 'impressão manual também sem moldura');
 
 const cupomHtml = pr.buildPrintHtml({
   format: 'thermal-80', title: 'Imprimir cupom #5001', css: '',
