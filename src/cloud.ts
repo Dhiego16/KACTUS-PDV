@@ -31,6 +31,7 @@ interface CloudModule {
   fetchOrderPhotos(orderId: string): Promise<OrderPhoto[] | null>;
   reserveOrderNumber(localValue: number, localEpoch?: number): Promise<number | null>;
   reserveSaleNumber(localValue: number, localEpoch?: number): Promise<number | null>;
+  reserveDeviceSaleNumber(localValue: number, localEpoch?: number): Promise<number | null>;
   claimNotification(id: string, pcId: string, nomePc: string, dataEpoch: number): Promise<boolean>;
   heartbeatWhatsappSender(
     hb: { pcId: string; nomePc: string; numero: string | null },
@@ -119,6 +120,11 @@ export async function reserveOrderNumber(localValue: number, localEpoch = 0): Pr
 export async function reserveSaleNumber(localValue: number, localEpoch = 0): Promise<number | null> {
   const m = await loadModule();
   return m.reserveSaleNumber(localValue, localEpoch);
+}
+
+export async function reserveDeviceSaleNumber(localValue: number, localEpoch = 0): Promise<number | null> {
+  const m = await loadModule();
+  return m.reserveDeviceSaleNumber(localValue, localEpoch);
 }
 
 export async function claimNotification(
