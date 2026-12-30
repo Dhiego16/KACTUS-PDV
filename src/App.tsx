@@ -14,6 +14,7 @@ const CashRegister = lazy(() => import('./components/CashRegister'));
 const Notifications = lazy(() => import('./components/Notifications'));
 const Compatibility = lazy(() => import('./components/Compatibility'));
 const Subscriptions = lazy(() => import('./components/Subscriptions'));
+const DeviceSales = lazy(() => import('./components/DeviceSales'));
 import StatusLookup from './components/StatusLookup';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
@@ -30,7 +31,7 @@ import {
   planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
 } from './unitvNotices';
 
-type Tab = AppTab;
+type Tab = AppTab | 'devices';
 
 /** Rótulos curtos da barrinha inferior do celular (liquid glass). */
 const SHORT_LABELS: Partial<Record<Tab, string>> = {
@@ -42,16 +43,18 @@ const SHORT_LABELS: Partial<Record<Tab, string>> = {
   customers: 'Clientes',
   compat: 'Capas',
   subscriptions: 'Assin.',
+  devices: 'Aparelhos',
   notices: 'Avisos',
 };
 /** Abas principais da barrinha; o restante vai para o “Mais”. */
-const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'subscriptions', 'compat', 'customers', 'stock', 'notices'];
+const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'devices', 'subscriptions', 'compat', 'customers', 'stock', 'notices'];
 
 const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'dashboard', label: 'Painel do dono', roles: ['admin'] },
   { id: 'orders', label: 'Ordens de serviço', roles: ['admin', 'caixa', 'tecnico'] },
   { id: 'pos', label: 'PDV — Caixa', roles: ['admin', 'caixa'] },
   { id: 'cash', label: 'Caixa do dia', roles: ['admin', 'caixa'] },
+  { id: 'devices', label: 'Aparelhos', roles: ['admin', 'caixa'] },
   { id: 'stock', label: 'Estoque', roles: ['admin', 'caixa', 'tecnico'] },
   { id: 'customers', label: 'Clientes', roles: ['admin', 'caixa'] },
   { id: 'compat', label: 'Compatibilidade', roles: ['admin', 'caixa', 'tecnico'] },
@@ -470,6 +473,7 @@ export default function App() {
         {tab === 'customers' && <Customers db={db} update={update} onNewOrder={(id) => { setNewOrderCustomerId(id); setTab('orders'); }} />}
         {tab === 'compat' && <Compatibility db={db} update={update} user={user} />}
         {tab === 'subscriptions' && <Subscriptions db={db} update={update} user={user} />}
+        {tab === 'devices' && <DeviceSales db={db} update={update} user={user} />}
         {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
         </Suspense>
       </main>
