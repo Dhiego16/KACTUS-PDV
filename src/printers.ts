@@ -205,9 +205,14 @@ export function buildPrintHtml(args: {
 <style>${css}
 ${pageCss}
 /* Fora do navegador do PDV não existe tela para esconder: o documento
-   aparece direto, como na impressão manual. */
+   aparece direto, como na impressão manual. O CSS embutido é o do app
+   inteiro, com o tema escuro da tela (color-scheme: dark): sem forçar
+   claro aqui, o navegador pinta a margem da folha de escuro e a OS e
+   a venda de aparelho saem com uma moldura grossa em volta (foto do
+   Dhiego em 30/12/2026). */
+:root { color-scheme: light; }
 #print-root, .print-area { display: block !important; }
-body { background: #fff; margin: 0; }
+html, body { background: #fff !important; margin: 0; }
 </style></head>
 <body><div id="print-root">${areaHtml}</div></body></html>`;
 }
