@@ -18,6 +18,9 @@ export interface ShofSyncResumo {
   produtosAtualizados: number;
   osNovas: number;
   osAtualizadas: number;
+  aparelhosNovos?: number;
+  aparelhosAtualizados?: number;
+  aparelhosConferir?: number;
   conflitos: number;
 }
 
@@ -32,6 +35,7 @@ export interface ShofSyncStatus {
   ultimaSincronizacaoEm: string | null;
   ultimoResumo: ShofSyncResumo | null;
   conflitos: ShofConflito[];
+  aparelhos?: number | null;
   erro: string | null;
 }
 
