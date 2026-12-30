@@ -511,7 +511,7 @@ export default function Notifications({
         <div className="panel">
           <h2>Avisos de WhatsApp</h2>
           <div className="notice">
-            O sistema monta o aviso sozinho quando uma OS é aberta ou muda de status, e também os avisos de vencimento do UniTV (vencendo em 3 dias, vencendo hoje e vencido há 1 dia, em horário comercial). Com o WhatsApp automático ligado neste PC, ele sai sozinho; senão, o envio é com um toque — clique em “Enviar no WhatsApp”, confira a mensagem e toque em enviar no WhatsApp. Depois marque como enviado aqui.
+            O sistema monta o aviso sozinho quando uma OS é aberta ou muda de status, quando uma OS recente cai pela sincronização do SHOficina já com status (aguardando aprovação, em reparo, pronto — um aviso por status, só OS recente, em horário comercial seg–sáb 8h–19h), e também os avisos de vencimento do UniTV (vencendo em 3 dias, vencendo hoje e vencido há 1 dia, em horário comercial). Com o WhatsApp automático ligado neste PC, ele sai sozinho; senão, o envio é com um toque — clique em “Enviar no WhatsApp”, confira a mensagem e toque em enviar no WhatsApp. Depois marque como enviado aqui.
           </div>
           <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
             <strong>WhatsApp automático (programa no PC da loja)</strong>
@@ -578,7 +578,7 @@ export default function Notifications({
                 <strong>{n.kind === 'unitv' ? (n.title || 'UniTV') : `OS #${n.orderNumber}`} — {n.phone || 'cliente sem telefone (aviso interno)'}</strong>
                 <span className={n.status === 'pendente' ? 'pill amber' : n.status === 'enviado' ? 'pill green' : 'pill gray'}>{n.status}{n.sentVia === 'automatico' ? ' · automático' : ''}</span>
               </div>
-              <p className="small" style={{ margin: '8px 0' }}>{fmtDateTime(n.createdAt)}{n.autoError && n.status === 'pendente' ? ` — ${n.autoError}` : ''}</p>
+              <p className="small" style={{ margin: '8px 0' }}>{fmtDateTime(n.createdAt)}{n.createdBy?.id === 'shoficina' ? ' · via sincronização do SHOficina' : ''}{n.autoError && n.status === 'pendente' ? ` — ${n.autoError}` : ''}</p>
               {editingId === n.id ? (
                 <textarea rows={3} value={editingText} onChange={(e) => setEditingText(e.target.value)} style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid var(--line)' }} />
               ) : (
@@ -810,7 +810,10 @@ export default function Notifications({
                       {(shofSync.ultimoResumo.aparelhosConferir ?? 0) > 0
                         ? ` (${shofSync.ultimoResumo.aparelhosConferir} para conferir na aba Aparelhos, busca “conferir”)`
                         : ''};{' '}
-                      {shofSync.ultimoResumo.conflitos} conflito(s).
+                      {shofSync.ultimoResumo.conflitos} conflito(s)
+                      {(shofSync.ultimoResumo.avisosOs ?? 0) > 0
+                        ? `; ${shofSync.ultimoResumo.avisosOs} aviso(s) de WhatsApp ao cliente gerado(s) (aba Avisos)`
+                        : ''}.
                     </p>
                   )}
                   {shofSync.erro && (
