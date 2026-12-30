@@ -55,7 +55,7 @@ export default function Stock({
       await alertPopup(`O código ${code} já está cadastrado em "${dup.name}". Confira se não é o mesmo produto.`);
       return;
     }
-    const product: Product = { id: uid(), name: name.trim(), category, cost, price, stock, minStock, targetStock: targetStock > 0 ? targetStock : undefined, supplier: supplier.trim(), barcode: code };
+    const product: Product = { id: uid(), name: name.trim(), category, cost, price, stock, minStock, targetStock: targetStock > 0 ? targetStock : undefined, supplier: supplier.trim(), barcode: code, createdAt: new Date().toISOString() };
     update((d) => { d.products.push(product); });
     setShowForm(false);
     setName(''); setBarcode(''); setCost(0); setPrice(0); setStock(0); setMinStock(2); setTargetStock(0); setSupplier('');

@@ -171,6 +171,8 @@ export function normalizeDB(parsed: unknown): DB {
   );
   merged.settings = { ...base.settings, ...(p.settings || {}) };
   merged.settings.shoppingList = normalizeSavedShoppingList((p.settings || {}).shoppingList);
+  merged.settings.marginTargetPercent = typeof merged.settings.marginTargetPercent === 'number'
+    ? Math.min(95, Math.max(0, merged.settings.marginTargetPercent)) : 30;
   merged.settings.templates = { ...base.settings.templates, ...((p.settings || {}).templates || {}) };
   // Migração Fase 3 (3c): o modelo de "Entregue" guardado trazia "3 meses"
   // fixo; o novo usa {garantia} (warrantyMonths). Só migra quando o texto
@@ -190,6 +192,7 @@ export function normalizeDB(parsed: unknown): DB {
     barcode: prod.barcode || '',
     targetStock: typeof prod.targetStock === 'number' && prod.targetStock > 0 ? Math.trunc(prod.targetStock) : undefined,
     supplier: typeof prod.supplier === 'string' ? prod.supplier : '',
+    createdAt: typeof prod.createdAt === 'string' ? prod.createdAt : undefined,
   }));
   merged.orders = (p.orders || []).map((o) => ({
     ...o,

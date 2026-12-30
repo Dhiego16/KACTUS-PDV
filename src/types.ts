@@ -131,6 +131,8 @@ export interface Product {
   barcode?: string;
   /** Id do produto no SHOficina (importação de 29/12/2026). */
   legacyId?: string;
+  /** Cadastro do produto (idade para peça encalhada). Ausente = desconhecida. */
+  createdAt?: string;
 }
 
 export interface SaleItem {
@@ -271,6 +273,8 @@ export interface Settings {
   whatsappEnviadorDesde?: string;
   /** Lista de compras salva do estoque (30/12/2026). Ver shopping.ts. */
   shoppingList?: import('./shopping').SavedShoppingList;
+  /** Margem alvo (%) do relatório de margem baixa. Ausente = 30. */
+  marginTargetPercent?: number;
   templates: Record<string, string>;
 }
 

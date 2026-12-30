@@ -37,7 +37,7 @@ const docs = {
   },
   products: {
     id: 'p1', name: 'Tela', category: 'peca', cost: 10.5, price: 99.9,
-    stock: 3, minStock: 1, barcode: '789', legacyId: 'leg-p1', dataEpoch: 2,
+    stock: 3, minStock: 1, barcode: '789', legacyId: 'leg-p1', createdAt: '2026-11-01T10:00:00.000Z', dataEpoch: 2,
   },
   orders: {
     id: 'o1', number: 1001, customerId: 'c1', technicianId: 'u1',
@@ -132,7 +132,7 @@ await t('settings/counters/panel_credits ida/volta', () => {
     printerOs: 'A4', printerCupom: 'Termica',
     whatsappEnviadorId: 'pc1', whatsappEnviadorNome: 'PC',
     whatsappEnviadorDesde: '2026-12-01T08:00:00.000Z',
-    templates: { Pronto: 'oi' },
+    templates: { Pronto: 'oi' }, marginTargetPercent: 30,
   };
   assert.deepEqual(sb.rowToSettings(sb.settingsToRow(settings)), settings);
   assert.deepEqual(

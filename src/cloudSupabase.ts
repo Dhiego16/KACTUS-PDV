@@ -166,6 +166,7 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('supplier', 'supplier', strOrNull(doc.supplier));
       put('barcode', 'barcode', strOrNull(doc.barcode));
       put('legacy_id', 'legacyId', strOrNull(doc.legacyId));
+      put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
       break;
     case 'orders':
       put('number', 'number', int(doc.number));
@@ -348,6 +349,7 @@ export function rowToDoc(collection: string, row: Row): Doc {
         ...(row.supplier ? { supplier: str(row.supplier) } : {}),
         barcode: str(row.barcode),
         ...(row.legacy_id ? { legacyId: str(row.legacy_id) } : {}),
+        createdAt: iso(row.created_at),
       };
     case 'orders':
       return {
@@ -499,6 +501,7 @@ export function settingsToRow(doc: Doc): Row {
     whatsapp_enviador_desde: isoOrNull(doc.whatsappEnviadorDesde),
     templates: doc.templates && typeof doc.templates === 'object' ? doc.templates : {},
     shopping_list: doc.shoppingList && typeof doc.shoppingList === 'object' ? doc.shoppingList : null,
+    margin_target_percent: typeof doc.marginTargetPercent === 'number' ? doc.marginTargetPercent : 30,
   };
 }
 export function rowToSettings(row: Row): Doc {
@@ -515,6 +518,7 @@ export function rowToSettings(row: Row): Doc {
     ...(row.whatsapp_enviador_desde ? { whatsappEnviadorDesde: iso(row.whatsapp_enviador_desde) } : {}),
     templates: row.templates && typeof row.templates === 'object' ? row.templates : {},
     ...(row.shopping_list && typeof row.shopping_list === 'object' ? { shoppingList: row.shopping_list } : {}),
+    marginTargetPercent: row.margin_target_percent == null ? 30 : num(row.margin_target_percent),
   };
 }
 export function rowToCounters(row: Row): Doc {

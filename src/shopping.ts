@@ -1,4 +1,5 @@
 import type { DB, Product } from './types';
+import { isStale90 } from './stockHealth';
 // Dia em Brasília (mesma regra de store.dayISO, duplicada para não
 // criar ciclo de import com store.ts, que normaliza a lista salva).
 function dayISO(iso: string): string {
@@ -74,7 +75,7 @@ export function buildShoppingList(
 ): ShoppingItem[] {
   const consumption = consumptionByProduct(db, windowDays, today);
   return products
-    .filter((p) => p.stock <= p.minStock)
+    .filter((p) => p.stock <= p.minStock && !isStale90(db, p, today))
     .map((p) => {
       const target = defaultTarget(p);
       const giro = consumption.get(p.id) || 0;
