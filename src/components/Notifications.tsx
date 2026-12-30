@@ -187,7 +187,7 @@ export default function Notifications({
       await printTestPage(waCfg, kind, nome, db.settings.shopName);
       setPrinterStatus(`Teste enviado para ${nome}. Confira se a folha saiu nela.`);
     } catch (e) {
-      setPrinterStatus(`Não consegui testar: ${e instanceof Error ? e.message : 'programa do PC sem resposta'}. Confira se ele está aberto neste PC.`);
+      setPrinterStatus(`Não consegui testar: ${e instanceof Error ? e.message : 'programa do PC sem resposta'}.`);
     } finally {
       setTestingPrinter('');
     }
