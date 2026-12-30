@@ -88,6 +88,7 @@ export const TABLE_BY_COLLECTION: Record<string, string> = {
   notifications: 'notifications',
   compatibilities: 'compatibilities',
   subscriptions: 'subscriptions',
+  deviceSales: 'device_sales',
 };
 export const COLLECTION_BY_TABLE: Record<string, string> = Object.fromEntries(
   Object.entries(TABLE_BY_COLLECTION).map(([c, t]) => [t, c]),
@@ -97,7 +98,7 @@ export const COLLECTION_BY_TABLE: Record<string, string> = Object.fromEntries(
  * delete vai na ordem inversa. */
 export const WRITE_ORDER = [
   'users', 'customers', 'products', 'subscriptions', 'compatibilities',
-  'orders', 'sales', 'expenses', 'cashSessions', 'notifications',
+  'orders', 'sales', 'deviceSales', 'expenses', 'cashSessions', 'notifications',
 ] as const;
 
 type Doc = Record<string, unknown>;
@@ -261,6 +262,25 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('last_renewed_at', 'lastRenewedAt', isoOrNull(doc.lastRenewedAt));
       put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
       break;
+    case 'deviceSales':
+      // imei_digits é coluna gerada no banco (índice único do IMEI):
+      // nunca sobe daqui — apply_diff recusaria coluna gerada.
+      put('number', 'number', int(doc.number));
+      put('customer_id', 'customerId', strOrNull(doc.customerId));
+      put('customer_name', 'customerName', str(doc.customerName));
+      put('customer_phone', 'customerPhone', str(doc.customerPhone));
+      put('customer_cpf', 'customerCpf', strOrNull(doc.customerCpf));
+      put('device_brand', 'deviceBrand', str(doc.deviceBrand));
+      put('device_model', 'deviceModel', str(doc.deviceModel));
+      put('imei', 'imei', str(doc.imei).trim());
+      put('condition', 'condition', doc.condition === 'seminovo' ? 'seminovo' : 'novo');
+      put('price', 'price', num(doc.price));
+      put('payment_method', 'paymentMethod', str(doc.paymentMethod));
+      put('warranty_months', 'warrantyMonths', int(doc.warrantyMonths));
+      put('cashier', 'cashier', str(doc.cashier));
+      put('sale_id', 'saleId', strOrNull(doc.saleId));
+      put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
+      break;
     default:
       break;
   }
@@ -379,6 +399,23 @@ export function rowToDoc(collection: string, row: Row): Doc {
         username: str(row.username), createdAt: iso(row.created_at),
         ...(row.last_renewed_at ? { lastRenewedAt: iso(row.last_renewed_at) } : {}),
       };
+    case 'deviceSales':
+      return {
+        id, number: int(row.number),
+        customerId: str(row.customer_id),
+        customerName: str(row.customer_name),
+        customerPhone: str(row.customer_phone),
+        ...(row.customer_cpf ? { customerCpf: str(row.customer_cpf) } : {}),
+        deviceBrand: str(row.device_brand), deviceModel: str(row.device_model),
+        imei: str(row.imei),
+        condition: row.condition === 'seminovo' ? 'seminovo' : 'novo',
+        price: num(row.price),
+        paymentMethod: str(row.payment_method),
+        warrantyMonths: int(row.warranty_months),
+        cashier: str(row.cashier),
+        createdAt: iso(row.created_at),
+        saleId: row.sale_id ? str(row.sale_id) : null,
+      };
     default:
       return { id };
   }
@@ -422,6 +459,7 @@ export function rowToCounters(row: Row): Doc {
   return {
     nextOrderNumber: int(row.next_order_number) || 1001,
     nextSaleNumber: int(row.next_sale_number) || 5001,
+    nextDeviceSaleNumber: int(row.next_device_sale_number) || 1,
     dataEpoch: int(row.data_epoch),
   };
 }
@@ -740,6 +778,9 @@ export function reserveOrderNumber(localValue: number, localEpoch = 0): Promise<
 }
 export function reserveSaleNumber(localValue: number, localEpoch = 0): Promise<number | null> {
   return activeHandle ? activeHandle.reserveNumber('sale', localValue, localEpoch) : Promise.resolve(null);
+}
+export function reserveDeviceSaleNumber(localValue: number, localEpoch = 0): Promise<number | null> {
+  return activeHandle ? activeHandle.reserveNumber('deviceSale', localValue, localEpoch) : Promise.resolve(null);
 }
 
 // =====================================================================
@@ -1120,11 +1161,15 @@ export async function initCloud(opts: {
     void flushOutbox();
   }
 
-  async function reserveNumber(kind: 'order' | 'sale', localValue: number, localEpoch = 0): Promise<number | null> {
+  async function reserveNumber(kind: 'order' | 'sale' | 'deviceSale', localValue: number, localEpoch = 0): Promise<number | null> {
     if (stopped) return null;
     try {
       const { data, error } = await sb.rpc(
-        kind === 'order' ? 'reserve_order_number' : 'reserve_sale_number',
+        kind === 'order'
+          ? 'reserve_order_number'
+          : kind === 'sale'
+            ? 'reserve_sale_number'
+            : 'reserve_device_sale_number',
         { p_epoch: localEpoch, p_floor: localValue },
       );
       if (error) {
