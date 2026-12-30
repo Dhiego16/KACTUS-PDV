@@ -136,8 +136,8 @@ await t('settings/counters/panel_credits ida/volta', () => {
   };
   assert.deepEqual(sb.rowToSettings(sb.settingsToRow(settings)), settings);
   assert.deepEqual(
-    sb.rowToCounters({ next_order_number: 1002, next_sale_number: 5002, data_epoch: 4 }),
-    { nextOrderNumber: 1002, nextSaleNumber: 5002, dataEpoch: 4 },
+    sb.rowToCounters({ next_order_number: 1002, next_sale_number: 5002, next_device_sale_number: 3, data_epoch: 4 }),
+    { nextOrderNumber: 1002, nextSaleNumber: 5002, nextDeviceSaleNumber: 3, dataEpoch: 4 },
   );
   assert.deepEqual(sb.rowToPanelCredits({ credits: 7, data_epoch: 4 }), { credits: 7, dataEpoch: 4 });
 });
