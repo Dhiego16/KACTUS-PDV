@@ -22,6 +22,9 @@ export interface ShofSyncResumo {
   aparelhosAtualizados?: number;
   aparelhosConferir?: number;
   conflitos: number;
+  /** Avisos de WhatsApp ao cliente gerados nesta sincronização
+   * (OS recente que caiu com status ou mudou de status). */
+  avisosOs?: number;
 }
 
 export interface ShofSyncStatus {
