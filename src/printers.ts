@@ -78,7 +78,7 @@ export interface InstalledPrinter {
 }
 
 /** Versão mínima do programinha local para a impressão direta. */
-export const VERSAO_MINIMA_PROGRAMA = '2026-12-30-15h10';
+export const VERSAO_MINIMA_PROGRAMA = '2026-12-30-15h30';
 
 /** Versão do programinha que respondeu por último neste aparelho. */
 let versaoProgramaAtual = '';
@@ -108,7 +108,7 @@ export interface PrintJob {
 
 /** Manda o documento pronto para o programinha imprimir na designada. */
 export async function printViaGateway(cfg: WhatsappLocalConfig, job: PrintJob): Promise<void> {
-  const res = await chamar(cfg, '/imprimir', { method: 'POST', body: JSON.stringify(job) }, 60000);
+  const res = await chamar(cfg, '/imprimir', { method: 'POST', body: JSON.stringify(job) }, 150000);
   if (res.status === 401) throw new Error('Chave incorreta.');
   const data = (await res.json().catch(() => ({}))) as { erro?: string; versao?: string };
   if (data.versao) versaoProgramaAtual = String(data.versao);
