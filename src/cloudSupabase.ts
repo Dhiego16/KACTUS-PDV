@@ -260,6 +260,7 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('expires_at', 'expiresAt', doc.expiresAt ? dateOnly(doc.expiresAt) : null);
       put('username', 'username', str(doc.username));
       put('last_renewed_at', 'lastRenewedAt', isoOrNull(doc.lastRenewedAt));
+      put('last_renewal_source', 'lastRenewalSource', doc.lastRenewalSource === 'painel' || doc.lastRenewalSource === 'pdv' ? doc.lastRenewalSource : null);
       put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
       break;
     case 'deviceSales':
@@ -398,6 +399,7 @@ export function rowToDoc(collection: string, row: Row): Doc {
         startedAt: dateOnly(row.started_at), expiresAt: dateOnly(row.expires_at),
         username: str(row.username), createdAt: iso(row.created_at),
         ...(row.last_renewed_at ? { lastRenewedAt: iso(row.last_renewed_at) } : {}),
+        ...(row.last_renewal_source === 'painel' || row.last_renewal_source === 'pdv' ? { lastRenewalSource: row.last_renewal_source } : {}),
       };
     case 'deviceSales':
       return {

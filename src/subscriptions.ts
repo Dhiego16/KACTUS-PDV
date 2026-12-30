@@ -269,3 +269,129 @@ export function mergeSubscriptionImport(
   }
   return { subscriptions, imported, updated };
 }
+
+// ── Importação automática UniTV (30/12/2026) ────────────────────────
+// O programinha local vigia a pasta Downloads: quando a exportação do
+// painel cai lá, ele serve o pacote e o PDV mescla aqui. Regras do
+// Dhiego: casa pelo usuário UniTV normalizado, nunca duplica, nunca
+// apaga assinatura que sumiu da exportação, nunca mistura com cliente
+// da assistência e senha nunca entra. Vencimento MAIOR que o do PDV =
+// renovaram só no painel e esqueceram de renovar aqui: marca renovado
+// sozinho com origem "veio do painel", SEM venda/caixa. Vencimento
+// menor ou igual NÃO regride (exportação velha não desfaz renovação).
+
+/** Usuário UniTV normalizado para casar cadastro: sem espaços nas
+ * pontas e sem diferença de maiúsculas. */
+export function normalizeUnitvUsername(username: string): string {
+  return (username || '').trim().toLowerCase();
+}
+
+export interface UnitvRenovadoDoPainel {
+  subscriptionId: string;
+  username: string;
+  name: string;
+  phone: string;
+  /** Vencimento que estava no PDV e o novo, vindo do painel. */
+  vencimentoAnterior: string;
+  vencimento: string;
+}
+
+export interface UnitvAutoImportResult {
+  subscriptions: Subscription[];
+  /** Assinantes novos criados a partir da exportação. */
+  novos: number;
+  /** Assinantes que já existiam e mudaram (nome/telefone/vencimento). */
+  atualizados: number;
+  /** Registros válidos processados (deduplicados por usuário). */
+  total: number;
+  /** Renovações só-painel detectadas (vencimento maior): quem chama
+   * dispara a confirmação de WhatsApp uma vez por vencimento. */
+  renovadosDoPainel: UnitvRenovadoDoPainel[];
+}
+
+/**
+ * Mescla os registros da exportação automática. Diferente da
+ * importação manual da planilha, aqui plano/valor de quem já existe
+ * são preservados (só nome/telefone/vencimento atualizam, e só se
+ * mudou — reimportar o mesmo arquivo conta zero). Assinante novo
+ * entra como mensal no valor padrão (R$ 30), igual à manual.
+ */
+export function mergeUnitvAutoImport(
+  current: { subscriptions: Subscription[] },
+  records: SubscriptionImportRecord[],
+  opts: { nowISO: string; uid: () => string },
+): UnitvAutoImportResult {
+  // Mesmo usuário repetido na exportação: vale a última linha.
+  const porUsuario = new Map<string, SubscriptionImportRecord>();
+  for (const rec of records) {
+    const chave = normalizeUnitvUsername(rec.username);
+    if (chave && rec.expiresAt) porUsuario.set(chave, rec);
+  }
+
+  const subscriptions = current.subscriptions.map((s) => ({ ...s }));
+  const porChave = new Map<string, Subscription>();
+  for (const s of subscriptions) {
+    const chave = normalizeUnitvUsername(s.username);
+    if (chave && !porChave.has(chave)) porChave.set(chave, s);
+  }
+
+  let novos = 0;
+  let atualizados = 0;
+  const renovadosDoPainel: UnitvRenovadoDoPainel[] = [];
+
+  for (const rec of porUsuario.values()) {
+    const existing = porChave.get(normalizeUnitvUsername(rec.username));
+    if (!existing) {
+      const criada: Subscription = {
+        id: opts.uid(),
+        name: rec.name.trim() || rec.username.trim(),
+        phone: rec.phone,
+        plan: 'mensal',
+        price: planPrice('mensal'),
+        startedAt: rec.startedAt && rec.startedAt <= rec.expiresAt ? rec.startedAt : rec.expiresAt,
+        expiresAt: rec.expiresAt,
+        username: rec.username.trim(),
+        createdAt: opts.nowISO,
+      };
+      subscriptions.push(criada);
+      porChave.set(normalizeUnitvUsername(criada.username), criada);
+      novos += 1;
+      continue;
+    }
+
+    let mudou = false;
+    const nomeNovo = rec.name.trim();
+    if (nomeNovo && nomeNovo !== (existing.name || '')) {
+      existing.name = nomeNovo;
+      mudou = true;
+    }
+    if (rec.phone && rec.phone !== (existing.phone || '')) {
+      existing.phone = rec.phone;
+      mudou = true;
+    }
+    if (rec.expiresAt > existing.expiresAt) {
+      // Renovou só no painel: atualiza vencimento/status e registra a
+      // origem. Nenhuma venda é gerada — caixa não é tocado.
+      const anterior = existing.expiresAt;
+      existing.expiresAt = rec.expiresAt;
+      if (rec.startedAt && rec.startedAt > existing.startedAt && rec.startedAt <= rec.expiresAt) {
+        existing.startedAt = rec.startedAt;
+      }
+      existing.lastRenewedAt = opts.nowISO;
+      existing.lastRenewalSource = 'painel';
+      renovadosDoPainel.push({
+        subscriptionId: existing.id,
+        username: existing.username,
+        name: existing.name || nomeNovo || existing.username,
+        phone: existing.phone || '',
+        vencimentoAnterior: anterior,
+        vencimento: rec.expiresAt,
+      });
+      mudou = true;
+    }
+    // Vencimento menor/igual: não regride nem marca renovação.
+    if (mudou) atualizados += 1;
+  }
+
+  return { subscriptions, novos, atualizados, total: porUsuario.size, renovadosDoPainel };
+}

@@ -287,8 +287,13 @@ export interface Subscription {
   /** Usuário da conta no painel. Senha NUNCA é guardada. */
   username: string;
   createdAt: string;
-  /** Última renovação pelo PDV (ISO). Ausente se nunca renovou aqui. */
+  /** Última renovação conhecida (ISO): pelo PDV ou detectada na
+   * importação automática do painel. Ausente se nunca renovou. */
   lastRenewedAt?: string;
+  /** De onde veio a última renovação: 'pdv' = renovada aqui (com venda
+   * no caixa); 'painel' = renovaram só no painel UniTV e a importação
+   * automática detectou o vencimento maior (sem venda/caixa). */
+  lastRenewalSource?: 'pdv' | 'painel';
 }
 
 /** Venda de aparelho (30/12/2026, desenho aprovado pelo dono): registro

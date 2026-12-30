@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DB, User } from './types';
-import { loadDB, localCacheSavedAt, normalizeDB, roleLabel, saveDB, canSeeProduct } from './store';
+import { loadDB, localCacheSavedAt, normalizeDB, roleLabel, saveDB, canSeeProduct, uid } from './store';
 import { loadLocalSnapshot, shouldUseSnapshot } from './localSnapshot';
 import { applyRemoteDB, deepEqual } from './cloudSync';
 import type { CloudHandle, CloudStatus } from './cloud';
@@ -26,6 +26,11 @@ import {
 import { senderGate } from './whatsappSender';
 import { mergeShofSync, parseShofPacote } from './shoficina';
 import { shofSyncAck, shofSyncPacote, shofSyncStatus } from './shoficinaSync';
+import { mergeUnitvAutoImport } from './subscriptions';
+import {
+  confirmarRenovacoesDoPainel, registrarAvisoRenovacao, unitvAck, unitvAssinaturaPacote,
+  unitvPacote, unitvPendente, unitvStatus,
+} from './unitvSync';
 import {
   claimNotification, heartbeatWhatsappSender, pdvBackend, registrarBloqueioWhatsapp,
 } from './cloud';
@@ -290,10 +295,11 @@ export default function App() {
   // programinha local do PC da loja vigia os backups do sistema antigo.
   // De minuto em minuto, dono/atendente com o programinha configurado
   // neste aparelho pergunta se há backup novo; havendo, mescla só o
-  // novo/alterado (mergeShofSync: lançamento do PDV nunca é apagado
-  // nem sobrescrito, divergência vira conflito visível para o Dono) e
-  // confirma com o ack. Técnico não sincroniza. Gateway fora do ar ou
-  // sem backup novo: silêncio total, sem popup.
+  // novo/alterado (mergeShofSync: só clientes/OS de 2026 em diante,
+  // sem produtos; lançamento do PDV nunca é apagado nem sobrescrito,
+  // divergência vira conflito visível para o Dono) e confirma com o
+  // ack. Técnico não sincroniza. Gateway fora do ar ou sem backup
+  // novo: silêncio total, sem popup.
   const shofSyncRef = useRef(false);
   useEffect(() => {
     if (!user || user.role === 'tecnico') return;
@@ -351,6 +357,90 @@ export default function App() {
     }
     void sincronizarShof();
     const timer = setInterval(() => void sincronizarShof(), 60000);
+    return () => { vivo = false; clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+
+  // Importação automática UniTV (30/12/2026): o mesmo programinha
+  // vigia a pasta Downloads; quando a exportação do painel cai lá, o
+  // PDV importa sozinho (dono/atendente no PC do programinha, de
+  // minuto em minuto, só com arquivo/hash novo). Mescla sem duplicar
+  // e sem apagar quem sumiu da exportação; vencimento maior que o do
+  // PDV é renovação só no painel — marca "veio do painel", sem
+  // venda/caixa, e dispara a confirmação de WhatsApp uma vez por
+  // vencimento (chave estável assinante+vencimento). Técnico não
+  // importa. Programinha fora do ar ou sem arquivo novo: silêncio.
+  const unitvSyncRef = useRef(false);
+  const unitvAssinaturaRef = useRef('');
+  useEffect(() => {
+    if (!user || user.role === 'tecnico') return;
+    let vivo = true;
+    async function sincronizarUnitv() {
+      const cfg = loadWhatsappConfig();
+      if (!cfg.ativo || !cfg.chave || unitvSyncRef.current) return;
+      unitvSyncRef.current = true;
+      try {
+        const status = await unitvStatus(cfg);
+        if (!vivo || unitvPendente(status) === false) return;
+        const resposta = await unitvPacote(cfg);
+        if (!vivo || !resposta) return;
+        const assinatura = unitvAssinaturaPacote(resposta);
+        // Sem pendente/hash do programinha, a assinatura evita
+        // reimportar o mesmo arquivo a cada minuto nesta sessão.
+        if (unitvPendente(status) === null && assinatura === unitvAssinaturaRef.current) return;
+        const atual = dbRef.current;
+        const resultado = mergeUnitvAutoImport(atual, resposta.pacote.records, {
+          nowISO: new Date().toISOString(),
+          uid,
+        });
+        if (!deepEqual(atual.subscriptions, resultado.subscriptions)) {
+          update((d) => { d.subscriptions = resultado.subscriptions; });
+        }
+        // Confirmação das renovações só-painel (sem usuário/senha, pelo
+        // enviador oficial, segurada fora do horário comercial). Falha
+        // fica registrada neste aparelho e não desfaz a importação.
+        if (resultado.renovadosDoPainel.length) {
+          const confirmacoes = await confirmarRenovacoesDoPainel(
+            cfg,
+            resultado.renovadosDoPainel,
+            { oficialId: dbRef.current.settings.whatsappEnviadorId },
+          );
+          for (const c of confirmacoes) {
+            registrarAvisoRenovacao({
+              idempotencyKey: c.idempotencyKey,
+              username: c.renovado.username,
+              nome: c.renovado.name,
+              telefone: c.renovado.phone,
+              vencimento: c.renovado.vencimento,
+              estado: c.estado,
+              motivo: c.motivo,
+              origem: 'painel',
+              quando: new Date().toISOString(),
+            });
+          }
+        }
+        await unitvAck(cfg, {
+          hashArquivo: resposta.hashArquivo,
+          arquivo: resposta.arquivo || resposta.pacote.arquivo,
+          resumo: {
+            novos: resultado.novos,
+            atualizados: resultado.atualizados,
+            total: resultado.total,
+            renovadosDoPainel: resultado.renovadosDoPainel.length,
+          },
+        });
+        unitvAssinaturaRef.current = assinatura;
+      } catch {
+        // Programinha desligado/fora do ar ou ainda sem a rota UniTV:
+        // silêncio, tenta no próximo ciclo. Se a mescla entrou mas o
+        // ack falhou, reimportar o mesmo arquivo não duplica nada nem
+        // regride vencimento (e a confirmação tem chave estável).
+      } finally {
+        unitvSyncRef.current = false;
+      }
+    }
+    void sincronizarUnitv();
+    const timer = setInterval(() => void sincronizarUnitv(), 60000);
     return () => { vivo = false; clearInterval(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);

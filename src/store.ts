@@ -264,6 +264,9 @@ export function normalizeDB(parsed: unknown): DB {
       ...(typeof s.lastRenewedAt === 'string' && s.lastRenewedAt
         ? { lastRenewedAt: s.lastRenewedAt }
         : {}),
+      ...(s.lastRenewalSource === 'pdv' || s.lastRenewalSource === 'painel'
+        ? { lastRenewalSource: s.lastRenewalSource }
+        : {}),
     }));
   // Vendas de aparelhos (30/12/2026): backup/local antigo não tem o
   // campo — carrega vazio. Registro sem id não entra; o resto ganha os

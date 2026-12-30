@@ -14,6 +14,7 @@ import { mergeShofImport, parseShofPacote, type ShofPacote } from '../shoficina'
 import {
   shofSyncResolverConflito, shofSyncStatus, type ShofSyncStatus,
 } from '../shoficinaSync';
+import { unitvStatus, type UnitvStatus } from '../unitvSync';
 import {
   listPrinters, loadPrintAuto, printTestPage, savePrintAuto,
   type InstalledPrinter, type PrinterKind,
@@ -63,17 +64,20 @@ export default function Notifications({
   const [resetting, setResetting] = useState(false);
   // Importação do SHOficina (só Dono): pacote escolhido + prévia.
   const [shofPacote, setShofPacote] = useState<ShofPacote | null>(null);
-  const [shofZerarSuspeito, setShofZerarSuspeito] = useState(true);
   const [shofImportando, setShofImportando] = useState(false);
   const shofPreview = useMemo(
-    () => (shofPacote ? mergeShofImport(db, shofPacote, { zerarEstoqueSuspeito: shofZerarSuspeito }) : null),
-    [db, shofPacote, shofZerarSuspeito],
+    () => (shofPacote ? mergeShofImport(db, shofPacote) : null),
+    [db, shofPacote],
   );
   // Sincronização automática do SHOficina (só Dono): estado vindo do
   // programinha local deste PC, com os conflitos para resolver.
   const [shofSync, setShofSync] = useState<ShofSyncStatus | null>(null);
   const [shofSyncErro, setShofSyncErro] = useState('');
   const [shofResolvendo, setShofResolvendo] = useState('');
+  // Importação automática do UniTV (só Dono): estado vindo do mesmo
+  // programinha local — última importação, resumo e erro.
+  const [unitvSync, setUnitvSync] = useState<UnitvStatus | null>(null);
+  const [unitvSyncErro, setUnitvSyncErro] = useState('');
 
   const pending = db.notifications.filter((n) => n.status === 'pendente');
   // WhatsApp automático pelo PC da loja: configuração só deste aparelho.
@@ -302,14 +306,14 @@ export default function Notifications({
     if (!isAdmin || !shofPacote || !shofPreview || shofImportando) return;
     const st = shofPreview.stats;
     const ok = await confirmPopup(
-      `Importar do SHOficina? Entram ${st.clientesNovos} cliente(s) novo(s), ${st.produtosNovos} produto(s) novo(s) e ${st.osNovas} OS de 2025 em diante como histórico (sem mexer no caixa). Um backup do PDV atual baixa antes de gravar. Reimportar depois não duplica.`,
+      `Importar do SHOficina? Entram só clientes e OS de 01/01/2026 em diante: ${st.clientesNovos} cliente(s) novo(s) e ${st.osNovas} OS como histórico (sem vendas, sem estoque/produtos e sem mexer no caixa). Um backup do PDV atual baixa antes de gravar. Reimportar depois não duplica.`,
       'Importar do SHOficina',
     );
     if (!ok) return;
     setShofImportando(true);
     try {
       exportBackup();
-      const result = mergeShofImport(db, shofPacote, { zerarEstoqueSuspeito: shofZerarSuspeito });
+      const result = mergeShofImport(db, shofPacote);
       update((d) => {
         d.customers = result.customers;
         d.products = result.products;
@@ -317,7 +321,7 @@ export default function Notifications({
       });
       setShofPacote(null);
       await alertPopup(
-        `Importação gravada neste aparelho: ${result.stats.clientesNovos} cliente(s), ${result.stats.produtosNovos} produto(s) e ${result.stats.osNovas} OS. AGUARDE o selo da nuvem voltar para \"sincronizado\" antes de fechar esta aba — enquanto ele mostrar \"enviando\", os dados ainda estão subindo. Depois confira uma OS recente na tela de Ordens de Serviço.`,
+        `Importação gravada neste aparelho: ${result.stats.clientesNovos} cliente(s) e ${result.stats.osNovas} OS de 2026 em diante. AGUARDE o selo da nuvem voltar para \"sincronizado\" antes de fechar esta aba — enquanto ele mostrar \"enviando\", os dados ainda estão subindo. Depois confira uma OS recente na tela de Ordens de Serviço.`,
       );
     } finally {
       setShofImportando(false);
@@ -328,13 +332,28 @@ export default function Notifications({
 
   async function carregarShofSync() {
     const cfg = loadWhatsappConfig();
-    if (!cfg.ativo || !cfg.chave) { setShofSync(null); setShofSyncErro(''); return; }
+    if (!cfg.ativo || !cfg.chave) {
+      setShofSync(null); setShofSyncErro('');
+      setUnitvSync(null); setUnitvSyncErro('');
+      return;
+    }
     try {
       setShofSync(await shofSyncStatus(cfg));
       setShofSyncErro('');
     } catch {
       setShofSync(null);
       setShofSyncErro('Não achei o programa neste PC. Confira se ele está aberto (janela preta) e se a chave está certa.');
+    }
+    try {
+      setUnitvSync(await unitvStatus(cfg));
+      setUnitvSyncErro('');
+    } catch (e) {
+      setUnitvSync(null);
+      setUnitvSyncErro(
+        e instanceof Error && e.message.includes('importação automática do UniTV')
+          ? e.message
+          : 'Não achei o programa neste PC. Confira se ele está aberto (janela preta) e se a chave está certa.',
+      );
     }
   }
 
@@ -684,9 +703,11 @@ export default function Notifications({
         <div className="panel">
           <h2>Importar do SHOficina</h2>
           <p className="muted">
-            Traz clientes, produtos e as OS de 2025 em diante do sistema antigo, como histórico,
-            sem mexer no caixa. Escolha o pacote de importação, confira a prévia e só então grave.
-            Reimportar o mesmo pacote atualiza sem duplicar.
+            Traz só clientes e OS de 01/01/2026 em diante do sistema antigo, como histórico,
+            sem vendas, sem estoque/produtos e sem mexer no caixa. Cliente antigo só entra se
+            tiver OS de 2026 em diante no pacote; cliente novo entra mesmo sem OS. Escolha o
+            pacote de importação, confira a prévia e só então grave. Reimportar o mesmo pacote
+            atualiza sem duplicar.
           </p>
           <div className="toolbar">
             <label className="btn secondary" style={{ cursor: 'pointer' }}>
@@ -697,25 +718,14 @@ export default function Notifications({
           {shofPacote && shofPreview && (
             <div>
               <p className="small">
-                Prévia do pacote ({shofPacote.origem}): {shofPreview.stats.clientesNovos} cliente(s) novo(s),{' '}
+                Prévia do pacote ({shofPacote.origem}), já no filtro de 2026 em diante:{' '}
+                {shofPreview.stats.clientesNovos} cliente(s) novo(s),{' '}
                 {shofPreview.stats.clientesAtualizados} atualizado(s), {shofPreview.stats.clientesMesclados} duplicado(s) mesclado(s);{' '}
-                {shofPreview.stats.produtosNovos} produto(s) novo(s), {shofPreview.stats.produtosAtualizados} atualizado(s);{' '}
                 {shofPreview.stats.osNovas} OS nova(s), {shofPreview.stats.osAtualizadas} atualizada(s) —{' '}
                 {shofPreview.stats.osAbertasRecentes} aberta(s) recente(s) aguardando autorização e{' '}
                 {shofPreview.stats.osArquivadas} antiga(s) sem saída entrando arquivada(s).
+                Produto/estoque do pacote é ignorado.
               </p>
-              {shofPreview.stats.estoqueSuspeito.length > 0 && (
-                <div>
-                  <p className="small">
-                    Estoque suspeito (não entra como está):{' '}
-                    {shofPreview.stats.estoqueSuspeito.map((x) => `${x.name} (${x.stock} un.)`).join('; ')}.
-                  </p>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <input type="checkbox" checked={shofZerarSuspeito} onChange={(e) => setShofZerarSuspeito(e.target.checked)} />
-                    Zerar o estoque desses itens para conferir na prateleira (recomendado)
-                  </label>
-                </div>
-              )}
               <div className="toolbar" style={{ marginTop: 10 }}>
                 <button className="btn" onClick={() => void importarShof()} disabled={shofImportando}>
                   {shofImportando ? 'Importando…' : 'Baixar backup e importar'}
@@ -733,18 +743,19 @@ export default function Notifications({
           {!shofSyncConfigurado ? (
             <p className="muted">
               Roda no PC da loja, com o programinha ligado (o mesmo do WhatsApp automático):
-              ele vigia os backups do SHOficina e o PDV traz sozinho só o que é novo ou mudou
-              no sistema antigo, sem apagar nem sobrescrever lançamento feito aqui.
+              ele vigia os backups do SHOficina e o PDV traz sozinho só clientes e OS de
+              01/01/2026 em diante que são novos ou mudaram no sistema antigo (sem vendas e
+              sem estoque/produtos), sem apagar nem sobrescrever lançamento feito aqui.
               Neste aparelho o programinha não está configurado — configure o endereço e a
               chave na aba Avisos, no PC da loja.
             </p>
           ) : (
             <div>
               <p className="muted">
-                O programinha deste PC vigia os backups do SHOficina e o PDV traz sozinho só o
-                que é novo ou mudou no sistema antigo, sem apagar nem sobrescrever lançamento
-                feito aqui. OS sincronizada é histórico e não mexe no caixa; estoque de produto
-                que já existe também não é mexido.
+                O programinha deste PC vigia os backups do SHOficina e o PDV traz sozinho só
+                clientes e OS de 01/01/2026 em diante que são novos ou mudaram no sistema
+                antigo, sem apagar nem sobrescrever lançamento feito aqui. Sem vendas e sem
+                estoque/produtos: OS sincronizada é histórico e não mexe no caixa.
               </p>
               {shofSyncErro && <p className="small" style={{ color: 'var(--danger, #b42318)' }}>{shofSyncErro}</p>}
               {shofSync && (
@@ -761,8 +772,6 @@ export default function Notifications({
                     <p className="small" style={{ margin: '8px 0' }}>
                       Na última: {shofSync.ultimoResumo.clientesNovos} cliente(s) novo(s) e{' '}
                       {shofSync.ultimoResumo.clientesAtualizados} atualizado(s);{' '}
-                      {shofSync.ultimoResumo.produtosNovos} produto(s) novo(s) e{' '}
-                      {shofSync.ultimoResumo.produtosAtualizados} atualizado(s);{' '}
                       {shofSync.ultimoResumo.osNovas} OS nova(s) e{' '}
                       {shofSync.ultimoResumo.osAtualizadas} atualizada(s);{' '}
                       {shofSync.ultimoResumo.conflitos} conflito(s).
@@ -805,6 +814,65 @@ export default function Notifications({
                         </div>
                       ))}
                     </div>
+                  )}
+                </div>
+              )}
+              <div className="toolbar" style={{ marginTop: 10 }}>
+                <button className="btn secondary" onClick={() => void carregarShofSync()}>
+                  Atualizar estado
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'loja' && isAdmin && (
+        <div className="panel">
+          <h2>Importação automática do UniTV</h2>
+          {!shofSyncConfigurado ? (
+            <p className="muted">
+              Roda no PC da loja, com o programinha ligado (o mesmo do WhatsApp automático):
+              ele vigia a pasta Downloads e, quando a exportação do painel UniTV cai lá, o PDV
+              importa sozinho os assinantes — sem duplicar, sem apagar quem sumiu da exportação
+              e sem senha. Neste aparelho o programinha não está configurado — configure o
+              endereço e a chave na aba Avisos, no PC da loja.
+            </p>
+          ) : (
+            <div>
+              <p className="muted">
+                O programinha deste PC vigia a pasta Downloads: exportou a lista de contas do
+                painel e o arquivo caiu em Downloads, o PDV importa sozinho em até um minuto.
+                Assinante novo entra, quem já existe atualiza nome/telefone/vencimento e ninguém
+                é apagado. Se o vencimento vier maior que o do PDV (renovaram só no painel),
+                marca renovado com origem “veio do painel”, sem lançar venda/caixa, e manda a
+                confirmação no WhatsApp uma vez por vencimento. Senha nunca é importada e
+                assinante UniTV não mistura com cliente da assistência.
+              </p>
+              {unitvSyncErro && <p className="small" style={{ color: 'var(--danger, #b42318)' }}>{unitvSyncErro}</p>}
+              {unitvSync && (
+                <div>
+                  <p className="small" style={{ margin: '8px 0' }}>
+                    {unitvSync.pasta ? <>Pasta vigiada: <strong>{unitvSync.pasta}</strong></> : 'Pasta vigiada: Downloads'}
+                    {unitvSync.arquivo ? <> • último arquivo: <strong>{unitvSync.arquivo}</strong></> : ' • nenhum arquivo lido ainda'}
+                    <br />
+                    Última importação: {unitvSync.ultimaImportacaoEm ? fmtDateTime(unitvSync.ultimaImportacaoEm) : 'nenhuma ainda'}
+                    {unitvSync.pendente ? ' • há arquivo novo aguardando a próxima importação' : ''}
+                  </p>
+                  {unitvSync.ultimoResumo && (
+                    <p className="small" style={{ margin: '8px 0' }}>
+                      Na última: {unitvSync.ultimoResumo.novos} assinante(s) novo(s),{' '}
+                      {unitvSync.ultimoResumo.atualizados} atualizado(s) de{' '}
+                      {unitvSync.ultimoResumo.total} no arquivo
+                      {unitvSync.ultimoResumo.renovadosDoPainel > 0
+                        ? `; ${unitvSync.ultimoResumo.renovadosDoPainel} renovação(ões) detectada(s) vinda(s) do painel (sem venda/caixa)`
+                        : ''}.
+                    </p>
+                  )}
+                  {unitvSync.erro && (
+                    <p className="small" style={{ color: 'var(--danger, #b42318)' }}>
+                      O programa avisou um problema: {unitvSync.erro}
+                    </p>
                   )}
                 </div>
               )}

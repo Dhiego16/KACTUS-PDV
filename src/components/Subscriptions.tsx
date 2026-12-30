@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DB, Sale, Subscription, SubscriptionPlan, User } from '../types';
 import { brl, fmtDate, todayISO, uid, whatsappLink } from '../store';
 import {
@@ -21,6 +21,12 @@ import { readSpreadsheetRows } from '../xlsxRows';
 import { applyImportedUnitvCleanup, planImportedUnitvCleanup } from '../customerSearch';
 import { reserveSaleNumber, DataEpochChangedError } from '../cloud';
 import { alertPopup, confirmPopup } from '../popupQueue';
+import { loadWhatsappConfig } from '../whatsappLocal';
+import {
+  enviarConfirmacaoRenovacao, loadRegistrosAvisoRenovacao, registrarAvisoRenovacao,
+  rotuloEstadoConfirmacao, unitvStatus,
+  type RegistroAvisoRenovacao, type UnitvAvisoRenovacao,
+} from '../unitvSync';
 
 type Filter = 'todos' | 'vencendo' | 'vencidos';
 
@@ -62,6 +68,86 @@ export default function Subscriptions({
   // WhatsApp: mensagem editável, abertura manual (nunca envio automático).
   const [calling, setCalling] = useState<Subscription | null>(null);
   const [callMessage, setCallMessage] = useState('');
+
+  // Confirmações de renovação no WhatsApp (30/12/2026): registro deste
+  // aparelho (vale mesmo com programinha fechado) + últimos avisos do
+  // programinha, quando ele responde neste PC.
+  const [avisosLocais, setAvisosLocais] = useState<RegistroAvisoRenovacao[]>(
+    () => loadRegistrosAvisoRenovacao(),
+  );
+  const [avisosGateway, setAvisosGateway] = useState<UnitvAvisoRenovacao[]>([]);
+  const [reenviando, setReenviando] = useState('');
+
+  useEffect(() => {
+    let vivo = true;
+    async function carregarAvisos() {
+      const cfg = loadWhatsappConfig();
+      if (!cfg.ativo || !cfg.chave) return;
+      try {
+        const status = await unitvStatus(cfg);
+        if (vivo) setAvisosGateway(status.avisos);
+      } catch { /* programinha fechado/antigo: fica o registro local */ }
+    }
+    void carregarAvisos();
+    const timer = setInterval(() => void carregarAvisos(), 60000);
+    return () => { vivo = false; clearInterval(timer); };
+  }, []);
+
+  // Lista única para a tela: o programinha manda no estado quando ele
+  // conhece o aviso; o registro local cobre a falha sem programinha.
+  const avisosRenovacao = useMemo(() => {
+    const porChave = new Map<string, {
+      idempotencyKey: string; nome: string; vencimento: string;
+      estado: string; motivo?: string; origem?: 'pdv' | 'painel';
+      quando?: string; local?: RegistroAvisoRenovacao;
+    }>();
+    for (const r of avisosLocais) {
+      porChave.set(r.idempotencyKey, { ...r, local: r });
+    }
+    for (const a of avisosGateway) {
+      const atual = porChave.get(a.idempotencyKey);
+      porChave.set(a.idempotencyKey, {
+        idempotencyKey: a.idempotencyKey,
+        nome: a.nome || atual?.nome || '',
+        vencimento: a.vencimento || atual?.vencimento || '',
+        estado: a.estado,
+        motivo: a.motivo || atual?.motivo,
+        origem: atual?.origem,
+        quando: a.quando || atual?.quando,
+        local: atual?.local,
+      });
+    }
+    return [...porChave.values()]
+      .sort((a, b) => (b.quando || '').localeCompare(a.quando || ''))
+      .slice(0, 8);
+  }, [avisosLocais, avisosGateway]);
+
+  async function reenviarConfirmacao(registro: RegistroAvisoRenovacao) {
+    if (reenviando) return;
+    setReenviando(registro.idempotencyKey);
+    try {
+      // Mesma chave de sempre: se a confirmação já tiver ido, o
+      // programinha reconhece e não manda de novo.
+      const resultado = await enviarConfirmacaoRenovacao(
+        loadWhatsappConfig(),
+        {
+          username: registro.username,
+          nome: registro.nome,
+          telefone: registro.telefone,
+          vencimento: registro.vencimento,
+        },
+        { oficialId: db.settings.whatsappEnviadorId },
+      );
+      setAvisosLocais(registrarAvisoRenovacao({
+        ...registro,
+        estado: resultado.estado,
+        motivo: resultado.motivo,
+        quando: new Date().toISOString(),
+      }));
+    } finally {
+      setReenviando('');
+    }
+  }
 
   const summary = subscriptionSummary(db.subscriptions, today);
   const legacyCustomerOf = (s: Subscription) =>
@@ -219,11 +305,42 @@ export default function Subscriptions({
       if (s) {
         s.expiresAt = newExpiry;
         s.lastRenewedAt = new Date().toISOString();
+        s.lastRenewalSource = 'pdv';
       }
     });
+    // Confirmação automática no WhatsApp da loja (sem usuário/senha,
+    // pelo enviador oficial, segurada fora de seg–sáb 8h–19h). A chave
+    // assinante+vencimento é estável: clique duplo ou a importação
+    // detectando a mesma renovação não duplicam a mensagem. O botão
+    // fica travado até a resposta; falha não desfaz a renovação.
+    const confirmacao = await enviarConfirmacaoRenovacao(
+      loadWhatsappConfig(),
+      {
+        username: renewing.username,
+        nome: nameOf(renewing),
+        telefone: phoneOf(renewing),
+        vencimento: newExpiry,
+      },
+      { oficialId: db.settings.whatsappEnviadorId },
+    );
+    setAvisosLocais(registrarAvisoRenovacao({
+      idempotencyKey: confirmacao.idempotencyKey,
+      username: renewing.username,
+      nome: nameOf(renewing),
+      telefone: phoneOf(renewing),
+      vencimento: newExpiry,
+      estado: confirmacao.estado,
+      motivo: confirmacao.motivo,
+      origem: 'pdv',
+      quando: new Date().toISOString(),
+    }));
     setRenewBusy(false);
     setRenewing(null);
-    await alertPopup(`Renovado! Venda #${number} de ${brl(sale.total)} (${payment}) e novo vencimento em ${fmtDate(newExpiry)}. Não esqueça de ativar no painel.`);
+    await alertPopup(
+      `Renovado! Venda #${number} de ${brl(sale.total)} (${payment}) e novo vencimento em ${fmtDate(newExpiry)}. ` +
+      `WhatsApp: ${rotuloEstadoConfirmacao(confirmacao.estado)}${confirmacao.motivo ? ` — ${confirmacao.motivo}` : ''} ` +
+      'Lembrete: renovar aqui só atualiza o controle/caixa do PDV — não renova no painel UniTV. Ative lá também.',
+    );
   }
 
   function openWhatsapp(s: Subscription) {
@@ -328,6 +445,13 @@ export default function Subscriptions({
         <button className="btn" onClick={openNew}>+ Nova</button>
       </div>
 
+      <div className="notice" style={{ marginBottom: 12 }}>
+        <strong>Renovar aqui só atualiza o controle/caixa do PDV — não renova no painel UniTV.</strong>{' '}
+        Depois de renovar aqui, ative também no painel. A confirmação de WhatsApp para o
+        assinante (novo vencimento, sem usuário/senha) sai sozinha pelo programinha do PC
+        da loja, seg–sáb das 8h às 19h; fora disso fica segurada.
+      </div>
+
       <div className="cards subs-cards">
         <div className="card">
           <div className="label">Ativos</div>
@@ -393,6 +517,42 @@ export default function Subscriptions({
         </span>
       </div>
 
+      {avisosRenovacao.length > 0 && (
+        <div className="panel">
+          <strong>Confirmações de renovação no WhatsApp</strong>
+          <p className="muted small" style={{ margin: '6px 0 10px' }}>
+            Uma por renovação (assinante + novo vencimento), sem usuário/senha. Falha fica
+            registrada aqui e dá para tentar de novo sem duplicar a mensagem.
+          </p>
+          {avisosRenovacao.map((a) => (
+            <div
+              key={a.idempotencyKey}
+              style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '8px 0', borderTop: '1px solid var(--line)' }}
+            >
+              <span>
+                <strong>{a.nome || 'Assinante'}</strong>
+                {a.vencimento ? ` · vencimento ${fmtDate(a.vencimento)}` : ''}
+                {a.origem === 'painel' ? ' · renovação veio do painel' : a.origem === 'pdv' ? ' · renovada no PDV' : ''}
+                <br />
+                <span className="muted small">
+                  {rotuloEstadoConfirmacao(a.estado)}
+                  {a.motivo ? ` — ${a.motivo}` : ''}
+                </span>
+              </span>
+              {a.estado === 'falha' && a.local && (
+                <button
+                  className="btn secondary"
+                  disabled={reenviando !== ''}
+                  onClick={() => void reenviarConfirmacao(a.local as RegistroAvisoRenovacao)}
+                >
+                  {reenviando === a.idempotencyKey ? 'Tentando…' : 'Tentar de novo'}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="toolbar">
         {([
           ['todos', 'Todos'],
@@ -435,7 +595,12 @@ export default function Subscriptions({
                     </td>
                     <td data-label="Plano">{PLAN_LABELS[s.plan]}</td>
                     <td data-label="Valor" className="num">{brl(s.price)}</td>
-                    <td data-label="Vencimento">{fmtDate(s.expiresAt)}</td>
+                    <td data-label="Vencimento">
+                      {fmtDate(s.expiresAt)}
+                      {s.lastRenewalSource === 'painel' && (
+                        <><br /><span className="muted small">renovado pelo painel{s.lastRenewedAt ? ` · detectado em ${fmtDate(s.lastRenewedAt.slice(0, 10))}` : ''}</span></>
+                      )}
+                    </td>
                     <td data-label="Usuário">{s.username}</td>
                     <td data-label="Status"><span className={`pill ${PILL[st.state]}`}>{st.label}</span></td>
                     <td data-label="">
@@ -532,11 +697,15 @@ export default function Subscriptions({
                 {received > 0 && <p className="small">Troco: <strong>{brl(Math.max(0, received - renewing.price))}</strong></p>}
               </div>
             )}
-            <p className="muted small">Confirmar gera a venda no caixa e empurra o vencimento. A ativação no painel continua manual.</p>
+            <p className="muted small">
+              Confirmar gera a venda no caixa, empurra o vencimento e manda a confirmação
+              no WhatsApp do assinante (sem usuário/senha).{' '}
+              <strong>Renovar aqui só atualiza o controle/caixa do PDV — não renova no painel UniTV.</strong>
+            </p>
             <div className="actions">
               <button type="button" className="btn ghost" onClick={() => setRenewing(null)} disabled={renewBusy}>Cancelar</button>
               <button type="button" className="btn success" onClick={() => void confirmRenew()} disabled={renewBusy}>
-                {renewBusy ? 'Renovando…' : 'Renovar e gerar venda'}
+                {renewBusy ? 'Renovando e avisando…' : 'Renovar e gerar venda'}
               </button>
             </div>
           </div>

@@ -1,9 +1,14 @@
-// Importação do SHOficina (29/12/2026): clientes, produtos e OS de
-// 2025 em diante, a partir do pacote JSON gerado do backup Dados.MDB.
-// Lógica pura e idempotente: a chave é o id legado (legacyId), então
-// reimportar o mesmo pacote atualiza sem duplicar. OS importada é
-// histórico — nunca gera venda nem mexe no caixa. Senha, financeiro e
-// log do programa antigo não entram no pacote.
+// Importação do SHOficina (29/12/2026, filtro corrigido pelo Dhiego
+// em 30/12/2026): SÓ clientes e OS de 01/01/2026 em diante — SEM
+// vendas e SEM estoque/produtos. Cliente entra se foi cadastrado em
+// 2026 em diante (cliente novo sem OS não se perde) ou se está ligado
+// a uma OS de 2026 em diante do pacote; OS entra se a entrada é de
+// 01/01/2026 em diante. O filtro é aplicado aqui de novo (defesa em
+// profundidade): mesmo que o pacote venha com produto ou registro
+// antigo, ele é ignorado. Lógica pura e idempotente: a chave é o id
+// legado (legacyId), então reimportar o mesmo pacote atualiza sem
+// duplicar. OS importada é histórico — nunca gera venda nem mexe no
+// caixa. Senha, financeiro e log do programa antigo não entram.
 // Testável em Node (tests/shoficina.mjs).
 import type { Customer, DB, OrderPart, OrderStatus, Product, ServiceOrder } from './types';
 import { formatCpfCnpj, todayISO } from './store';
@@ -58,12 +63,56 @@ export interface ShofPacote {
   ordens: ShofOrdem[];
 }
 
-/** Valida o arquivo escolhido pelo Dono. Devolve null se não for o pacote. */
+/** Valida o arquivo escolhido pelo Dono. Devolve null se não for o pacote.
+ * Produtos não fazem mais parte do filtro (30/12/2026): o pacote novo
+ * pode nem trazer a lista — e, se trouxer, ela é ignorada na mescla. */
 export function parseShofPacote(parsed: unknown): ShofPacote | null {
   const p = parsed as Partial<ShofPacote> | null;
   if (!p || p.formato !== 'kactus-pdv-shoficina-v1') return null;
-  if (!Array.isArray(p.clientes) || !Array.isArray(p.produtos) || !Array.isArray(p.ordens)) return null;
-  return p as ShofPacote;
+  if (!Array.isArray(p.clientes) || !Array.isArray(p.ordens)) return null;
+  return { ...p, produtos: Array.isArray(p.produtos) ? p.produtos : [] } as ShofPacote;
+}
+
+/** Corte do filtro do Dhiego (30/12/2026): só 01/01/2026 em diante. */
+export const SHOF_CORTE = '2026-01-01';
+
+/** Dia "YYYY-MM-DD" de uma data do pacote (ISO com ou sem hora, ou
+ * DD/MM/AAAA). '' quando não dá para ler — sem data legível, o
+ * registro não prova ser de 2026 em diante e fica fora do filtro. */
+function diaDoPacote(v: string | undefined): string {
+  const s = (v || '').trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  const [ano, mes, dia] = iso
+    ? [iso[1], iso[2], iso[3]]
+    : br
+      ? [br[3], br[2], br[1]]
+      : ['', '', ''];
+  if (!ano || Number(mes) < 1 || Number(mes) > 12 || Number(dia) < 1 || Number(dia) > 31) return '';
+  return `${ano}-${mes}-${dia}`;
+}
+
+/**
+ * Filtro 2026 aplicado ao pacote (defesa em profundidade, vale para a
+ * importação manual e para a sincronização automática):
+ *   • OS só com entrada >= 01/01/2026;
+ *   • cliente só se cadastrado >= 01/01/2026 ou ligado a uma OS que
+ *     passou no filtro (cliente antigo com OS nova entra; cliente novo
+ *     sem OS também entra);
+ *   • produtos nem são olhados aqui — quem mescla os ignora sempre.
+ */
+export function filtrarPacoteShof(pacote: ShofPacote): {
+  clientes: ShofCliente[];
+  ordens: ShofOrdem[];
+} {
+  const ordens = (pacote.ordens || []).filter(
+    (o) => diaDoPacote(o.entrada) >= SHOF_CORTE,
+  );
+  const clientesDasOrdens = new Set(ordens.map((o) => o.legacyCustomerId));
+  const clientes = (pacote.clientes || []).filter(
+    (c) => diaDoPacote(c.createdAt) >= SHOF_CORTE || clientesDasOrdens.has(c.legacyId),
+  );
+  return { clientes, ordens };
 }
 
 /** Telefone canônico para casar cadastro: só dígitos, sem 55, e sem o
@@ -83,16 +132,12 @@ function cpfCanon(cpf: string): string {
 const normName = (n: string) =>
   (n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
 
-/** Estoque que não entra como está: gigante (provável item genérico
- * fictício) ou negativo. A prévia mostra e o Dono decide zerar. */
-export function stockSuspeito(stock: number): boolean {
-  return stock < 0 || stock >= 1000;
-}
-
 export interface ShofStats {
   clientesNovos: number;
   clientesAtualizados: number;
   clientesMesclados: number;
+  /** Sempre 0 desde o filtro de 30/12/2026 (produto ignorado);
+   * mantidos para o resumo/ack não mudar de formato. */
   produtosNovos: number;
   produtosAtualizados: number;
   estoqueSuspeito: { name: string; stock: number }[];
@@ -153,25 +198,7 @@ function buildShofCustomer(rec: ShofCliente, nowISO: string): Customer {
     name: rec.name.trim(),
     phone: rec.phone || '',
     cpf: cpf ? formatCpfCnpj(cpf) : '',
-    createdAt: rec.createdAt ? noon(rec.createdAt) : nowISO,
-    legacyId: rec.legacyId,
-  };
-}
-
-function buildShofProduct(rec: ShofProduto, zerarEstoqueSuspeito: boolean): Product {
-  const grupo = normName(rec.group);
-  const suspeito = stockSuspeito(rec.stock);
-  return {
-    id: `sh-produto-${rec.legacyId}`,
-    name: rec.name.trim(),
-    category: /acessor|capinha|pelicula|carregador|fone|cabo/.test(grupo + ' ' + normName(rec.name))
-      ? 'acessorio'
-      : 'peca',
-    cost: Math.max(0, rec.cost || 0),
-    price: Math.max(0, rec.price || 0),
-    stock: suspeito && zerarEstoqueSuspeito ? 0 : Math.max(0, Math.floor(rec.stock || 0)),
-    minStock: Math.max(0, Math.floor(rec.minStock || 0)),
-    barcode: rec.barcode || '',
+    createdAt: diaDoPacote(rec.createdAt) ? noon(diaDoPacote(rec.createdAt)) : nowISO,
     legacyId: rec.legacyId,
   };
 }
@@ -232,8 +259,8 @@ function buildShofOrder(
     paid: status === 'Entregue',
     paymentMethod: '',
     internalNotes: notes,
-    createdAt: noon(rec.entrada) || nowISO,
-    deliveredAt: status === 'Entregue' && rec.saida ? noon(rec.saida) : '',
+    createdAt: noon(diaDoPacote(rec.entrada)) || nowISO,
+    deliveredAt: status === 'Entregue' && diaDoPacote(rec.saida) ? noon(diaDoPacote(rec.saida)) : '',
     legacyId: rec.legacyId,
     legacyNumber,
   };
@@ -248,8 +275,11 @@ function buildShofOrder(
 export function mergeShofImport(
   db: Pick<DB, 'customers' | 'products' | 'orders'>,
   pacote: ShofPacote,
-  opts: { zerarEstoqueSuspeito: boolean; today?: string; nowISO?: string },
+  // zerarEstoqueSuspeito ficou só por compatibilidade: produto/estoque
+  // não entra mais (filtro de 30/12/2026), a opção não faz nada.
+  opts: { zerarEstoqueSuspeito?: boolean; today?: string; nowISO?: string } = {},
 ): ShofResult {
+  const filtrado = filtrarPacoteShof(pacote);
   const today = opts.today || todayISO();
   const nowISO = opts.nowISO || new Date().toISOString();
   const stats: ShofStats = {
@@ -273,7 +303,8 @@ export function mergeShofImport(
   customers.forEach(indexCustomer);
 
   const customerIdByLegacy = new Map<string, string>();
-  for (const rec of pacote.clientes) {
+  for (const c of customers) if (c.legacyId) customerIdByLegacy.set(c.legacyId, c.id);
+  for (const rec of filtrado.clientes) {
     if (!rec.name?.trim()) continue;
     const ph = phoneCanon(rec.phone);
     const cpf = cpfCanon(rec.cpf);
@@ -300,52 +331,20 @@ export function mergeShofImport(
     }
   }
 
-  // ── Produtos ──────────────────────────────────────────────────────
+  // ── Produtos: ignorados sempre (filtro de 30/12/2026) ────────────
+  // Estoque/produto do SHOficina não entra nem atualiza o do PDV. A
+  // lista volta como está; o mapa legacyId → id só serve para a peça
+  // da OS ligar num produto que já existe no PDV (de importação antiga).
   const products = db.products.map((p) => ({ ...p }));
-  const prodByLegacy = new Map<string, Product>();
-  const prodByBarcode = new Map<string, Product>();
-  const prodByName = new Map<string, Product>();
-  for (const p of products) {
-    if (p.legacyId) prodByLegacy.set(p.legacyId, p);
-    if (p.barcode) prodByBarcode.set(p.barcode, p);
-    if (!prodByName.has(normName(p.name))) prodByName.set(normName(p.name), p);
-  }
   const productIdByLegacy = new Map<string, string>();
-  for (const rec of pacote.produtos) {
-    if (!rec.name?.trim()) continue;
-    const suspeito = stockSuspeito(rec.stock);
-    if (suspeito) stats.estoqueSuspeito.push({ name: rec.name, stock: rec.stock });
-    const existing =
-      prodByLegacy.get(rec.legacyId) ||
-      (rec.barcode ? prodByBarcode.get(rec.barcode) : undefined) ||
-      prodByName.get(normName(rec.name));
-    if (existing) {
-      // Produto que já existe: atualiza cadastro/preço, mas NÃO mexe no
-      // estoque — venda feita no PDV novo não pode ser desfeita por
-      // reimportação.
-      let changed = false;
-      if (!existing.legacyId) { existing.legacyId = rec.legacyId; changed = true; }
-      if (rec.price > 0 && existing.price !== rec.price) { existing.price = rec.price; changed = true; }
-      if (rec.cost > 0 && existing.cost !== rec.cost) { existing.cost = rec.cost; changed = true; }
-      if (!existing.barcode && rec.barcode) { existing.barcode = rec.barcode; changed = true; }
-      prodByLegacy.set(rec.legacyId, existing);
-      productIdByLegacy.set(rec.legacyId, existing.id);
-      if (changed) stats.produtosAtualizados += 1;
-    } else {
-      const p = buildShofProduct(rec, opts.zerarEstoqueSuspeito);
-      products.push(p);
-      prodByLegacy.set(rec.legacyId, p);
-      productIdByLegacy.set(rec.legacyId, p.id);
-      stats.produtosNovos += 1;
-    }
-  }
+  for (const p of products) if (p.legacyId) productIdByLegacy.set(p.legacyId, p.id);
 
-  // ── OS de 2025 em diante (histórico, sem caixa) ───────────────────
+  // ── OS de 2026 em diante (histórico, sem caixa) ───────────────────
   const orders = db.orders.map((o) => ({ ...o, parts: o.parts.map((x) => ({ ...x })) }));
   const orderByLegacy = new Map<string, ServiceOrder>();
   for (const o of orders) if (o.legacyId) orderByLegacy.set(o.legacyId, o);
 
-  for (const rec of pacote.ordens) {
+  for (const rec of filtrado.ordens) {
     const customerId = customerIdByLegacy.get(rec.legacyCustomerId) || '';
     const { built, status, arquivada } = buildShofOrder(rec, customerId, productIdByLegacy, today, nowISO);
     if (status === 'Aguard. aprovação') stats.osAbertasRecentes += 1;
@@ -378,7 +377,9 @@ export function mergeShofImport(
 //   • alterado nos dois lados: o PDV ganha e o conflito fica
 //     registrado para o Dono resolver na tela;
 //   • OS sincronizada é histórico, nunca gera venda/caixa;
-//   • estoque de produto existente nunca é mexido.
+//   • filtro 2026 vale aqui também (filtrarPacoteShof): produto do
+//     pacote é ignorado sempre e registro antigo não entra nem gera
+//     conflito — o baseline antigo dele fica guardado, intocado.
 // A decisão usa um baseline por registro (guardado no programinha):
 // hash do registro como veio do SHOficina (shof) e hash dos campos
 // derivados-do-SHOficina como ficaram no PDV (pdv) na última
@@ -386,8 +387,9 @@ export function mergeShofImport(
 // dá para saber quem mexeu: ninguém, só o SHOficina (aplica), só o
 // PDV (preserva) ou os dois (conflito).
 
-/** Baseline por registro: chave `cliente:<legacyId>`, `produto:<legacyId>`
- * ou `os:<legacyId>`. Guardado pelo programinha local, nunca na nuvem. */
+/** Baseline por registro: chave `cliente:<legacyId>` ou `os:<legacyId>`
+ * (chave antiga `produto:<legacyId>` pode existir guardada e é só
+ * preservada). Guardado pelo programinha local, nunca na nuvem. */
 export type ShofSyncEstado = Record<string, { shof: string; pdv: string }>;
 
 export interface ShofConflito {
@@ -461,29 +463,6 @@ function clienteCanonConstruido(rec: ShofCliente, existing?: Customer) {
     phone: pacote.phone || (existing ? phoneCanon(existing.phone) : ''),
     cpf: pacote.cpf || (existing ? cpfCanon(existing.cpf || '') : ''),
   };
-}
-
-function produtoCanonPdv(p: Product) {
-  return {
-    name: normName(p.name), price: p.price, cost: p.cost,
-    barcode: trimStr(p.barcode), minStock: p.minStock,
-  };
-}
-/** Estoque e grupo ficam fora: estoque de existente nunca é mexido
- * (e muda a toda venda no sistema antigo) e grupo só define a
- * categoria na criação. */
-function produtoCanonPacote(rec: ShofProduto) {
-  return {
-    name: normName(rec.name),
-    price: Math.max(0, rec.price || 0),
-    cost: Math.max(0, rec.cost || 0),
-    barcode: trimStr(rec.barcode),
-    minStock: Math.max(0, Math.floor(rec.minStock || 0)),
-  };
-}
-function produtoCanonConstruido(rec: ShofProduto, existing?: Product) {
-  const pacote = produtoCanonPacote(rec);
-  return { ...pacote, barcode: pacote.barcode || (existing ? trimStr(existing.barcode) : '') };
 }
 
 /** Campos da OS derivados do SHOficina. Fora da conta ficam os campos
@@ -579,7 +558,10 @@ export function mergeShofSync(
   const today = opts.today || todayISO();
   const nowISO = opts.nowISO || new Date().toISOString();
   const forcar = opts.forcar || new Set<string>();
-  const zerarEstoqueSuspeito = opts.zerarEstoqueSuspeito ?? true;
+  // Filtro 2026 (defesa em profundidade): produto é ignorado sempre e
+  // cliente/OS antigos não entram, não atualizam e não geram conflito.
+  // opts.zerarEstoqueSuspeito ficou só por compatibilidade.
+  const filtrado = filtrarPacoteShof(pacote);
   const stats: ShofSyncStats = {
     clientesNovos: 0, clientesAtualizados: 0, clientesMesclados: 0,
     produtosNovos: 0, produtosAtualizados: 0, estoqueSuspeito: [],
@@ -620,7 +602,7 @@ export function mergeShofSync(
   const customerIdByLegacy = new Map<string, string>();
   for (const c of customers) if (c.legacyId) customerIdByLegacy.set(c.legacyId, c.id);
 
-  for (const rec of pacote.clientes) {
+  for (const rec of filtrado.clientes) {
     if (!rec.name?.trim()) continue;
     const chave = `cliente:${rec.legacyId}`;
     const ph = phoneCanon(rec.phone);
@@ -683,85 +665,20 @@ export function mergeShofSync(
     if (mudou) stats.clientesAtualizados += 1;
   }
 
-  // ── Produtos ──────────────────────────────────────────────────────
+  // ── Produtos: ignorados sempre (filtro de 30/12/2026) ────────────
+  // A lista volta como está e nenhum baseline de produto é criado ou
+  // mexido (o antigo, se houver, fica guardado no novoEstado). O mapa
+  // legacyId → id só liga a peça da OS num produto que já existe no PDV.
   const products = db.products.map((p) => ({ ...p }));
-  const prodByLegacy = new Map<string, Product>();
-  const prodByBarcode = new Map<string, Product>();
-  const prodByName = new Map<string, Product>();
-  const indexProduct = (p: Product) => {
-    if (p.legacyId) prodByLegacy.set(p.legacyId, p);
-    if (p.barcode && !prodByBarcode.has(p.barcode)) prodByBarcode.set(p.barcode, p);
-    if (!prodByName.has(normName(p.name))) prodByName.set(normName(p.name), p);
-  };
-  products.forEach(indexProduct);
   const productIdByLegacy = new Map<string, string>();
   for (const p of products) if (p.legacyId) productIdByLegacy.set(p.legacyId, p.id);
-
-  for (const rec of pacote.produtos) {
-    if (!rec.name?.trim()) continue;
-    const chave = `produto:${rec.legacyId}`;
-    const existing =
-      prodByLegacy.get(rec.legacyId) ||
-      (rec.barcode ? prodByBarcode.get(rec.barcode) : undefined) ||
-      prodByName.get(normName(rec.name));
-    const shofHash = hashEstavel(produtoCanonPacote(rec));
-    if (!existing && novoEstado[chave] && !forcar.has(chave)) {
-      novoEstado[chave] = { shof: shofHash, pdv: novoEstado[chave].pdv };
-      continue;
-    }
-    if (!existing) {
-      if (stockSuspeito(rec.stock)) stats.estoqueSuspeito.push({ name: rec.name, stock: rec.stock });
-      const p = buildShofProduct(rec, zerarEstoqueSuspeito);
-      products.push(p);
-      indexProduct(p);
-      productIdByLegacy.set(rec.legacyId, p.id);
-      novoEstado[chave] = { shof: shofHash, pdv: hashEstavel(produtoCanonPdv(p)) };
-      stats.produtosNovos += 1;
-      continue;
-    }
-    productIdByLegacy.set(rec.legacyId, existing.id);
-    const pdvHash = hashEstavel(produtoCanonPdv(existing));
-    const builtHash = hashEstavel(produtoCanonConstruido(rec, existing));
-    const baseline = novoEstado[chave];
-    const acao = decidirSync({
-      existe: true,
-      alias: !!existing.legacyId && existing.legacyId !== rec.legacyId,
-      baseline, shofHash, pdvHash, builtHash, forcar: forcar.has(chave),
-    });
-    if (acao === 'alias') {
-      novoEstado[chave] = { shof: shofHash, pdv: builtHash };
-      continue;
-    }
-    if (acao === 'conflito') {
-      registrarConflito({
-        chave, tipo: 'produto', legacyId: rec.legacyId,
-        rotulo: existing.name, detalhe: detalheConflito(!!baseline),
-        shofHash, pdvHash,
-      });
-      continue;
-    }
-    let mudou = false;
-    if (acao === 'aplicar') {
-      // Cadastro/preço atualizam; estoque e categoria nunca são mexidos.
-      existing.name = rec.name.trim();
-      existing.price = Math.max(0, rec.price || 0);
-      existing.cost = Math.max(0, rec.cost || 0);
-      if (rec.barcode?.trim()) existing.barcode = rec.barcode;
-      existing.minStock = Math.max(0, Math.floor(rec.minStock || 0));
-      mudou = pdvHash !== builtHash;
-    }
-    if (!existing.legacyId) { existing.legacyId = rec.legacyId; mudou = true; }
-    indexProduct(existing);
-    novoEstado[chave] = { shof: shofHash, pdv: hashEstavel(produtoCanonPdv(existing)) };
-    if (mudou) stats.produtosAtualizados += 1;
-  }
 
   // ── OS (histórico, sem caixa) ─────────────────────────────────────
   const orders = db.orders.map((o) => ({ ...o, parts: o.parts.map((x) => ({ ...x })) }));
   const orderByLegacy = new Map<string, ServiceOrder>();
   for (const o of orders) if (o.legacyId) orderByLegacy.set(o.legacyId, o);
 
-  for (const rec of pacote.ordens) {
+  for (const rec of filtrado.ordens) {
     const chave = `os:${rec.legacyId}`;
     const customerId = customerIdByLegacy.get(rec.legacyCustomerId) || '';
     const existing = orderByLegacy.get(rec.legacyId);
