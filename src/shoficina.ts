@@ -1,16 +1,14 @@
-// Importação do SHOficina (29/12/2026, filtro corrigido pelo Dhiego
-// em 30/12/2026): SÓ clientes e OS de 01/01/2026 em diante — SEM
-// vendas e SEM estoque/produtos. Cliente entra se foi cadastrado em
-// 2026 em diante (cliente novo sem OS não se perde) ou se está ligado
-// a uma OS de 2026 em diante do pacote; OS entra se a entrada é de
-// 01/01/2026 em diante. O filtro é aplicado aqui de novo (defesa em
-// profundidade): mesmo que o pacote venha com produto ou registro
-// antigo, ele é ignorado. Lógica pura e idempotente: a chave é o id
-// legado (legacyId), então reimportar o mesmo pacote atualiza sem
-// duplicar. OS importada é histórico — nunca gera venda nem mexe no
-// caixa. Senha, financeiro e log do programa antigo não entram.
+// Importação do SHOficina (29/12/2026, filtro do Dhiego em
+// 30/12/2026): clientes, OS e VENDAS DE APARELHO de 01/01/2026 em
+// diante — venda comum e estoque/produtos continuam fora. Cliente
+// entra se foi cadastrado em 2026 em diante ou se está ligado a uma
+// OS/venda de aparelho de 2026 em diante do pacote. O filtro é
+// aplicado aqui de novo (defesa em profundidade). Lógica pura e
+// idempotente: a chave é o id legado (legacyId), reimportar não
+// duplica. OS e aparelho importados são histórico — nunca geram
+// venda nem mexem no caixa. Senha, financeiro e log não entram.
 // Testável em Node (tests/shoficina.mjs).
-import type { Customer, DB, OrderPart, OrderStatus, Product, ServiceOrder } from './types';
+import type { Customer, DB, DeviceSale, OrderPart, OrderStatus, Product, ServiceOrder } from './types';
 import { formatCpfCnpj, todayISO } from './store';
 
 export interface ShofCliente {
@@ -54,6 +52,20 @@ export interface ShofOrdem {
   somaParts: number;
 }
 
+export interface ShofAparelho {
+  /** "<venda>:<item>" do SHOficina. */
+  legacyId: string;
+  legacyVendaId: string;
+  legacyCustomerId: string;
+  /** Dia da venda YYYY-MM-DD. */
+  data: string;
+  descricao: string;
+  /** IMEI de 15 dígitos extraído da observação; '' se não deu. */
+  imei: string;
+  imeiStatus: 'ok' | 'sem' | 'invalido';
+  valor: number;
+}
+
 export interface ShofPacote {
   formato: string;
   geradoEm: string;
@@ -61,6 +73,7 @@ export interface ShofPacote {
   clientes: ShofCliente[];
   produtos: ShofProduto[];
   ordens: ShofOrdem[];
+  aparelhos?: ShofAparelho[];
 }
 
 /** Valida o arquivo escolhido pelo Dono. Devolve null se não for o pacote.
@@ -70,7 +83,7 @@ export function parseShofPacote(parsed: unknown): ShofPacote | null {
   const p = parsed as Partial<ShofPacote> | null;
   if (!p || p.formato !== 'kactus-pdv-shoficina-v1') return null;
   if (!Array.isArray(p.clientes) || !Array.isArray(p.ordens)) return null;
-  return { ...p, produtos: Array.isArray(p.produtos) ? p.produtos : [] } as ShofPacote;
+  return { ...p, produtos: Array.isArray(p.produtos) ? p.produtos : [], aparelhos: Array.isArray(p.aparelhos) ? p.aparelhos : [] } as ShofPacote;
 }
 
 /** Corte do filtro do Dhiego (30/12/2026): só 01/01/2026 em diante. */
@@ -104,15 +117,21 @@ function diaDoPacote(v: string | undefined): string {
 export function filtrarPacoteShof(pacote: ShofPacote): {
   clientes: ShofCliente[];
   ordens: ShofOrdem[];
+  aparelhos: ShofAparelho[];
 } {
   const ordens = (pacote.ordens || []).filter(
     (o) => diaDoPacote(o.entrada) >= SHOF_CORTE,
   );
-  const clientesDasOrdens = new Set(ordens.map((o) => o.legacyCustomerId));
-  const clientes = (pacote.clientes || []).filter(
-    (c) => diaDoPacote(c.createdAt) >= SHOF_CORTE || clientesDasOrdens.has(c.legacyId),
+  const aparelhos = (pacote.aparelhos || [])
+    .filter((a) => diaDoPacote(a.data) >= SHOF_CORTE && a.valor > 0 && a.valor <= 50000)
+    .sort((a, b) => diaDoPacote(a.data).localeCompare(diaDoPacote(b.data)) || a.legacyId.localeCompare(b.legacyId));
+  const clientesLigados = new Set(
+    [...ordens, ...aparelhos].map((o) => o.legacyCustomerId),
   );
-  return { clientes, ordens };
+  const clientes = (pacote.clientes || []).filter(
+    (c) => diaDoPacote(c.createdAt) >= SHOF_CORTE || clientesLigados.has(c.legacyId),
+  );
+  return { clientes, ordens, aparelhos };
 }
 
 /** Telefone canônico para casar cadastro: só dígitos, sem 55, e sem o
@@ -145,12 +164,19 @@ export interface ShofStats {
   osAtualizadas: number;
   osAbertasRecentes: number;
   osArquivadas: number;
+  aparelhosNovos: number;
+  aparelhosAtualizados: number;
+  /** Vendas de aparelho do pacote que ficaram para o Dono conferir
+   * (sem IMEI, IMEI inválido ou IMEI duplicado). */
+  aparelhosConferir: number;
 }
 
 export interface ShofResult {
   customers: Customer[];
   products: Product[];
   orders: ServiceOrder[];
+  deviceSales: DeviceSale[];
+  nextDeviceSaleNumber: number;
   stats: ShofStats;
 }
 
@@ -267,13 +293,115 @@ function buildShofOrder(
   return { built, status, arquivada };
 }
 
+const MARCAS_APARELHO: [RegExp, string][] = [
+  [/^(IPHONE|IP\.?\s?\d+|IP\.?\s?(XR|XS|SE))\b/i, 'Apple'],
+  [/^SAMSUNG\b/i, 'Samsung'],
+  [/^(MOTOROLA|MOTO)\b/i, 'Motorola'],
+  [/^(XIAOMI|XIAOME|REDMI|REDNI|POCO)\b/i, 'Xiaomi'],
+  [/^INFINIX\b/i, 'Infinix'],
+  [/^REALME\b/i, 'Realme'],
+  [/^LG\b/i, 'LG'],
+];
+
+/** Marca/modelo a partir da descrição livre do SHOficina
+ * ("APARELHO CELULAR IPHONE 12 128GB..."). Sem marca reconhecida,
+ * a descrição inteira vai no modelo (nada se perde). */
+export function marcaModeloAparelho(descricao: string): { brand: string; model: string } {
+  const limpa = (descricao || '').trim().replace(/\s+/g, ' ')
+    .replace(/^APARELHO\s+CELULAR\s+/i, '')
+    .replace(/^CELULAR\s+/i, '')
+    .replace(/^APARELHO\s+/i, '');
+  for (const [re, brand] of MARCAS_APARELHO) {
+    if (re.test(limpa)) return { brand, model: limpa };
+  }
+  return { brand: '', model: limpa };
+}
+
+export const SHOF_APARELHO_CONFERIR = {
+  sem: 'Conferir: venda do SHOficina sem IMEI na observação.',
+  invalido: 'Conferir: IMEI da observação do SHOficina não tem 15 dígitos.',
+  duplicado: 'Conferir: IMEI repetido em outra venda de aparelho.',
+} as const;
+
+/** Venda de aparelho do pacote como registro da aba Aparelhos:
+ * seminovo, garantia padrão de 3 meses da data da venda, pagamento
+ * "Não informado" e SEM Sale/caixa (histórico, igual à OS importada).
+ * `imeiFinal` já vem decidido pela mescla (duplicado entra sem IMEI
+ * e com reviewNote, nunca inventa nem trava o resto). */
+function buildShofAparelho(
+  rec: ShofAparelho,
+  customer: Customer | undefined,
+  number: number,
+  imeiFinal: string,
+  reviewNote: string,
+  nowISO: string,
+): DeviceSale {
+  const { brand, model } = marcaModeloAparelho(rec.descricao);
+  return {
+    id: `sh-aparelho-${rec.legacyId}`,
+    number,
+    customerId: customer?.id || '',
+    customerName: customer?.name || '',
+    customerPhone: customer?.phone || '',
+    ...(customer?.cpf ? { customerCpf: customer.cpf } : {}),
+    deviceBrand: brand,
+    deviceModel: model,
+    imei: imeiFinal,
+    condition: 'seminovo',
+    price: Math.round(rec.valor * 100) / 100,
+    paymentMethod: 'Não informado',
+    warrantyMonths: 3,
+    cashier: 'SHOficina',
+    createdAt: noon(diaDoPacote(rec.data)) || nowISO,
+    saleId: null,
+    legacyId: rec.legacyId,
+    ...(reviewNote ? { reviewNote } : {}),
+  };
+}
+
+/** Decide IMEI/reviewNote de cada aparelho do pacote: o primeiro
+ * (por data) com um IMEI fica com ele; duplicado posterior, sem IMEI
+ * ou inválido entra sem IMEI e marcado para conferir. IMEI que já
+ * está numa venda lançada direto no PDV também não se repete. */
+function decidirImeisAparelhos(
+  aparelhos: ShofAparelho[],
+  deviceSales: DeviceSale[],
+): Map<string, { imei: string; reviewNote: string }> {
+  const usados = new Map<string, string>(); // imei -> legacyId/id dono
+  for (const d of deviceSales) {
+    const digitos = (d.imei || '').replace(/\D/g, '');
+    if (digitos) usados.set(digitos, d.legacyId || d.id);
+  }
+  const decisao = new Map<string, { imei: string; reviewNote: string }>();
+  for (const rec of aparelhos) {
+    const digitos = (rec.imei || '').replace(/\D/g, '');
+    if (rec.imeiStatus !== 'ok' || digitos.length !== 15) {
+      decisao.set(rec.legacyId, {
+        imei: '',
+        reviewNote: rec.imeiStatus === 'sem'
+          ? SHOF_APARELHO_CONFERIR.sem
+          : SHOF_APARELHO_CONFERIR.invalido,
+      });
+      continue;
+    }
+    const dono = usados.get(digitos);
+    if (dono && dono !== rec.legacyId) {
+      decisao.set(rec.legacyId, { imei: '', reviewNote: SHOF_APARELHO_CONFERIR.duplicado });
+    } else {
+      usados.set(digitos, rec.legacyId);
+      decisao.set(rec.legacyId, { imei: digitos, reviewNote: '' });
+    }
+  }
+  return decisao;
+}
+
 /**
  * Mescla o pacote no banco atual sem mutar o original. A mesma função
  * serve de prévia (só olhar as contagens) e de aplicação (gravar o
- * resultado). Vendas, caixa, despesas e avisos não são tocados.
+ * resultado). Caixa, despesas e avisos não são tocados.
  */
 export function mergeShofImport(
-  db: Pick<DB, 'customers' | 'products' | 'orders'>,
+  db: Pick<DB, 'customers' | 'products' | 'orders' | 'deviceSales' | 'nextDeviceSaleNumber'>,
   pacote: ShofPacote,
   // zerarEstoqueSuspeito ficou só por compatibilidade: produto/estoque
   // não entra mais (filtro de 30/12/2026), a opção não faz nada.
@@ -286,6 +414,7 @@ export function mergeShofImport(
     clientesNovos: 0, clientesAtualizados: 0, clientesMesclados: 0,
     produtosNovos: 0, produtosAtualizados: 0, estoqueSuspeito: [],
     osNovas: 0, osAtualizadas: 0, osAbertasRecentes: 0, osArquivadas: 0,
+    aparelhosNovos: 0, aparelhosAtualizados: 0, aparelhosConferir: 0,
   };
 
   // ── Clientes ──────────────────────────────────────────────────────
@@ -365,7 +494,36 @@ export function mergeShofImport(
     }
   }
 
-  return { customers, products, orders, stats };
+  // ── Vendas de aparelho de 2026 em diante (histórico, sem caixa) ──
+  const deviceSales = (db.deviceSales || []).map((d) => ({ ...d }));
+  let nextDeviceSaleNumber = Math.max(
+    db.nextDeviceSaleNumber || 1,
+    deviceSales.reduce((max, d) => Math.max(max, (d.number || 0) + 1), 1),
+  );
+  const aparelhoByLegacy = new Map<string, DeviceSale>();
+  for (const d of deviceSales) if (d.legacyId) aparelhoByLegacy.set(d.legacyId, d);
+  const imeis = decidirImeisAparelhos(filtrado.aparelhos, deviceSales);
+  for (const rec of filtrado.aparelhos) {
+    const customerId = customerIdByLegacy.get(rec.legacyCustomerId) || '';
+    const customer = customers.find((c) => c.id === customerId);
+    const decisao = imeis.get(rec.legacyId) || { imei: '', reviewNote: '' };
+    if (decisao.reviewNote) stats.aparelhosConferir += 1;
+    const existing = aparelhoByLegacy.get(rec.legacyId);
+    if (existing) {
+      const built = buildShofAparelho(rec, customer, existing.number, decisao.imei, decisao.reviewNote, nowISO);
+      const before = JSON.stringify(existing);
+      Object.assign(existing, built, { id: existing.id, number: existing.number, saleId: existing.saleId ?? null });
+      if (JSON.stringify(existing) !== before) stats.aparelhosAtualizados += 1;
+    } else {
+      const built = buildShofAparelho(rec, customer, nextDeviceSaleNumber, decisao.imei, decisao.reviewNote, nowISO);
+      nextDeviceSaleNumber += 1;
+      deviceSales.push(built);
+      aparelhoByLegacy.set(rec.legacyId, built);
+      stats.aparelhosNovos += 1;
+    }
+  }
+
+  return { customers, products, orders, deviceSales, nextDeviceSaleNumber, stats };
 }
 
 // ── Sincronização automática SHOficina → PDV (30/12/2026) ───────────
@@ -394,7 +552,7 @@ export type ShofSyncEstado = Record<string, { shof: string; pdv: string }>;
 
 export interface ShofConflito {
   chave: string;
-  tipo: 'cliente' | 'produto' | 'os';
+  tipo: 'cliente' | 'produto' | 'os' | 'aparelho';
   legacyId: string;
   rotulo: string;
   detalhe: string;
@@ -413,6 +571,8 @@ export interface ShofSyncResult {
   customers: Customer[];
   products: Product[];
   orders: ServiceOrder[];
+  deviceSales: DeviceSale[];
+  nextDeviceSaleNumber: number;
   stats: ShofSyncStats;
   novoEstado: ShofSyncEstado;
   conflitos: ShofConflito[];
@@ -532,6 +692,39 @@ function osCanonPacote(rec: ShofOrdem) {
   };
 }
 
+/** Campos da venda de aparelho derivados do SHOficina. Fora ficam
+ * number (sequência do PDV), saleId e id. Data comparada por dia
+ * local (diaCanon) e valor em centavos: nada de conflito falso. */
+function aparelhoCanonPdv(d: DeviceSale) {
+  return {
+    customerId: d.customerId,
+    customerName: normName(d.customerName),
+    customerPhone: phoneCanon(d.customerPhone),
+    customerCpf: cpfCanon(d.customerCpf || ''),
+    deviceBrand: trimStr(d.deviceBrand),
+    deviceModel: trimStr(d.deviceModel),
+    imei: trimStr(d.imei).replace(/\D/g, ''),
+    condition: d.condition,
+    price: centavos(d.price),
+    paymentMethod: trimStr(d.paymentMethod),
+    warrantyMonths: Number(d.warrantyMonths) || 0,
+    cashier: trimStr(d.cashier),
+    createdAt: diaCanon(d.createdAt),
+    legacyId: d.legacyId || '',
+    reviewNote: trimStr(d.reviewNote),
+  };
+}
+function aparelhoCanonPacote(rec: ShofAparelho) {
+  return {
+    legacyCustomerId: rec.legacyCustomerId,
+    data: diaCanon(rec.data),
+    descricao: trimStr(rec.descricao),
+    imei: trimStr(rec.imei).replace(/\D/g, ''),
+    imeiStatus: rec.imeiStatus,
+    valor: centavos(rec.valor),
+  };
+}
+
 type ShofSyncAcao = 'novo' | 'nada' | 'aplicar' | 'baseline' | 'conflito' | 'alias';
 
 function decidirSync(args: {
@@ -567,7 +760,7 @@ function decidirSync(args: {
  * Dono resolveu como "usar o do SHOficina": aplicam mesmo divergentes.
  */
 export function mergeShofSync(
-  db: Pick<DB, 'customers' | 'products' | 'orders'>,
+  db: Pick<DB, 'customers' | 'products' | 'orders' | 'deviceSales' | 'nextDeviceSaleNumber'>,
   pacote: ShofPacote,
   estado: ShofSyncEstado,
   opts: { forcar?: Set<string>; today?: string; nowISO?: string; zerarEstoqueSuspeito?: boolean } = {},
@@ -583,6 +776,7 @@ export function mergeShofSync(
     clientesNovos: 0, clientesAtualizados: 0, clientesMesclados: 0,
     produtosNovos: 0, produtosAtualizados: 0, estoqueSuspeito: [],
     osNovas: 0, osAtualizadas: 0, osAbertasRecentes: 0, osArquivadas: 0,
+    aparelhosNovos: 0, aparelhosAtualizados: 0, aparelhosConferir: 0,
     conflitos: 0,
   };
   const novoEstado: ShofSyncEstado = {};
@@ -807,6 +1001,76 @@ export function mergeShofSync(
     if (mudou) stats.osAtualizadas += 1;
   }
 
+  // ── Vendas de aparelho (histórico, sem caixa) ─────────────────────
+  const deviceSales = (db.deviceSales || []).map((d) => ({ ...d }));
+  let nextDeviceSaleNumber = Math.max(
+    db.nextDeviceSaleNumber || 1,
+    deviceSales.reduce((max, d) => Math.max(max, (d.number || 0) + 1), 1),
+  );
+  const aparelhoByLegacy = new Map<string, DeviceSale>();
+  for (const d of deviceSales) if (d.legacyId) aparelhoByLegacy.set(d.legacyId, d);
+  const imeis = decidirImeisAparelhos(filtrado.aparelhos, deviceSales);
+
+  for (const rec of filtrado.aparelhos) {
+    const chave = `aparelho:${rec.legacyId}`;
+    const customerId = customerIdByLegacy.get(rec.legacyCustomerId) || '';
+    const customer = customers.find((c) => c.id === customerId);
+    const existing = aparelhoByLegacy.get(rec.legacyId);
+    const shofHash = hashEstavel(aparelhoCanonPacote(rec));
+    const decisao = imeis.get(rec.legacyId) || { imei: '', reviewNote: '' };
+    if (decisao.reviewNote) stats.aparelhosConferir += 1;
+
+    if (!existing && novoEstado[chave] && !forcar.has(chave)) {
+      // Já sincronizou e foi apagada no PDV: não ressuscita.
+      novoEstado[chave] = { shof: shofHash, pdv: novoEstado[chave].pdv };
+      continue;
+    }
+    if (!existing) {
+      const built = buildShofAparelho(rec, customer, nextDeviceSaleNumber, decisao.imei, decisao.reviewNote, nowISO);
+      nextDeviceSaleNumber += 1;
+      deviceSales.push(built);
+      aparelhoByLegacy.set(rec.legacyId, built);
+      novoEstado[chave] = { shof: shofHash, pdv: hashEstavel(aparelhoCanonPdv(built)) };
+      stats.aparelhosNovos += 1;
+      continue;
+    }
+    const built = buildShofAparelho(rec, customer, existing.number, decisao.imei, decisao.reviewNote, nowISO);
+    // Cliente que não resolveu neste pacote não desliga o vínculo atual.
+    if (!built.customerId) {
+      built.customerId = existing.customerId;
+      built.customerName = existing.customerName;
+      built.customerPhone = existing.customerPhone;
+      if (existing.customerCpf) built.customerCpf = existing.customerCpf;
+    }
+    const pdvHash = hashEstavel(aparelhoCanonPdv(existing));
+    const builtHash = hashEstavel(aparelhoCanonPdv(built));
+    const baseline = novoEstado[chave];
+    const acao = decidirSync({
+      existe: true, alias: false, baseline, shofHash, pdvHash, builtHash,
+      forcar: forcar.has(chave),
+    });
+    if (acao === 'conflito') {
+      registrarConflito({
+        chave, tipo: 'aparelho', legacyId: rec.legacyId,
+        rotulo: `Aparelho ${existing.deviceModel || rec.descricao}${existing.customerName ? ` (${existing.customerName})` : ''}`,
+        detalhe: detalheConflito(!!baseline),
+        shofHash, pdvHash,
+      });
+      continue;
+    }
+    let mudou = false;
+    if (acao === 'aplicar') {
+      Object.assign(existing, built, {
+        id: existing.id,
+        number: existing.number,
+        saleId: existing.saleId ?? null,
+      });
+      mudou = pdvHash !== builtHash;
+    }
+    novoEstado[chave] = { shof: shofHash, pdv: hashEstavel(aparelhoCanonPdv(existing)) };
+    if (mudou) stats.aparelhosAtualizados += 1;
+  }
+
   stats.conflitos = conflitos.length;
-  return { customers, products, orders, stats, novoEstado, conflitos };
+  return { customers, products, orders, deviceSales, nextDeviceSaleNumber, stats, novoEstado, conflitos };
 }
