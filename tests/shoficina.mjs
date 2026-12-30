@@ -185,4 +185,38 @@ t('cliente que já existe no PDV casa por telefone sem duplicar', () => {
   assert.equal(r.customers.find((c) => c.id === 'c1').legacyId, '1');
 });
 
+
+t('venda de aparelho de 2026 entra como histórico seminovo sem caixa; antiga e duplicada conferem', () => {
+  const p = {
+    formato: 'kactus-pdv-shoficina-v1', geradoEm: '2026-12-30', origem: 'teste',
+    clientes: [{ legacyId: '1', name: 'Cliente Um', phone: '62999998888', cpf: '', createdAt: '2024-01-01' }],
+    produtos: [], ordens: [],
+    aparelhos: [
+      { legacyId: '100:1', legacyVendaId: '100', legacyCustomerId: '1', data: '2025-12-31', descricao: 'APARELHO A21S 64GB', imei: '111111111111111', imeiStatus: 'ok', valor: 499 },
+      { legacyId: '101:2', legacyVendaId: '101', legacyCustomerId: '1', data: '2026-12-27', descricao: 'APARELHO A21S COR:PRETO 64GB', imei: '222222222222222', imeiStatus: 'ok', valor: 499 },
+      { legacyId: '102:3', legacyVendaId: '102', legacyCustomerId: '1', data: '2026-12-28', descricao: 'APARELHO IP 14 128GB', imei: '222222222222222', imeiStatus: 'ok', valor: 2300 },
+      { legacyId: '103:4', legacyVendaId: '103', legacyCustomerId: '1', data: '2026-12-29', descricao: 'MOTO E7 64GB', imei: '', imeiStatus: 'sem', valor: 450 },
+    ],
+  };
+  const r = shof.mergeShofImport(dbVazio, p, opts);
+  assert.equal(r.deviceSales.length, 3);
+  assert.equal(r.stats.aparelhosNovos, 3);
+  assert.equal(r.stats.aparelhosConferir, 2);
+  const a = r.deviceSales.find((d) => d.legacyId === '101:2');
+  assert.equal(a.imei, '222222222222222');
+  assert.equal(a.condition, 'seminovo');
+  assert.equal(a.warrantyMonths, 3);
+  assert.equal(a.paymentMethod, 'Não informado');
+  assert.equal(a.saleId, null);
+  assert.equal(a.customerName, 'Cliente Um');
+  const dup = r.deviceSales.find((d) => d.legacyId === '102:3');
+  assert.equal(dup.imei, '');
+  assert.match(dup.reviewNote, /repetido/);
+  assert.equal(dup.deviceBrand, 'Apple');
+  assert.ok(r.nextDeviceSaleNumber > Math.max(...r.deviceSales.map((d) => d.number)));
+  const r2 = shof.mergeShofImport(r, p, opts);
+  assert.equal(r2.deviceSales.length, 3);
+  assert.equal(r2.stats.aparelhosNovos, 0);
+});
+
 console.log(`\n${n} testes do SHOficina verdes.`);
