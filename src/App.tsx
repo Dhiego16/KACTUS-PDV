@@ -24,6 +24,8 @@ import {
   gatewayStatus, loadWhatsappConfig,
 } from './whatsappLocal';
 import { senderGate } from './whatsappSender';
+import { mergeShofSync, parseShofPacote } from './shoficina';
+import { shofSyncAck, shofSyncPacote, shofSyncStatus } from './shoficinaSync';
 import {
   claimNotification, heartbeatWhatsappSender, pdvBackend, registrarBloqueioWhatsapp,
 } from './cloud';
@@ -283,6 +285,75 @@ export default function App() {
     return () => { vivo = false; clearInterval(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, db.notifications]);
+
+  // Sincronização automática SHOficina → PDV (30/12/2026): o mesmo
+  // programinha local do PC da loja vigia os backups do sistema antigo.
+  // De minuto em minuto, dono/atendente com o programinha configurado
+  // neste aparelho pergunta se há backup novo; havendo, mescla só o
+  // novo/alterado (mergeShofSync: lançamento do PDV nunca é apagado
+  // nem sobrescrito, divergência vira conflito visível para o Dono) e
+  // confirma com o ack. Técnico não sincroniza. Gateway fora do ar ou
+  // sem backup novo: silêncio total, sem popup.
+  const shofSyncRef = useRef(false);
+  useEffect(() => {
+    if (!user || user.role === 'tecnico') return;
+    let vivo = true;
+    async function sincronizarShof() {
+      const cfg = loadWhatsappConfig();
+      if (!cfg.ativo || !cfg.chave || shofSyncRef.current) return;
+      shofSyncRef.current = true;
+      try {
+        const status = await shofSyncStatus(cfg);
+        if (!vivo || !status.ativo || !status.pendente) return;
+        const resposta = await shofSyncPacote(cfg);
+        if (!vivo || !resposta) return;
+        const pacote = parseShofPacote(resposta.pacote);
+        if (!pacote) return;
+        // Mescla e gravação sem espera no meio: o resultado parte do
+        // banco atual deste aparelho, incluindo o que acabou de entrar.
+        const atual = dbRef.current;
+        const resultado = mergeShofSync(atual, pacote, resposta.estado || {}, {
+          forcar: new Set(resposta.forcar || []),
+        });
+        const mudou =
+          !deepEqual(atual.customers, resultado.customers) ||
+          !deepEqual(atual.products, resultado.products) ||
+          !deepEqual(atual.orders, resultado.orders);
+        if (mudou) {
+          update((d) => {
+            d.customers = resultado.customers;
+            d.products = resultado.products;
+            d.orders = resultado.orders;
+          });
+        }
+        const st = resultado.stats;
+        await shofSyncAck(cfg, {
+          hashArquivo: resposta.hashArquivo,
+          estado: resultado.novoEstado,
+          conflitos: resultado.conflitos,
+          resumo: {
+            clientesNovos: st.clientesNovos,
+            clientesAtualizados: st.clientesAtualizados,
+            produtosNovos: st.produtosNovos,
+            produtosAtualizados: st.produtosAtualizados,
+            osNovas: st.osNovas,
+            osAtualizadas: st.osAtualizadas,
+            conflitos: st.conflitos,
+          },
+        });
+      } catch {
+        // Programinha desligado/fora do ar: silêncio, tenta no próximo
+        // ciclo. Se a gravação entrou mas o ack falhou, a próxima
+        // mescla do mesmo pacote não duplica nada (baseline/igualdade).
+      } finally {
+        shofSyncRef.current = false;
+      }
+    }
+    void sincronizarShof();
+    const timer = setInterval(() => void sincronizarShof(), 60000);
+    return () => { vivo = false; clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   // Login via servidor (POST /api/login): o PIN é verificado contra o
   // hash scrypt no servidor e o cliente entra com o custom token
