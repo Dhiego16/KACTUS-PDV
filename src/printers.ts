@@ -78,7 +78,7 @@ export interface InstalledPrinter {
 }
 
 /** Versão mínima do programinha local para a impressão direta. */
-export const VERSAO_MINIMA_PROGRAMA = '2026-12-30-16h15';
+export const VERSAO_MINIMA_PROGRAMA = '2026-12-30-16h25';
 
 /** Versão do programinha que respondeu por último neste aparelho. */
 let versaoProgramaAtual = '';
@@ -97,6 +97,33 @@ export async function listPrinters(cfg: WhatsappLocalConfig): Promise<InstalledP
   const data = (await res.json()) as { impressoras?: InstalledPrinter[]; versao?: string };
   versaoProgramaAtual = String(data.versao || '');
   return Array.isArray(data.impressoras) ? data.impressoras : [];
+}
+
+export interface ResultadoAtualizacaoPrograma {
+  estado: string;
+  versao: string;
+  detalhe: string;
+}
+
+/**
+ * Botão "Verificar atualização agora" (pedido do Dhiego em 30/12/2026):
+ * manda o programinha conferir na hora se saiu versão nova, em vez de
+ * esperar a checagem automática (ao abrir e a cada 30 minutos).
+ */
+export async function verificarAtualizacaoPrograma(cfg: WhatsappLocalConfig): Promise<ResultadoAtualizacaoPrograma> {
+  const res = await chamar(cfg, '/atualizar/verificar', { method: 'POST', body: '{}' }, 90000);
+  if (res.status === 401) throw new Error('Chave incorreta. Confira a chave no arquivo config.json do programa no PC.');
+  if (res.status === 404) {
+    throw new Error('o programinha deste PC ainda é de uma versão sem o botão de verificar. Ele se atualiza sozinho (ao abrir e na checagem automática) ou pelo zip mais novo do Drive, uma última vez.');
+  }
+  const data = (await res.json().catch(() => ({}))) as { estado?: string; versao?: string; detalhe?: string; erro?: string };
+  if (data.versao) versaoProgramaAtual = String(data.versao);
+  if (!res.ok) throw new Error(data.erro || 'O programa do PC não conseguiu conferir a atualização.');
+  return {
+    estado: String(data.estado || ''),
+    versao: String(data.versao || ''),
+    detalhe: String(data.detalhe || 'Verificação concluída.'),
+  };
 }
 
 export interface PrintJob {
