@@ -53,6 +53,7 @@ function makeFakeAdmin(seed) {
     notifications: new Map(Object.entries(seed.notifications || {})),
     compatibilities: new Map(Object.entries(seed.compatibilities || {})),
     subscriptions: new Map(Object.entries(seed.subscriptions || {})),
+    deviceSales: new Map(Object.entries(seed.deviceSales || {})),
     meta: new Map(Object.entries(seed.meta || {})),
   };
   const snap = (coll, id) => {
@@ -430,10 +431,11 @@ await t('reset-data: só admin com confirmação apaga dados, zera numeração e
     cashSessions: { k1: { id: 'k1' } },
     notifications: { n1: { id: 'n1' }, n2: { id: 'n2' } },
     subscriptions: { sub1: { id: 'sub1', username: 'joao.silva', expiresAt: '2027-01-28' } },
+    deviceSales: { ds1: { id: 'ds1', number: 7, imei: '351234567890123' } },
     compatibilities: { cp1: { id: 'cp1', kind: 'capa', models: ['Galaxy A15', 'Galaxy M15'], dataEpoch: 0 } },
     meta: {
       settings: { shopName: "Kactu's", warrantyMonths: 3 },
-      counters: { nextOrderNumber: 1009, nextSaleNumber: 5006 },
+      counters: { nextOrderNumber: 1009, nextSaleNumber: 5006, nextDeviceSaleNumber: 8 },
       panelCredits: { credits: 18, dataEpoch: 0 },
     },
   });
@@ -451,6 +453,7 @@ await t('reset-data: só admin com confirmação apaga dados, zera numeração e
   eq(r.body.dataEpoch, 1);
   eq(r.body.nextOrderNumber, 1001);
   eq(r.body.nextSaleNumber, 5001);
+  eq(r.body.nextDeviceSaleNumber, 1);
   for (const coll of resetMod.RESET_COLLECTIONS) {
     eq(admin._db[coll].size, 0, coll);
     eq(r.body.remaining[coll], 0, coll);
@@ -466,6 +469,7 @@ await t('reset-data: só admin com confirmação apaga dados, zera numeração e
   const counters = admin._db.meta.get('counters');
   eq(counters.nextOrderNumber, 1001);
   eq(counters.nextSaleNumber, 5001);
+  eq(counters.nextDeviceSaleNumber, 1);
   eq(counters.dataEpoch, 1);
   // Assinaturas apagadas e créditos do painel zerados na geração nova.
   eq(admin._db.subscriptions.size, 0);
