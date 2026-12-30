@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
 const orders = readFileSync('src/components/Orders.tsx', 'utf8');
-const cloud = readFileSync('src/cloudFirestore.ts', 'utf8');
+const cloud = readFileSync('src/cloudSupabase.ts', 'utf8');
 const app = readFileSync('src/App.tsx', 'utf8');
 
 // 1. Aviso interno nasce mesmo sem telefone do cliente (telefone só
@@ -38,8 +38,8 @@ assert.ok(orders.includes('prevOrderRef'), 'campos do detalhe acompanham mudanç
 
 // 4. Nuvem se recupera: cache persistente falhando cai para instância
 //    padrão, listener que cai se reinscreve e o App tenta de novo.
-assert.ok(cloud.includes('getFirestore(app)'), 'reserva sem cache persistente');
-assert.ok(cloud.includes('listenerTimers'), 'listener reinscreve com espera');
+assert.ok(cloud.includes('refreshSession'), 'sessão renova sozinha');
+assert.ok(cloud.includes('channel'), 'canal Realtime presente');
 assert.ok(app.includes('startCloud(attempt + 1)'), 'App tenta iniciar a nuvem de novo');
 assert.ok(app.includes('Sincronização com problema neste aparelho'), 'estado visível na tela');
 

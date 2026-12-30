@@ -16,7 +16,6 @@ function bundle(entry, outName) {
     bundle: true,
     format: 'esm',
     platform: 'node',
-    external: ['firebase-admin', 'firebase-admin/*'],
     outfile: out,
   });
   return out;
@@ -81,6 +80,7 @@ function makeDeps({ failRpc = false } = {}) {
           const c = creds.get(args.p_user_id);
           if (args.p_salt) { c.salt = args.p_salt; c.hash = args.p_hash; }
           c.failedAttempts = 0; c.lockedUntil = null;
+          if (typeof args.p_must_change_pin === 'boolean') c.mustChangePin = args.p_must_change_pin;
           return { tokenVersion: c.tokenVersion };
         }
         case 'auth_create_refresh_token':
@@ -214,20 +214,20 @@ const req = (body, headers = {}) => ({ method: 'POST', headers, body });
   const tok = login.body.token;
   const bad = fakeRes();
   await changePinMod.createSupabaseChangePinHandler(deps)(
-    req({ userId: 'u-caixa', currentPin: '0000', newPin: '4321' }, { authorization: `Bearer ${tok}` }), bad);
+    req({ userId: 'u-caixa', currentPin: '0000', newPin: '4815' }, { authorization: `Bearer ${tok}` }), bad);
   assert.equal(bad.code, 401);
   const other = fakeRes();
   await changePinMod.createSupabaseChangePinHandler(deps)(
-    req({ userId: 'u-admin', newPin: '4321' }, { authorization: `Bearer ${tok}` }), other);
+    req({ userId: 'u-admin', newPin: '4815' }, { authorization: `Bearer ${tok}` }), other);
   assert.equal(other.code, 403);
   const ok = fakeRes();
   await changePinMod.createSupabaseChangePinHandler(deps)(
-    req({ userId: 'u-caixa', currentPin: '1234', newPin: '4321' }, { authorization: `Bearer ${tok}` }), ok);
+    req({ userId: 'u-caixa', currentPin: '1234', newPin: '4815' }, { authorization: `Bearer ${tok}` }), ok);
   assert.equal(ok.code, 200);
   assert.equal(creds.get('u-caixa').tokenVersion, 2);
   const stale = fakeRes();
   await changePinMod.createSupabaseChangePinHandler(deps)(
-    req({ userId: 'u-caixa', currentPin: '4321', newPin: '5555' }, { authorization: `Bearer ${tok}` }), stale);
+    req({ userId: 'u-caixa', currentPin: '4815', newPin: '9027' }, { authorization: `Bearer ${tok}` }), stale);
   assert.equal(stale.code, 401, 'token de antes da troca não vale');
 }
 // reset: admin ok no formato atual, caixa 403, confirmação errada 400
@@ -271,20 +271,16 @@ const req = (body, headers = {}) => ({ method: 'POST', headers, body });
     req({ number: 9999, phone: '62988887777' }, { 'x-forwarded-for': '1.2.3.6' }), rl);
   assert.equal(rl.code, 429);
 }
-// flag: padrão firestore, inválida 503, divergência cliente 503
+// backend único Supabase: cliente antigo declarando outro banco = 503
 {
-  assert.equal(backendMod.serverBackend({}), 'firestore');
-  assert.equal(backendMod.serverBackend({ PDV_BACKEND: 'supabase' }), 'supabase');
-  assert.equal(backendMod.serverBackend({ PDV_BACKEND: 'outro' }), null);
+  assert.equal(backendMod.serverBackend(), 'supabase');
   const res = fakeRes();
-  assert.equal(
-    backendMod.resolveBackend(req({ backend: 'firestore' }), res, { PDV_BACKEND: 'supabase' }),
-    null);
+  assert.equal(backendMod.resolveBackend(req({ backend: 'firestore' }), res), null);
   assert.equal(res.code, 503);
   const res2 = fakeRes();
-  assert.equal(
-    backendMod.resolveBackend(req({ backend: 'supabase' }), res2, { PDV_BACKEND: 'supabase' }),
-    'supabase');
+  assert.equal(backendMod.resolveBackend(req({ backend: 'supabase' }), res2), 'supabase');
+  const res3 = fakeRes();
+  assert.equal(backendMod.resolveBackend(req({}), res3), 'supabase');
 }
 
 console.log('supabaseServer: todos os testes passaram');

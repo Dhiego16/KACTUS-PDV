@@ -7,11 +7,15 @@ garantia padrão de 3 meses).
 ## O que tem
 
 - **Login por perfil + senha:** admin/dono, atendente/caixa e técnico. A senha é
-  verificada no servidor (POST /api/login, hash scrypt) e o cliente entra com
-  custom token do Firebase; não há mais login anônimo nem PIN em texto puro no
-  banco. Senha inicial `1234` para os três perfis seedados, trocável em
-  Avisos → Equipe (só o admin). Após 5 tentativas erradas, o usuário fica
-  bloqueado por 15 minutos.
+  verificada no servidor (POST /api/login, hash scrypt no Supabase — backend
+  único desde 30/12/2026; Firestore fechado e caminho removido do código).
+  Não há senha inicial conhecida: quem ainda usa senha fraca/óbvia é obrigado
+  a trocar ao entrar, senha fraca não pode ser definida, e o bootstrap de um
+  acesso sem credencial só existe com a variável `BOOTSTRAP_PIN` no servidor
+  (mín. 6, fora da política de senha fraca). Sessão renova na abertura
+  (cookie HttpOnly), entrada offline com cache para quem já logou no
+  aparelho e logout limpa o cache de dados do PDV no aparelho. Após 5
+  tentativas erradas, o usuário fica bloqueado por 15 minutos.
 - **Ordens de serviço:** abertura com cliente novo ou cadastrado, aparelho (marca, modelo,
   IMEI, senha), defeito, prioridade e previsão; etapas Recebido → Em análise →
   Aguard. aprovação → Em reparo → Pronto → Entregue; diagnóstico, serviço executado,

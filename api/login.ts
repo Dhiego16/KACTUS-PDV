@@ -1,22 +1,24 @@
-// POST /api/login — { username, pin } → { token, user: { id, name, role } }
+// POST /api/login — { username, pin } → { token, expiresAt, user,
+// mustChangePin } + cookie HttpOnly de renovação (POST /api/refresh).
 //
-// - Busca o usuário pelo nome (case-insensitive) via Admin SDK.
-// - Verifica o PIN contra o hash scrypt em `credentials/{userId}`.
-// - Migração (primeiro login via servidor): se não há credencial e o doc
-//   do usuário ainda tem o PIN legado em texto puro, confere contra ele;
-//   se bater, cria o hash e APAGA o campo `pin` do usuário.
-// - Bootstrap de primeira implantação: usuário seedado (u-admin, u-caixa
-//   ou u-tecnico) sem credencial e sem PIN legado entra com '1234' e o
-//   hash é criado na hora.
-// - Bloqueio: após 5 tentativas erradas, o usuário fica bloqueado por
-//   15 minutos (failedAttempts/lockedUntil no doc de credencial).
-// - Erros sempre genéricos ("Usuário ou senha incorretos."), exceto 503
-//   quando a variável FIREBASE_SERVICE_ACCOUNT não existe — e NUNCA há
-//   fallback para verificação local de PIN (fail closed).
-// - Devolve um custom token com claim { role }; o uid é o id do usuário.
-import { getAdmin, type AdminDeps } from './_lib/admin.js';
-import { DELETE_FIELD } from './_lib/types.js';
+// Backend único: Supabase (Firestore fechado em 30/12/2026). PIN
+// conferido contra o hash scrypt (private.credentials via RPC
+// só-service_role); bloqueio 5 tentativas/15 min; qualquer erro de
+// infra = 503 honesto, nunca "senha incorreta" (lição de 29/12/2026).
+//
+// Auditoria 30/12/2026 (PIN):
+// - NÃO existe mais senha inicial conhecida no código público. O
+//   bootstrap de um acesso seedado sem credencial só acontece com a
+//   variável BOOTSTRAP_PIN definida no servidor (mín. 6, fora da
+//   política de senha fraca) — sem ela, ninguém entra sem credencial
+//   e o dono define a senha pela tela Equipe.
+// - Quem entra com senha fraca/óbvia (ex.: a inicial antiga) recebe
+//   mustChangePin=true e a tela obriga a trocar antes de usar o PDV;
+//   a marca fica no banco (credentials.must_change_pin) para o
+//   refresh na abertura não burlar a troca. Quem já tem senha própria
+//   não óbvia entra normal, sem troca forçada.
 import { hashPin, verifyPin } from './_lib/crypto.js';
+import { isWeakPin } from './_lib/pinPolicy.js';
 import { readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
 import { dbErrorMessage } from './_lib/dbError.js';
 import { resolveBackend } from './_lib/backend.js';
@@ -35,109 +37,24 @@ export const GENERIC_LOGIN_ERROR = 'Usuário ou senha incorretos.';
 export const MAX_FAILED_ATTEMPTS = 5;
 export const LOCK_MINUTES = 15;
 export const SEED_USER_IDS = ['u-admin', 'u-caixa', 'u-tecnico'];
-export const SEED_PIN = '1234';
 
-export const SERVICE_ACCOUNT_MISSING_ERROR =
-  'Login indisponível: o servidor não tem a chave da conta de serviço do Firebase (variável FIREBASE_SERVICE_ACCOUNT).';
-
-export function createLoginHandler(admin: AdminDeps | null) {
-  return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
-    if (req.method !== 'POST') {
-      send(res, 405, { error: 'Método não permitido.' });
-      return;
-    }
-    if (!admin) {
-      send(res, 503, { error: SERVICE_ACCOUNT_MISSING_ERROR });
-      return;
-    }
-    try {
-    const body = readJsonBody(req);
-    const username = typeof body.username === 'string' ? body.username.trim() : '';
-    const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
-    if (!username || !pin) {
-      send(res, 401, { error: GENERIC_LOGIN_ERROR });
-      return;
-    }
-
-    // A coleção de usuários é pequena (equipe da loja): varredura por nome.
-    const snap = await admin.firestore.collection('users').get();
-    const userDoc = snap.docs.find((d) => {
-      const data = d.data();
-      return (
-        typeof data?.name === 'string' &&
-        data.name.trim().toLocaleLowerCase('pt-BR') === username.toLocaleLowerCase('pt-BR')
-      );
-    });
-    if (!userDoc) {
-      send(res, 401, { error: GENERIC_LOGIN_ERROR });
-      return;
-    }
-    const user = userDoc.data() as Record<string, unknown>;
-    const userId = userDoc.id;
-    const credRef = admin.firestore.collection('credentials').doc(userId);
-    const credSnap = await credRef.get();
-    const cred = credSnap.exists ? (credSnap.data() as Record<string, unknown>) : null;
-    const now = Date.now();
-
-    // Bloqueado: erro genérico, sem revelar o bloqueio.
-    if (cred && typeof cred.lockedUntil === 'number' && cred.lockedUntil > now) {
-      send(res, 401, { error: GENERIC_LOGIN_ERROR });
-      return;
-    }
-
-    let ok = false;
-    let migrated = false;
-    if (cred && typeof cred.salt === 'string' && typeof cred.hash === 'string') {
-      ok = verifyPin(pin, cred as { salt: string; hash: string });
-    } else if (typeof user.pin === 'string' && user.pin) {
-      // Migração do PIN legado (texto puro) — uma única vez.
-      ok = user.pin === pin;
-      if (ok) migrated = true;
-    } else if (SEED_USER_IDS.includes(userId) && pin === SEED_PIN) {
-      // Bootstrap dos usuários seedados na primeira implantação.
-      ok = true;
-      migrated = true;
-    }
-
-    if (!ok) {
-      const failed = (typeof cred?.failedAttempts === 'number' ? cred.failedAttempts : 0) + 1;
-      const patch: Record<string, unknown> = { failedAttempts: failed };
-      if (failed >= MAX_FAILED_ATTEMPTS) {
-        patch.lockedUntil = now + LOCK_MINUTES * 60 * 1000;
-      }
-      await credRef.set(patch, { merge: true });
-      send(res, 401, { error: GENERIC_LOGIN_ERROR });
-      return;
-    }
-
-    // Login ok: (re)cria o hash, zera as tentativas e destrava.
-    await credRef.set({ ...hashPin(pin), failedAttempts: 0, lockedUntil: 0 }, { merge: true });
-    if (migrated && typeof user.pin === 'string') {
-      await admin.firestore
-        .collection('users')
-        .doc(userId)
-        .update({ pin: DELETE_FIELD });
-    }
-    const token = await admin.auth.createCustomToken(userId, { role: user.role });
-    send(res, 200, {
-      token,
-      user: { id: userId, name: user.name, role: user.role },
-    });
-    } catch (err) {
-      // Cota estourada / banco fora: 503 honesto, nunca "senha incorreta"
-      // (29/12/2026 a cota gratuita estourou e parecia senha errada).
-      send(res, 503, { error: dbErrorMessage(err) });
-    }
-  };
+/**
+ * Senha de bootstrap vinda do servidor (BOOTSTRAP_PIN), ou null.
+ * Fraca/curta demais é ignorada (fail closed): bootstrap nunca pode
+ * ser uma senha adivinhável, nem por engano de configuração.
+ */
+export function bootstrapPin(
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  const raw = (env.BOOTSTRAP_PIN || '').trim();
+  if (raw.length < 6 || isWeakPin(raw)) return null;
+  return raw;
 }
 
-// ---- Ramo Supabase (PDV_BACKEND=supabase) ----
-// Mesmo contrato do ramo Firestore, mais `expiresAt` e cookie HttpOnly
-// de renovação (POST /api/refresh). PIN conferido contra o hash scrypt
-// migrado (private.credentials via RPC só-service_role); bloqueio
-// 5 tentativas/15 min preservado; qualquer erro de infra = 503
-// honesto, nunca "senha incorreta" (lição de 29/12/2026).
-export function createSupabaseLoginHandler(deps: SupabaseDeps | null) {
+export function createSupabaseLoginHandler(
+  deps: SupabaseDeps | null,
+  env: Record<string, string | undefined> = process.env,
+) {
   return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
     if (req.method !== 'POST') {
       send(res, 405, { error: 'Método não permitido.' });
@@ -177,21 +94,29 @@ export function createSupabaseLoginHandler(deps: SupabaseDeps | null) {
       let bootstrap = false;
       if (credential?.salt && credential?.hash) {
         ok = verifyPin(pin, { salt: credential.salt, hash: credential.hash });
-      } else if (SEED_USER_IDS.includes(user.id) && pin === SEED_PIN) {
-        ok = true;
-        bootstrap = true;
+      } else if (SEED_USER_IDS.includes(user.id)) {
+        const boot = bootstrapPin(env);
+        if (boot && pin === boot) {
+          ok = true;
+          bootstrap = true;
+        }
       }
       if (!ok) {
         await deps.rpc('auth_record_login_failure', { p_user_id: user.id });
         send(res, 401, { error: GENERIC_LOGIN_ERROR });
         return;
       }
+      // Troca obrigatória: bootstrap ou senha fraca/óbvia (inclui a
+      // inicial antiga) ou marca já gravada no banco.
+      const mustChangePin =
+        bootstrap || isWeakPin(pin) || credential?.mustChangePin === true;
       const success = (await deps.rpc('auth_record_login_success', {
         p_user_id: user.id,
         // Hash novo só no bootstrap; login normal preserva o hash
-        // migrado (ninguém troca de senha na migração).
+        // atual (ninguém troca de senha sem pedir).
         p_salt: bootstrap ? undefined : null,
         ...(bootstrap ? pinHashParams(pin) : {}),
+        p_must_change_pin: mustChangePin,
       })) as { tokenVersion?: number } | null;
       const tokenVersion =
         typeof success?.tokenVersion === 'number'
@@ -209,6 +134,7 @@ export function createSupabaseLoginHandler(deps: SupabaseDeps | null) {
       send(res, 200, {
         token,
         expiresAt,
+        mustChangePin,
         user: { id: user.id, name: user.name, role: user.role },
       });
     } catch (err) {
@@ -232,10 +158,6 @@ export function pinHashParams(pin: string): {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
-  const backend = resolveBackend(req, res);
-  if (!backend) return;
-  if (backend === 'supabase') {
-    return createSupabaseLoginHandler(getSupabaseDeps())(req, res);
-  }
-  return createLoginHandler(getAdmin())(req, res);
+  if (!resolveBackend(req, res)) return;
+  return createSupabaseLoginHandler(getSupabaseDeps())(req, res);
 }

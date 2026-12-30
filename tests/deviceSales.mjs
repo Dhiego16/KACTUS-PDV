@@ -181,14 +181,12 @@ t('backup local conta deviceSales e não quebra com DB antigo', () => {
   assert.equal(typeof snap.snapshotRecordCount(old), 'number');
 });
 
-t('reset e regras do Firestore incluem deviceSales', () => {
+t('reset inclui deviceSales (Supabase, sem Firestore)', () => {
   const reset = readFileSync('api/reset-data.ts', 'utf8');
   assert.match(reset, /'deviceSales',\n\] as const;/);
   assert.match(reset, /device_sales: 'deviceSales'/);
-  assert.match(reset, /nextDeviceSaleNumber: 1/);
-  const rules = readFileSync('firestore.rules', 'utf8');
-  assert.match(rules, /match \/deviceSales\/\{id\}/);
-  assert.match(rules, /allow create, update: if isAdminOrCaixa\(\) && epochOk\(\);/);
+  assert.match(reset, /nextDeviceSaleNumber: result\.nextDeviceSaleNumber \?\? 1/);
+  assert.throws(() => readFileSync('firestore.rules', 'utf8'));
 });
 
 console.log(`\n${n} testes de venda de aparelhos passaram.`);

@@ -1,54 +1,39 @@
-// Flag de backend do servidor (migração Firestore → Supabase).
+// Backend único do PDV: Supabase (Firestore fechado em 30/12/2026,
+// backup final no Drive do dono; o caminho Firestore foi removido do
+// código nesta auditoria).
 //
-// PDV_BACKEND = 'firestore' | 'supabase'. Sem a variável, o padrão é
-// 'firestore' — o comportamento de produção de hoje não muda até a
-// virada ser feita de propósito nos dois lados (VITE_PDV_BACKEND no
-// cliente + PDV_BACKEND aqui). Sem dual-write: um backend por vez.
-//
-// Divergência falha FECHADO com 503: valor inválido na variável, ou o
-// cliente declarando outro backend no corpo da requisição
-// ({ backend: 'supabase' | 'firestore' }, campo aditivo que o front
-// manda nas chamadas /api/*), nunca mistura login num banco com dados
-// no outro em silêncio.
+// Cliente antigo em cache que ainda declare outro backend no corpo
+// ({ backend: 'firestore' }) falha FECHADO com 503 e mensagem clara —
+// nunca mistura login num banco com dados no outro em silêncio.
+// Cliente que não declara nada, ou declara 'supabase', segue normal.
 import { readJsonBody, send, type ApiRequest, type ApiResponse } from './http.js';
 
-export type PdvBackend = 'firestore' | 'supabase';
+export type PdvBackend = 'supabase';
 
 export const BACKEND_MISMATCH_ERROR =
-  'Configuração do servidor inconsistente (banco de dados). Avise o dono — nada foi alterado.';
+  'Esta versão do sistema está desatualizada (banco de dados antigo). Feche e abra o PDV de novo para atualizar — nada foi alterado.';
 
-/** Backend configurado no servidor, ou null se a variável é inválida. */
-export function serverBackend(
-  env: Record<string, string | undefined> = process.env,
-): PdvBackend | null {
-  const raw = (env.PDV_BACKEND || 'firestore').trim().toLowerCase();
-  if (raw === 'firestore' || raw === 'supabase') return raw;
-  return null;
+/** Backend do servidor: sempre Supabase desde o fechamento do Firestore. */
+export function serverBackend(): PdvBackend {
+  return 'supabase';
 }
 
 /**
- * Decide o backend da requisição. Devolve o backend, ou null depois de
- * já responder 503 (variável inválida ou cliente declarando outro
- * backend). Cliente antigo que não manda `backend` segue pelo servidor.
+ * Confere a declaração de backend do cliente. Devolve 'supabase', ou
+ * null depois de já responder 503 (cliente declarando outro backend).
  */
 export function resolveBackend(
   req: ApiRequest,
   res: ApiResponse,
-  env: Record<string, string | undefined> = process.env,
 ): PdvBackend | null {
-  const backend = serverBackend(env);
-  if (!backend) {
-    send(res, 503, { error: BACKEND_MISMATCH_ERROR });
-    return null;
-  }
   const declared = readJsonBody(req).backend;
   if (
     typeof declared === 'string' &&
     declared.trim() !== '' &&
-    declared.trim().toLowerCase() !== backend
+    declared.trim().toLowerCase() !== 'supabase'
   ) {
     send(res, 503, { error: BACKEND_MISMATCH_ERROR });
     return null;
   }
-  return backend;
+  return 'supabase';
 }

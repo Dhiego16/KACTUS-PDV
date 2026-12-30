@@ -3,7 +3,8 @@ import type { DB, OrderStatus, User } from '../types';
 import { ORDER_STATUSES } from '../types';
 import { fmtDateTime, normalizeDB, roleLabel, todayISO, uid, whatsappLink } from '../store';
 import { clearedDB } from '../cloudSync';
-import { getIdToken, lerHeartbeatWhatsapp, pdvBackend } from '../cloud';
+import { getIdToken, lerHeartbeatWhatsapp } from '../cloud';
+import { newPinError } from '../pinPolicy';
 import { senderGate, senderOnline, type SenderHeartbeat } from '../whatsappSender';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import {
@@ -28,7 +29,7 @@ async function callChangePin(body: Record<string, unknown>): Promise<string | nu
     const res = await fetch('/api/change-pin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-      body: JSON.stringify({ ...body, backend: pdvBackend() ?? undefined }),
+      body: JSON.stringify({ ...body, backend: 'supabase' }),
     });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     return res.ok ? null : data.error || 'O servidor recusou a operação.';
@@ -409,7 +410,8 @@ export default function Notifications({
   async function addUser(e: React.FormEvent) {
     e.preventDefault();
     if (!isAdmin) return;
-    if (!newUserName.trim() || newUserPin.length < 4) { void alertPopup('Informe nome e uma senha com pelo menos 4 dígitos.'); return; }
+    const pinErr = newPinError(newUserPin);
+    if (!newUserName.trim() || pinErr) { void alertPopup(pinErr || 'Informe o nome do usuário.'); return; }
     const id = uid();
     update((d) => { d.users.push({ id, name: newUserName.trim(), role: newUserRole }); });
     const err = await callChangePin({ userId: id, newPin: newUserPin });
@@ -421,7 +423,8 @@ export default function Notifications({
 
   async function changeUserPin(u: User) {
     const v = (pinInputs[u.id] || '').trim();
-    if (v.length < 4) { void alertPopup('A nova senha precisa ter pelo menos 4 dígitos.'); return; }
+    const pinErr = newPinError(v);
+    if (pinErr) { void alertPopup(pinErr); return; }
     const err = await callChangePin({ userId: u.id, newPin: v });
     if (err) {
       void alertPopup(`Não foi possível trocar a senha: ${err}`);
@@ -465,7 +468,7 @@ export default function Notifications({
       const res = await fetch('/api/reset-data', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-        body: JSON.stringify({ confirm: 'APAGAR_TODOS_OS_DADOS', backend: pdvBackend() ?? undefined }),
+        body: JSON.stringify({ confirm: 'APAGAR_TODOS_OS_DADOS', backend: 'supabase' }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -954,7 +957,7 @@ export default function Notifications({
       {tab === 'equipe' && (
         <div className="panel">
           <h2>Equipe</h2>
-          <p className="muted">As senhas não ficam mais salvas no banco: ficam só como código secreto no servidor, e só o dono (admin) pode definir ou trocar a senha de alguém. Se algum perfil ainda usa a senha inicial <strong>1234</strong>, troque aqui. {user.role !== 'admin' && 'Somente o dono (admin) pode gerenciar a equipe.'}</p>
+          <p className="muted">As senhas não ficam mais salvas no banco: ficam só como código secreto no servidor, e só o dono (admin) pode definir ou trocar a senha de alguém. Senha fraca ou óbvia (sequência, repetida) é recusada; quem ainda usa uma é obrigado a trocar ao entrar. {user.role !== 'admin' && 'Somente o dono (admin) pode gerenciar a equipe.'}</p>
           <table className="data">
             <thead><tr><th>Nome</th><th>Perfil</th><th>Nova senha</th><th></th></tr></thead>
             <tbody>

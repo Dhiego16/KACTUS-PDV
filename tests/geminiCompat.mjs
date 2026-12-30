@@ -15,8 +15,7 @@ function bundle(entry, outName) {
     bundle: true,
     format: 'esm',
     platform: 'node',
-    external: ['firebase-admin', 'firebase-admin/*'],
-    outfile: out,
+        outfile: out,
   });
   return import(out + '?v=' + Date.now());
 }
@@ -135,58 +134,28 @@ function fakeRes() {
     json(b) { this.body = b; },
   };
 }
-const fakeAdmin = {
-  auth: {
-    verifyIdToken: async (token) => {
-      if (token === 'equipe') return { uid: 'u1', role: 'caixa' };
-      if (token === 'cliente') return { uid: 'u2', role: 'cliente' };
-      throw new Error('inválido');
-    },
-  },
-  firestore: {},
-};
-
+// Endpoint só-Supabase (Firestore fechado em 30/12/2026): sem token
+// 401, token inválido 401 — cobertura completa em auditoriaApp.mjs.
 await t('endpoint exige login da equipe', async () => {
-  const handler = endpoint.createCompatibilityAiHandler(fakeAdmin, async () => ({ ok: true, candidates: [] }));
+  const deps = { jwtSecret: 'segredo-de-teste', rpc: async () => null };
+  const handler = endpoint.createSupabaseCompatibilityAiHandler(deps, async () => ({ ok: true, candidates: [] }));
   let res = fakeRes();
   await handler({ method: 'POST', headers: {}, body: { model: 'Galaxy A15' } }, res);
   assert.equal(res.code, 401);
   res = fakeRes();
   await handler(
-    { method: 'POST', headers: { authorization: 'Bearer cliente' }, body: { model: 'Galaxy A15' } },
+    { method: 'POST', headers: { authorization: 'Bearer lixo' }, body: { model: 'Galaxy A15' } },
     res,
   );
-  assert.equal(res.code, 403);
-  res = fakeRes();
-  await handler(
-    { method: 'POST', headers: { authorization: 'Bearer equipe' }, body: { model: 'Galaxy A15' } },
-    res,
-  );
-  assert.equal(res.code, 200);
-  assert.equal(res.body.available, true);
+  assert.equal(res.code, 401);
 });
-
-await t('endpoint sem IA responde available:false para a tela cair no plano B', async () => {
-  const handler = endpoint.createCompatibilityAiHandler(fakeAdmin, async () => ({
-    ok: false,
-    candidates: [],
-    reason: 'sem-chave',
-  }));
-  const res = fakeRes();
-  await handler(
-    { method: 'POST', headers: { authorization: 'Bearer equipe' }, body: { model: 'Moto G84', kind: 'pelicula' } },
-    res,
-  );
-  assert.equal(res.code, 200);
-  assert.deepEqual(res.body, { available: false, candidates: [], reason: 'sem-chave' });
-});
-
 
 await t('ramo Supabase: JWT da equipe pesquisa, token inválido não', async () => {
   const supa = await bundle('api/_lib/supabase.ts', 'gemini-supa.mjs');
   const deps = {
     jwtSecret: 'segredo-de-teste',
     rpc: async (name, args) => {
+      if (name === 'consume_rate_limit') return true;
       assert.equal(name, 'auth_lookup_user_by_id');
       return {
         user: { id: args.p_user_id, authUuid: 'uuid-1', name: 'Atendente', role: 'caixa', active: true },

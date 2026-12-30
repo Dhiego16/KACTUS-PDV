@@ -1,5 +1,5 @@
 // POST /api/refresh — renova o JWT de acesso a partir do cookie
-// HttpOnly de renovação emitido no login (só ramo Supabase).
+// HttpOnly de renovação emitido no login (Supabase).
 // Logout é POST /api/logout (api/logout.ts).
 //
 // Rotação com detecção de reuso no banco (auth_rotate_refresh_token):
@@ -53,6 +53,7 @@ export function createRefreshHandler(deps: SupabaseDeps | null) {
           name: string;
           role: string;
           tokenVersion: number;
+          mustChangePin?: boolean;
         };
       } | null;
       if (!rotated || rotated.result !== 'ok' || !rotated.user) {
@@ -69,6 +70,7 @@ export function createRefreshHandler(deps: SupabaseDeps | null) {
       send(res, 200, {
         token,
         expiresAt,
+        mustChangePin: rotated.user.mustChangePin === true,
         user: { id: rotated.user.id, name: rotated.user.name, role: rotated.user.role },
       });
     } catch (err) {
@@ -78,13 +80,6 @@ export function createRefreshHandler(deps: SupabaseDeps | null) {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
-  const backend = resolveBackend(req, res);
-  if (!backend) return;
-  if (backend !== 'supabase') {
-    // Sessão por cookie só existe no ramo Supabase; no Firestore quem
-    // renova é o SDK. Falha fechado em vez de fingir sucesso.
-    send(res, 503, { error: SUPABASE_MISSING_ERROR });
-    return;
-  }
+  if (!resolveBackend(req, res)) return;
   return createRefreshHandler(getSupabaseDeps())(req, res);
 }

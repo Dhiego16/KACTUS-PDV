@@ -143,12 +143,11 @@ t('limpeza total apaga assinaturas e zera créditos, preservando equipe', () => 
   assert.equal(cleared.dataEpoch, 3);
 });
 
-t('regras do Firestore cobrem subscriptions e meta/panelCredits com epochOk', () => {
-  const rules = readFileSync('firestore.rules', 'utf8');
-  assert.match(rules, /match \/subscriptions\/\{id\} \{\s+allow read, delete: if isStaff\(\);\s+allow create, update: if isStaff\(\) && epochOk\(\);/);
-  assert.match(rules, /match \/meta\/panelCredits \{\s+allow read: if isStaff\(\);\s+allow create, update: if isStaff\(\) && epochOk\(\);/);
-  // A correção do defeito de 27/12 continua: currentEpoch compara com null.
-  assert.match(rules, /return counters != null && 'dataEpoch' in counters\.data/);
+t('schema Supabase cobre subscriptions e panel_credits com RLS', () => {
+  const mig = readFileSync('supabase/migrations/20261230000001_schema_completo.sql', 'utf8');
+  assert.match(mig, /create table if not exists public\.subscriptions/);
+  assert.match(mig, /create table if not exists public\.panel_credits/);
+  assert.match(mig, /execute format\('alter table public\.%I enable row level security'/);
 });
 
 t('tela: aba para admin/caixa, excluir só dono, modal e popup intactos', () => {

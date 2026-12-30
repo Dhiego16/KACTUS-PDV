@@ -11,24 +11,23 @@
 import type { DB } from './types';
 import { defaultSettings, normalizeDB, seedDB } from './store';
 
-export type PdvBackend = 'firestore' | 'supabase';
+export type PdvBackend = 'supabase';
 
-/** Flag de backend (VITE_PDV_BACKEND, build-time). Ausente = firestore
- * (produção atual, antes da virada). Valor desconhecido NÃO cai para
- * nenhum dos dois: erro explícito, falha fechado — login num banco e
- * dados no outro é o pior cenário da migração. Sem dual-write. */
+/** Backend único: Supabase (Firestore fechado em 30/12/2026, caminho
+ * removido do código). VITE_PDV_BACKEND antigo é ignorado, salvo se
+ * apontar para outro banco — aí falha fechado com erro explícito em
+ * vez de fingir que sincroniza. Sem as variáveis do Supabase, idem. */
 export function pdvBackendFromEnv(
   env: Record<string, string | undefined>,
 ): { backend: PdvBackend } | { error: string } {
   const raw = (env.VITE_PDV_BACKEND ?? '').trim().toLowerCase();
-  if (!raw || raw === 'firestore') return { backend: 'firestore' };
-  if (raw === 'supabase') {
-    if (!env.VITE_SUPABASE_URL || !(env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY)) {
-      return { error: 'Supabase não configurado neste aparelho (faltam VITE_SUPABASE_URL/VITE_SUPABASE_ANON_KEY).' };
-    }
-    return { backend: 'supabase' };
+  if (raw && raw !== 'supabase') {
+    return { error: `Backend de dados desconhecido (VITE_PDV_BACKEND="${raw}") — sincronização desligada por segurança.` };
   }
-  return { error: `Backend de dados desconhecido (VITE_PDV_BACKEND="${raw}") — sincronização desligada por segurança.` };
+  if (!env.VITE_SUPABASE_URL || !(env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY)) {
+    return { error: 'Supabase não configurado neste aparelho (faltam VITE_SUPABASE_URL/VITE_SUPABASE_ANON_KEY).' };
+  }
+  return { backend: 'supabase' };
 }
 
 /** Coleções de entidades (um documento por entidade, id = id da entidade). */
@@ -446,8 +445,8 @@ export const OUTBOX_STORAGE_KEY = 'kactus-pdv-outbox-v1';
 /** Fila offline é POR BACKEND (migração Supabase, 30/12/2026): diff
  * pendente do Firestore nunca é despejado no Supabase nem o contrário
  * (rollback não mistura bases). Firestore mantém a chave histórica. */
-export function outboxStorageKey(backend: 'firestore' | 'supabase'): string {
-  return backend === 'supabase' ? `${OUTBOX_STORAGE_KEY}:supabase` : OUTBOX_STORAGE_KEY;
+export function outboxStorageKey(_backend: 'supabase' = 'supabase'): string {
+  return `${OUTBOX_STORAGE_KEY}:supabase`;
 }
 
 /** Lançado quando a nuvem já está numa geração nova (limpeza total feita

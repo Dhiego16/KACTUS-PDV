@@ -1,7 +1,7 @@
 // Backup local da base (pedido do Dhiego em 29/12/2026): ao entrar, o
 // PDV abre do backup guardado NESTE aparelho e só busca na nuvem o que
-// mudou (listeners do Firestore entregam só o documento alterado).
-// Sem nada novo, usa o local — sem reler a coleção inteira.
+// mudou (cursor do log de mudanças do Supabase).
+// Sem nada novo, usa o local — sem reler a base inteira.
 //
 // Por que IndexedDB e não localStorage: a base importada (6.814
 // clientes + 4.374 OS) passa de 2 MB de JSON e, junto da fila offline,
@@ -19,10 +19,10 @@ export interface LocalSnapshot {
   savedAt: number;
   dataEpoch: number;
   db: DB;
-  /** Backend que gravou o backup (migração Supabase, 30/12/2026).
-   * Ausente = era Firestore. Backup de outro backend nunca entra:
-   * rollback não mistura bases. */
-  backend?: 'firestore' | 'supabase';
+  /** Backend que gravou o backup. Só 'supabase' entra: backup sem
+   * carimbo é da era Firestore (fechado em 30/12/2026) e nunca é
+   * usado — bases de bancos diferentes não se misturam. */
+  backend?: 'supabase';
   /** Cursor do log de mudanças (sync_changes.seq) já aplicado neste
    * aparelho, quando o backend é Supabase. Ausente = sem cursor
    * (leitura completa paginada na próxima abertura). */
@@ -32,9 +32,9 @@ export interface LocalSnapshot {
 /** Backend/cursor que os próximos salvamentos devem carimbar. Quem
  * liga é a camada de nuvem ao iniciar (setSnapshotSyncMeta); antes
  * disso o backup segue sem carimbo, como sempre foi. */
-let snapshotMeta: { backend?: 'firestore' | 'supabase'; cursor?: number } = {};
+let snapshotMeta: { backend?: 'supabase'; cursor?: number } = { backend: 'supabase' };
 export function setSnapshotSyncMeta(meta: {
-  backend?: 'firestore' | 'supabase';
+  backend?: 'supabase';
   cursor?: number;
 }): void {
   snapshotMeta = { ...snapshotMeta, ...meta };
@@ -54,7 +54,7 @@ export function snapshotRecordCount(db: DB): number {
 export function makeSnapshot(
   db: DB,
   savedAt: number,
-  meta: { backend?: 'firestore' | 'supabase'; cursor?: number } = snapshotMeta,
+  meta: { backend?: 'supabase'; cursor?: number } = snapshotMeta,
 ): LocalSnapshot {
   return {
     v: 1,
@@ -78,12 +78,11 @@ export function shouldUseSnapshot(
   current: DB,
   snapshot: LocalSnapshot | null,
   currentSavedAt: number,
-  backend?: 'firestore' | 'supabase',
+  backend: 'supabase' = 'supabase',
 ): boolean {
   if (!snapshot || snapshot.v !== 1 || !snapshot.db) return false;
-  // Backup gravado pelo outro backend não entra (rollback limpo).
-  // Backup sem carimbo é da era Firestore: só entra no Firestore.
-  if (backend && (snapshot.backend ?? 'firestore') !== backend) return false;
+  // Backup sem carimbo 'supabase' é da era Firestore: nunca entra.
+  if (snapshot.backend !== backend) return false;
   const currentEpoch = current.dataEpoch ?? 0;
   if (snapshot.dataEpoch > currentEpoch) return true;
   if (snapshot.dataEpoch < currentEpoch) return false;
@@ -170,6 +169,28 @@ export async function saveLocalSnapshotNow(db: DB): Promise<boolean> {
   } catch {
     return false;
   } finally {
+    idb.close();
+  }
+}
+
+/** Apaga o backup local deste aparelho (logout — auditoria
+ * 30/12/2026). Cancela salvamento agendado para não ressuscitar. */
+export async function clearLocalSnapshot(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  pendingDb = null;
+  snapshotMeta = { backend: 'supabase' };
+  const idb = await openIdb();
+  if (!idb) return;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = idb.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch { /* logout local já vale */ } finally {
     idb.close();
   }
 }

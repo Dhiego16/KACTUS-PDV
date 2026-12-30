@@ -138,8 +138,7 @@ await t('3f: senha do aparelho oculta para caixa, visível para técnico e admin
 });
 
 // ---- 3f. Consulta pública não devolve a senha (nem IMEI) ----
-// Reaproveita o padrão de tests/serverAuth.mjs: bundle do handler com um
-// admin falso em memória, sem credencial real nem rede.
+// Handler Supabase com RPC falsa (Firestore fechado em 30/12/2026).
 const bundleDir = join(process.cwd(), 'node_modules', '.cache', 'kactus-tests');
 mkdirSync(bundleDir, { recursive: true });
 const statusOut = join(bundleDir, 'kactus-status-phase3-test.mjs');
@@ -148,76 +147,39 @@ buildSync({
   bundle: true,
   format: 'esm',
   platform: 'node',
-  external: ['firebase-admin', 'firebase-admin/*'],
   outfile: statusOut,
 });
 const statusMod = await import(statusOut + '?v=' + Date.now());
 
-function makeFakeAdmin(seed) {
-  const db = {
-    customers: new Map(Object.entries(seed.customers || {})),
-    orders: new Map(Object.entries(seed.orders || {})),
-    meta: new Map(Object.entries(seed.meta || {})),
-  };
-  const snap = (coll, id) => {
-    const data = db[coll].get(id);
-    return { exists: data !== undefined, id, data: () => (data === undefined ? undefined : { ...data }) };
-  };
-  return {
-    firestore: {
-      collection: (name) => ({
-        doc: (id) => ({ get: async () => snap(name, id) }),
-        where: (field, _op, value) => ({
-          limit: (n) => ({
-            get: async () => {
-              const docs = [...db[name].entries()]
-                .filter(([, d]) => d[field] === value)
-                .slice(0, n)
-                .map(([id]) => snap(name, id));
-              return { docs, empty: docs.length === 0 };
-            },
-          }),
-        }),
-      }),
+await t('3f: /api/status não devolve senha do aparelho, IMEI nem notas internas', async () => {
+  const deps = {
+    jwtSecret: 'teste',
+    rpc: async (name) => {
+      assert.equal(name, 'public_order_status');
+      // Mesmo que a RPC um dia devolva campos a mais, o handler filtra.
+      return { result: 'ok', data: {
+        number: 1001, status: 'Entregue', deviceBrand: 'Samsung', deviceModel: 'A14',
+        expectedDate: '2026-12-09', diagnosis: 'Tela trincada', serviceDone: 'Troca de tela',
+        total: 100, paid: false, warrantyMonths: 3, warrantyValidUntil: '2027-03-08',
+        shopPhone: '(62) 99128-2841',
+        imei: '123456789012345', devicePassword: 'senha-do-aparelho',
+        internalNotes: 'cliente chato', defect: 'Tela', customerId: 'c-1',
+      } };
     },
   };
-}
-
-async function callStatus(admin, body) {
   const r = {
-    statusCode: 0,
-    body: null,
+    statusCode: 0, body: null,
     status(c) { this.statusCode = c; return this; },
     json(b) { this.body = b; },
   };
-  await statusMod.createStatusHandler(admin)(
-    { method: 'POST', headers: { 'x-forwarded-for': '10.9.9.9' }, body },
+  await statusMod.createSupabaseStatusHandler(deps)(
+    { method: 'POST', headers: { 'x-forwarded-for': '10.9.9.9' }, body: { number: 1001, phone: '(62) 99999-1111' } },
     r,
   );
-  return r;
-}
-
-await t('3f: /api/status não devolve senha do aparelho, IMEI nem notas internas', async () => {
-  const admin = makeFakeAdmin({
-    customers: { 'c-1': { name: 'Maria', phone: '(62) 99999-1111' } },
-    orders: {
-      'o-1': {
-        number: 1001, customerId: 'c-1', deviceBrand: 'Samsung', deviceModel: 'A14',
-        imei: '123456789012345', devicePassword: 'senha-do-aparelho', defect: 'Tela',
-        diagnosis: 'Tela trincada', serviceDone: 'Troca de tela', status: 'Entregue',
-        expectedDate: '2026-12-09', laborCost: 100, discount: 0,
-        parts: [], paid: false, internalNotes: 'cliente chato',
-        deliveredAt: '2026-12-08', createdAt: '2026-12-07',
-      },
-    },
-    meta: { settings: { warrantyMonths: 3, phone: '(62) 99128-2841' } },
-  });
-  const r = await callStatus(admin, { number: 1001, phone: '(62) 99999-1111' });
   eq(r.statusCode, 200);
   for (const forbidden of ['devicePassword', 'imei', 'internalNotes', 'defect', 'customerId']) {
     assert.ok(!(forbidden in r.body), `campo proibido vazou: ${forbidden}`);
   }
-  // A garantia continua calculada a partir do deliveredAt antigo só-data.
   eq(r.body.warrantyValidUntil, '2027-03-08');
 });
 

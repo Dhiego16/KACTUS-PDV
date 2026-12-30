@@ -189,8 +189,8 @@ await t('diff nasce com id; fila antiga sem id ganha id e preserva no serialize'
   assert.equal(again[0].id, old[0].id, 'reenvio carrega o mesmo id (idempotência)');
 });
 
-await t('outbox é por backend (rollback não mistura fila)', () => {
-  assert.equal(cs.outboxStorageKey('firestore'), 'kactus-pdv-outbox-v1');
+await t('outbox é a fila do Supabase (backend único)', () => {
+  assert.equal(cs.outboxStorageKey(), 'kactus-pdv-outbox-v1:supabase');
   assert.equal(cs.outboxStorageKey('supabase'), 'kactus-pdv-outbox-v1:supabase');
 });
 
@@ -203,19 +203,17 @@ await t('snapshot de outro backend não entra; mesmo backend entra', () => {
   assert.equal(s.backend, 'supabase');
   assert.equal(s.cursor, 42);
   const empty = { customers: [], orders: [], products: [], sales: [], subscriptions: [], dataEpoch: 0 };
-  assert.equal(snap.shouldUseSnapshot(empty, s, 0, 'firestore'), false);
-  assert.equal(snap.shouldUseSnapshot(empty, s, 0, 'supabase'), true);
+  assert.equal(snap.shouldUseSnapshot(empty, s, 0), true);
   const legacy = snap.makeSnapshot(db, 1000, {});
-  assert.equal(snap.shouldUseSnapshot(empty, legacy, 0, 'supabase'), false);
-  assert.equal(snap.shouldUseSnapshot(empty, legacy, 0, 'firestore'), true);
+  assert.equal(snap.shouldUseSnapshot(empty, legacy, 0), false, 'backup da era Firestore nunca entra');
 });
 
 // ---------- flag / missing env ----------
-await t('flag: ausente=firestore, supabase exige env, desconhecida falha fechado', () => {
-  assert.deepEqual(cs.pdvBackendFromEnv({}), { backend: 'firestore' });
-  assert.deepEqual(cs.pdvBackendFromEnv({ VITE_PDV_BACKEND: 'firestore' }), { backend: 'firestore' });
+await t('backend único Supabase: exige env, outro valor falha fechado', () => {
+  assert.ok('error' in cs.pdvBackendFromEnv({}), 'sem env do Supabase não entra');
+  assert.ok('error' in cs.pdvBackendFromEnv({ VITE_PDV_BACKEND: 'firestore' }), 'flag antiga falha fechado');
   const missing = cs.pdvBackendFromEnv({ VITE_PDV_BACKEND: 'supabase' });
-  assert.ok('error' in missing, 'supabase sem env não cai para firestore');
+  assert.ok('error' in missing, 'supabase sem env não cai para outro banco');
   assert.deepEqual(
     cs.pdvBackendFromEnv({
       VITE_PDV_BACKEND: 'supabase', VITE_SUPABASE_URL: 'https://x.supabase.co',
@@ -264,7 +262,7 @@ await t('aviso de status chega ao outro e nunca a quem mudou', () => {
 await t('fachada importa dinamicamente e falha fechado sem dual-write', () => {
   const facade = readFileSync('src/cloud.ts', 'utf8');
   assert.match(facade, /import\('\.\/cloudSupabase'\)/);
-  assert.match(facade, /import\('\.\/cloudFirestore'\)/);
+  assert.doesNotMatch(facade, /cloudFirestore/);
   assert.doesNotMatch(facade, /from 'firebase|from '@supabase/);
 });
 

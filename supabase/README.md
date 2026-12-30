@@ -29,11 +29,16 @@ Projeto Supabase: `kactus-pdv`, região `sa-east-1` (São Paulo).
    (revoke + RLS) das três tabelas `backup_20261230_*` criadas fora
    de migration durante a limpeza de dados. Ver o cabeçalho do
    arquivo; nenhum dado apagado, destino final é decisão do dono.
+4. `migrations/20261230000004_auditoria_app.sql` — auditoria app/API
+   (30/12/2026): `credentials.must_change_pin` (troca obrigatória de
+   senha fraca, limpa no `auth_set_pin`, devolvida no login/refresh)
+   e `public_order_status` escolhendo a OS do cliente cujo telefone
+   confere entre duplicadas (mais recente).
 
 As migrations são idempotentes o bastante para re-rodar
 (`create if not exists` / `drop policy if exists` /
 `create or replace` / seeds `on conflict do nothing`), mas a ordem
-importa: 001 → 002 → 003, como `postgres` (SQL Editor ou pooler).
+importa: 001 → 002 → 003 → 004, como `postgres` (SQL Editor ou pooler).
 Mudança nova = arquivo novo com timestamp maior, nunca editar uma
 migration já aplicada em produção sem registrar a divergência aqui.
 

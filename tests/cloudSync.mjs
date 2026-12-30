@@ -521,15 +521,11 @@ t('compatibilidade: época atual após limpeza e recarimbo seguro', () => {
   assert.equal(cloud.restampCompatibilitiesDiff(misto, 1), null);
 });
 
-// 26. Regras: get() devolve null sem documento e o recurso não tem
-// propriedade `exists` — counters.exists errava a avaliação de
-// currentEpoch() e negava toda escrita com epochOk (27/12/2026).
-t('regras: currentEpoch compara counters com null, sem .exists', () => {
-  const rules = readFileSync('firestore.rules', 'utf8')
-    .split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
-  assert.equal(rules.includes('counters.exists'), false);
-  assert.ok(rules.includes('counters != null'));
-  assert.ok(rules.includes('match /compatibilities/{id}'));
+// 26. Firestore fechado (30/12/2026): sem regras/arquivo do caminho
+// antigo no repo — backend único Supabase.
+t('sem caminho Firestore no repo', () => {
+  assert.throws(() => readFileSync('firestore.rules', 'utf8'));
+  assert.throws(() => readFileSync('src/cloudFirestore.ts', 'utf8'));
 });
 
 console.log(`OK — ${n} grupos de asserções passaram.`);

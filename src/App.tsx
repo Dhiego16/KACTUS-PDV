@@ -1,8 +1,15 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DB, User } from './types';
 import { loadDB, localCacheSavedAt, normalizeDB, roleLabel, saveDB, canSeeProduct, uid } from './store';
-import { loadLocalSnapshot, shouldUseSnapshot } from './localSnapshot';
-import { applyRemoteDB, deepEqual } from './cloudSync';
+import { clearLocalSnapshot, loadLocalSnapshot, shouldUseSnapshot, snapshotRecordCount } from './localSnapshot';
+import {
+  clearPdvLocalCache, hasPendingOutbox, loadSessionMarker, saveSessionMarker,
+} from './sessionLocal';
+import { newPinError } from './pinPolicy';
+import {
+  applyRemoteDB, deepEqual, diffDB, diffIsEmpty, localHasData,
+  outboxStorageKey, parseOutbox, serializeOutbox,
+} from './cloudSync';
 import type { CloudHandle, CloudStatus } from './cloud';
 import { LOGO_DATA_URI } from './logo';
 const Orders = lazy(() => import('./components/Orders'));
@@ -32,7 +39,7 @@ import {
   unitvPacote, unitvPendente, unitvStatus,
 } from './unitvSync';
 import {
-  claimNotification, heartbeatWhatsappSender, pdvBackend, registrarBloqueioWhatsapp,
+  claimNotification, getIdToken, heartbeatWhatsappSender, registrarBloqueioWhatsapp,
 } from './cloud';
 import {
   planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
@@ -85,6 +92,15 @@ export default function App() {
   // Cliente pré-selecionado para a próxima OS (botão "Nova OS" em Clientes)
   const [newOrderCustomerId, setNewOrderCustomerId] = useState<string | null>(null);
   const [showMoreTabs, setShowMoreTabs] = useState(false);
+  // Auditoria 30/12/2026: refresh na abertura / entrada offline /
+  // troca obrigatória de senha fraca.
+  const [restoring, setRestoring] = useState(true);
+  const [offlineEntry, setOfflineEntry] = useState(false);
+  const [mustChange, setMustChange] = useState<{ user: User; currentPin: string } | null>(null);
+  const [newPin, setNewPin] = useState('');
+  const [newPin2, setNewPin2] = useState('');
+  const [changeError, setChangeError] = useState('');
+  const [changingPin, setChangingPin] = useState(false);
 
   // Nuvem (Firestore): só inicia DEPOIS do login, com o usuário já
   // autenticado via custom token (POST /api/login). Antes do login, a
@@ -106,7 +122,7 @@ export default function App() {
     void loadLocalSnapshot().then((snap) => {
       if (!alive || dbTouchedRef.current || !snap) return;
       const current = dbRef.current;
-      if (!shouldUseSnapshot(current, snap, localCacheSavedAt(), pdvBackend() ?? undefined)) return;
+      if (!shouldUseSnapshot(current, snap, localCacheSavedAt())) return;
       const fromLocal = normalizeDB(snap.db);
       dbRef.current = fromLocal;
       setDb(fromLocal);
@@ -153,7 +169,21 @@ export default function App() {
     dbRef.current = next;
     setDb(next);
     saveDB(next);
-    cloudRef.current?.pushDiff(prev, next);
+    if (cloudRef.current) {
+      cloudRef.current.pushDiff(prev, next);
+    } else {
+      // Entrada offline (sem sessão renovada ainda): a alteração vai
+      // para a mesma fila offline que a nuvem lê ao iniciar — nada se
+      // perde quando a internet voltar e o refresh acontecer.
+      try {
+        const diff = diffDB(prev, next);
+        if (!diffIsEmpty(diff)) {
+          const fila = parseOutbox(localStorage.getItem(outboxStorageKey()));
+          fila.push(diff);
+          localStorage.setItem(outboxStorageKey(), serializeOutbox(fila));
+        }
+      } catch { /* cache local já guardou a tela */ }
+    }
   }
 
   // Avisos automáticos do UniTV (29/12/2026): vencendo em 3 dias,
@@ -454,10 +484,118 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
+  // Entrada no PDV depois de login/refresh conferidos no servidor.
+  // Senha fraca/óbvia (mustChangePin) não entra: vai para a tela de
+  // troca obrigatória antes de qualquer uso.
+  function enterApp(u: User, mustChangePin: boolean, currentPin = '') {
+    saveSessionMarker(u, mustChangePin);
+    if (mustChangePin) {
+      setMustChange({ user: u, currentPin });
+      setUser(null);
+      return;
+    }
+    setMustChange(null);
+    setOfflineEntry(false);
+    setUser(u);
+    // Tela inicial por função: atendente no PDV, técnico nas OS,
+    // dono no Painel. Só na entrada; depois a navegação é livre.
+    setTab(initialTabForRole(u.role));
+    setCloudStatus('connecting');
+    void startCloud();
+  }
+
+  // Refresh de sessão na abertura (auditoria 30/12/2026): quem já
+  // entrou neste aparelho volta direto pelo cookie de renovação, sem
+  // digitar a senha a cada abertura. Sem rede, entra offline com o
+  // cache deste aparelho (só quem já logou aqui antes); quando a
+  // internet voltar, renova e sincroniza sozinho. Sessão encerrada
+  // no servidor (401) volta para a tela de acesso.
+  useEffect(() => {
+    let alive = true;
+    async function restore() {
+      const marker = loadSessionMarker();
+      try {
+        const res = await fetch('/api/refresh', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ backend: 'supabase' }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          token?: string; user?: User; mustChangePin?: boolean;
+        };
+        if (!alive) return;
+        if (res.ok && data.token && data.user) {
+          const { loginWithCustomToken } = await import('./cloud');
+          await loginWithCustomToken(data.token);
+          if (alive) enterApp(data.user, data.mustChangePin === true);
+          return;
+        }
+        if (res.status === 401 || res.status === 403) {
+          // Sessão encerrada/expirada de verdade: marcador sai (cache
+          // de dados fica para o próximo login abrir rápido).
+          try { localStorage.removeItem('kactus-pdv-session-v1'); } catch { /* ok */ }
+          return;
+        }
+        throw new Error('refresh indisponível');
+      } catch {
+        // Sem rede/servidor: entrada offline com cache, só para quem
+        // já logou neste aparelho e não está devendo troca de senha.
+        if (!alive || !marker || marker.mustChangePin) return;
+        const snap = await loadLocalSnapshot().catch(() => null);
+        const temCache =
+          localHasData(dbRef.current) ||
+          (snap !== null && snapshotRecordCount(snap.db) > 0);
+        if (!alive || !temCache) return;
+        setOfflineEntry(true);
+        setUser(marker.user);
+        setTab(initialTabForRole(marker.user.role));
+        setCloudStatus('offline');
+      } finally {
+        if (alive) setRestoring(false);
+      }
+    }
+    void restore();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Internet voltou depois da entrada offline: renova a sessão e
+  // sincroniza (a fila offline gravada é lida pela nuvem ao iniciar).
+  useEffect(() => {
+    if (!offlineEntry) return;
+    let vivo = true;
+    async function renovar() {
+      try {
+        const res = await fetch('/api/refresh', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ backend: 'supabase' }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          token?: string; user?: User; mustChangePin?: boolean;
+        };
+        if (!vivo || !res.ok || !data.token || !data.user) return;
+        const { loginWithCustomToken } = await import('./cloud');
+        await loginWithCustomToken(data.token);
+        if (vivo) enterApp(data.user, data.mustChangePin === true);
+      } catch { /* segue offline; próximo evento tenta de novo */ }
+    }
+    const onOnline = () => void renovar();
+    window.addEventListener('online', onOnline);
+    const timer = setInterval(() => void renovar(), 60000);
+    return () => {
+      vivo = false;
+      window.removeEventListener('online', onOnline);
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offlineEntry]);
+
   // Login via servidor (POST /api/login): o PIN é verificado contra o
-  // hash scrypt no servidor e o cliente entra com o custom token
-  // devolvido. Sem fallback local: se o servidor responder 503 (sem a
-  // chave da conta de serviço), mostra o erro e NÃO entra (fail closed).
+  // hash scrypt no servidor e o cliente entra com o JWT devolvido.
+  // Sem fallback local: 503 mostra o erro honesto e NÃO entra.
   async function login(e: React.FormEvent) {
     e.preventDefault();
     if (loggingIn) return;
@@ -466,17 +604,19 @@ export default function App() {
     try {
       const res = await fetch('/api/login', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, pin, backend: pdvBackend() ?? undefined }),
+        body: JSON.stringify({ username, pin, backend: 'supabase' }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         token?: string;
         user?: User;
         error?: string;
+        mustChangePin?: boolean;
       };
       if (!res.ok || !data.token || !data.user) {
-        // 503 = banco/cota indisponível: mostra a mensagem honesta do
-        // servidor, nunca culpa a senha (cota estourou em 29/12/2026).
+        // 503 = banco indisponível: mensagem honesta do servidor,
+        // nunca culpa a senha (cota estourou em 29/12/2026).
         setLoginError(
           res.status === 503
             ? data.error || 'Login indisponível no momento. Aguarde e tente mais tarde.'
@@ -488,19 +628,13 @@ export default function App() {
       try {
         await loginWithCustomToken(data.token);
       } catch (err) {
-        // Divergência cliente×servidor falha fechado com a causa exata,
-        // não como erro de rede (lacuna 4 do front).
         setLoginError(err instanceof Error ? err.message : 'Login recusado pelo servidor.');
         return;
       }
-      setUser(data.user);
-      // Tela inicial por função: atendente no PDV, técnico nas OS,
-      // dono no Painel. Só na entrada; depois a navegação é livre.
-      setTab(initialTabForRole(data.user.role));
+      const enteredPin = pin;
       setUsername('');
       setPin('');
-      setCloudStatus('connecting');
-      void startCloud();
+      enterApp(data.user, data.mustChangePin === true, enteredPin);
     } catch {
       setLoginError('Não foi possível falar com o servidor. Verifique a internet e tente novamente.');
     } finally {
@@ -508,12 +642,80 @@ export default function App() {
     }
   }
 
+  // Troca obrigatória de senha fraca/óbvia: só libera o PDV depois de
+  // trocar. Ao trocar, as sessões caem no servidor (token_version) —
+  // volta para o acesso e a pessoa entra com a senha nova.
+  async function submitMustChange(e: React.FormEvent) {
+    e.preventDefault();
+    if (!mustChange || changingPin) return;
+    const err = newPinError(newPin);
+    if (err) { setChangeError(err); return; }
+    if (newPin !== newPin2) {
+      setChangeError('As duas senhas novas não conferem. Digite de novo.');
+      return;
+    }
+    if (newPin === mustChange.currentPin) {
+      setChangeError('A senha nova precisa ser diferente da atual.');
+      return;
+    }
+    setChangingPin(true);
+    setChangeError('');
+    try {
+      const token = await getIdToken();
+      const res = await fetch('/api/change-pin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          userId: mustChange.user.id,
+          currentPin: mustChange.currentPin,
+          newPin,
+          backend: 'supabase',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setChangeError(data.error || 'Não foi possível trocar a senha. Tente de novo.');
+        return;
+      }
+      setMustChange(null);
+      setNewPin('');
+      setNewPin2('');
+      setLoginError('Senha trocada. Entre com a senha nova.');
+      void import('./cloud').then((m) => m.signOutCloud());
+      try { localStorage.removeItem('kactus-pdv-session-v1'); } catch { /* ok */ }
+    } catch {
+      setChangeError('Não foi possível falar com o servidor. Verifique a internet e tente novamente.');
+    } finally {
+      setChangingPin(false);
+    }
+  }
+
+  // Sair: encerra a sessão no servidor E limpa o cache de dados do
+  // PDV neste aparelho (só dados do PDV — configuração do programinha
+  // e da impressora fica). Alteração ainda não sincronizada pede
+  // confirmação, porque sair apaga a cópia local dela.
   function logout() {
+    if (hasPendingOutbox()) {
+      const ok = window.confirm(
+        'Há alterações neste aparelho que ainda não sincronizaram. ' +
+        'Sair agora apaga a cópia local e elas se perdem. Sair mesmo assim?',
+      );
+      if (!ok) return;
+    }
     if (cloudRetryRef.current) clearTimeout(cloudRetryRef.current);
     cloudRef.current?.stop();
     cloudRef.current = null;
     setCloudStatus('off');
+    setOfflineEntry(false);
     void import('./cloud').then((m) => m.signOutCloud());
+    clearPdvLocalCache();
+    void clearLocalSnapshot();
+    const seed = loadDB();
+    dbRef.current = seed;
+    setDb(seed);
     setUser(null);
     setUsername('');
     setPin('');
@@ -531,6 +733,49 @@ export default function App() {
         >
           ← Voltar ao acesso da loja
         </button>
+      </>
+    );
+  }
+
+  if (mustChange) {
+    return (
+      <>
+        <PopupHost />
+        <div className="center-wrap">
+          <div className="login-card">
+            <img className="logo" src={LOGO_DATA_URI} alt="Kactu's Assistência Técnica" />
+            <h1>Troque sua senha</h1>
+            <p className="muted">
+              {mustChange.user.name}, sua senha atual é fácil de adivinhar.
+              Escolha uma nova para continuar — sem sequência (1234),
+              sem repetida (1111) e sem senha óbvia.
+            </p>
+            <form onSubmit={submitMustChange}>
+              {!mustChange.currentPin && (
+                <div className="field">
+                  <label>Senha atual</label>
+                  <input type="password" value={mustChange.currentPin}
+                    onChange={(e) => setMustChange({ ...mustChange, currentPin: e.target.value })}
+                    placeholder="Digite sua senha atual" autoComplete="current-password" />
+                </div>
+              )}
+              <div className="field">
+                <label>Nova senha</label>
+                <input type="password" value={newPin} onChange={(e) => setNewPin(e.target.value)}
+                  placeholder="Nova senha (mín. 4 dígitos)" autoComplete="new-password" autoFocus />
+              </div>
+              <div className="field">
+                <label>Repita a nova senha</label>
+                <input type="password" value={newPin2} onChange={(e) => setNewPin2(e.target.value)}
+                  placeholder="Repita a nova senha" autoComplete="new-password" />
+              </div>
+              {changeError && <p className="error">{changeError}</p>}
+              <button className="btn block" type="submit" disabled={changingPin}>
+                {changingPin ? 'Trocando…' : 'Trocar senha'}
+              </button>
+            </form>
+          </div>
+        </div>
       </>
     );
   }
@@ -553,7 +798,7 @@ export default function App() {
               <input type="password" value={pin} onChange={(e) => setPin(e.target.value)} placeholder="Digite sua senha" autoComplete="current-password" />
             </div>
             {loginError && <p className="error">{loginError}</p>}
-            <button className="btn block" type="submit" disabled={loggingIn}>{loggingIn ? 'Entrando…' : 'Entrar'}</button>
+            <button className="btn block" type="submit" disabled={loggingIn || restoring}>{restoring ? 'Verificando sessão…' : loggingIn ? 'Entrando…' : 'Entrar'}</button>
           </form>
           <button className="link-btn" onClick={() => setShowLookup(true)}>Consultar o status do meu aparelho</button>
         </div>
@@ -631,7 +876,7 @@ export default function App() {
         )}
         {cloudStatus === 'offline' && (
           <div className="notice" style={{ marginBottom: 12 }}>
-            <strong>Sem internet neste aparelho.</strong> Salvando local; quando a conexão voltar, sincroniza sozinho com os outros aparelhos.
+            <strong>Sem internet neste aparelho.</strong> Você entrou com os dados guardados aqui; salvando local e, quando a conexão voltar, sincroniza sozinho com os outros aparelhos.
           </div>
         )}
         <Suspense fallback={null}>

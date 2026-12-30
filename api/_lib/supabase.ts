@@ -217,6 +217,7 @@ export interface AuthLookup {
     failedAttempts: number;
     lockedUntil: string | null;
     tokenVersion: number;
+    mustChangePin?: boolean;
   } | null;
 }
 

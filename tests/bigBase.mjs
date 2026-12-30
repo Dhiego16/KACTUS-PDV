@@ -71,13 +71,12 @@ t('telas usam paginação + contagem total (sem despejar a base)', () => {
   assert.doesNotMatch(ord, /\{filtered\.map/);
 });
 
-t('abertura cache-first: cache só vale se a contagem fechar com o servidor', () => {
-  const cloud = readFileSync('src/cloudFirestore.ts', 'utf8');
-  assert.match(cloud, /getDocsFromCache/);
-  assert.match(cloud, /cacheIsComplete\(cached\.size, count\.data\(\)\.count\)/);
-  assert.match(cloud, /fetchCollectionCacheFirst/);
-  // Listeners em tempo real continuam (sincronização intacta).
-  assert.match(cloud, /onSnapshot\(collection\(fs, c\)/);
+t('abertura pelo backup local + cursor do Supabase', () => {
+  const cloud = readFileSync('src/cloudSupabase.ts', 'utf8');
+  assert.match(cloud, /sync_cursor_status/);
+  assert.match(cloud, /setSnapshotSyncMeta/);
+  const app = readFileSync('src/App.tsx', 'utf8');
+  assert.match(app, /loadLocalSnapshot/);
 });
 
 console.log(`\n${n} testes da base grande passaram.`);

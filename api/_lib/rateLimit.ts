@@ -1,10 +1,10 @@
 // Limite simples por IP, em memória (mapa do processo).
 //
-// LIMITAÇÃO DOCUMENTADA: cada instância serverless do Vercel tem seu
-// próprio mapa, que zera a cada cold start — o limite é por instância,
-// não global. Para um PDV de loja (poucas consultas públicas por minuto)
-// isso basta para frear varredura casual de números de OS; um limite
-// rigoroso e distribuído exigiria um contador externo (ex.: Upstash).
+// É só a PRIMEIRA barreira (barata, por instância — zera a cada cold
+// start). O limite que vale de verdade é o persistente no Supabase
+// (private.rate_limit_buckets): /api/status dentro da RPC
+// public_order_status e a IA via consume_rate_limit, compartilhados
+// entre instâncias e sem mensalidade (auditoria 30/12/2026).
 export interface RateBucket {
   count: number;
   resetAt: number;

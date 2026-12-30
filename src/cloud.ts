@@ -1,16 +1,11 @@
-// Fachada da camada de nuvem (migração Firestore → Supabase, 30/12/2026).
+// Camada de nuvem do PDV — backend único: Supabase (Firestore fechado
+// em 30/12/2026 e caminho removido do código nesta auditoria).
 //
-// As telas conhecem só esta interface — a mesma de sempre. Quem executa
-// é cloudFirestore.ts (rollback, comportamento provado) ou
-// cloudSupabase.ts (tabelas normalizadas + Realtime), escolhido pela
-// flag de build VITE_PDV_BACKEND e carregado com import dinâmico (o
-// bundle inicial não carrega os dois SDKs).
-//
-// Regras da flag: sem dual-write (um backend por vez); flag supabase
-// sem VITE_SUPABASE_* ou valor desconhecido falha FECHADO com erro
-// visível — nunca cai para o outro banco em silêncio. Rollback é
-// voltar VITE_PDV_BACKEND (+ PDV_BACKEND no servidor) e redeploy,
-// enquanto não houver escrita nova só no Supabase.
+// As telas conhecem só esta interface. Quem executa é
+// cloudSupabase.ts (tabelas normalizadas + Realtime), carregado com
+// import dinâmico para o bundle inicial da tela de acesso ficar leve.
+// Sem as variáveis VITE_SUPABASE_* o erro é visível e falha fechado —
+// nunca cai para outro banco em silêncio.
 import type { DB, OrderPhoto } from './types';
 import {
   DataEpochChangedError,
@@ -53,7 +48,7 @@ function env(): Record<string, string | undefined> {
   return (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
 }
 
-/** Backend escolhido neste build (null = flag inválida/sem env). */
+/** Backend deste build ('supabase', ou null se mal configurado). */
 export function pdvBackend(): PdvBackend | null {
   const r = pdvBackendFromEnv(env());
   return 'backend' in r ? r.backend : null;
@@ -65,17 +60,14 @@ function loadModule(): Promise<CloudModule> {
     const r = pdvBackendFromEnv(env());
     if (!('backend' in r)) {
       modulePromise = Promise.reject(new Error(r.error));
-    } else if (r.backend === 'supabase') {
-      modulePromise = import('./cloudSupabase') as Promise<CloudModule>;
     } else {
-      modulePromise = import('./cloudFirestore') as Promise<CloudModule>;
+      modulePromise = import('./cloudSupabase') as Promise<CloudModule>;
     }
   }
   return modulePromise;
 }
 
-/** Entra com o token devolvido por POST /api/login (custom token do
- * Firebase ou JWT da loja no Supabase, conforme a flag). */
+/** Entra com o JWT devolvido por POST /api/login (ou /api/refresh). */
 export async function loginWithCustomToken(token: string): Promise<void> {
   const m = await loadModule();
   return m.loginWithCustomToken(token);
@@ -97,12 +89,11 @@ export async function signOutCloud(): Promise<void> {
     const m = await loadModule();
     return m.signOutCloud();
   } catch {
-    // Flag inválida: não há sessão para encerrar.
+    // Mal configurado: não há sessão para encerrar.
   }
 }
 
-/** Fotos da OS sob demanda (Supabase: order_photos; Firestore: já vêm
- * no documento, devolve null e a tela mantém as que tem). */
+/** Fotos da OS sob demanda (order_photos no Supabase). */
 export async function fetchOrderPhotos(orderId: string): Promise<OrderPhoto[] | null> {
   try {
     const m = await loadModule();
@@ -179,7 +170,7 @@ export async function initCloud(opts: {
   try {
     m = await loadModule();
   } catch (e) {
-    opts.onStatus('error', e instanceof Error ? e.message : 'Backend de dados não configurado.');
+    opts.onStatus('error', e instanceof Error ? e.message : 'Banco de dados não configurado.');
     return null;
   }
   return m.initCloud(opts);

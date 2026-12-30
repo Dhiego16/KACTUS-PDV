@@ -8,10 +8,16 @@
 // Erro único para "OS inexistente" e "telefone não confere", para não
 // revelar se o número da OS existe.
 //
-// Limite simples por IP (20 consultas/minuto por IP, em memória — ver
-// _lib/rateLimit.ts para a limitação documentada).
-import { getAdmin, type AdminDeps } from './_lib/admin.js';
-import { phoneMatches } from './_lib/phone.js';
+// Backend único: Supabase (Firestore fechado em 30/12/2026). A consulta
+// roda na RPC public_order_status (só service_role; anônimo não chama
+// direto), que devolve só os campos seguros e aplica limite PERSISTENTE
+// no banco (private.rate_limit_buckets, compartilhado entre instâncias
+// serverless, sem mensalidade): 20/min por IP (hash, nunca IP cru) +
+// 30 falhas/hora por número de OS. O limite em memória continua como
+// primeira barreira. Auditoria 30/12/2026: entre OS duplicadas com o
+// mesmo número, a RPC escolhe a do cliente cujo telefone confere (a
+// mais recente, se houver mais de uma do mesmo cliente) — nunca a
+// primeira que aparecer, e nunca dado de outro cliente.
 import { clientIp, readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
 import { rateLimited } from './_lib/rateLimit.js';
 import { dbErrorMessage } from './_lib/dbError.js';
@@ -42,17 +48,6 @@ export interface PublicOrderStatus {
   shopPhone: string;
 }
 
-function orderTotal(o: {
-  laborCost: number;
-  parts: { price: number; qty: number }[];
-  discount: number;
-}): number {
-  return Math.max(
-    0,
-    o.laborCost + o.parts.reduce((s, p) => s + p.price * p.qty, 0) - o.discount,
-  );
-}
-
 /** Soma meses a uma data ISO (mesma regra do cliente, warrantyEndDate). */
 export function addMonthsISO(startISO: string, months: number): string {
   if (!startISO) return '';
@@ -61,104 +56,6 @@ export function addMonthsISO(startISO: string, months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function createStatusHandler(admin: AdminDeps | null) {
-  return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
-    if (req.method !== 'POST') {
-      send(res, 405, { error: 'Método não permitido.' });
-      return;
-    }
-    if (!admin) {
-      send(res, 503, {
-        error:
-          'Consulta indisponível: o servidor não tem a chave da conta de serviço do Firebase (variável FIREBASE_SERVICE_ACCOUNT).',
-      });
-      return;
-    }
-    if (rateLimited(`status:${clientIp(req)}`, STATUS_RATE_LIMIT, STATUS_RATE_WINDOW_MS)) {
-      send(res, 429, { error: 'Muitas consultas. Aguarde um instante e tente novamente.' });
-      return;
-    }
-    try {
-    const body = readJsonBody(req);
-    const rawNumber = body.number;
-    const number =
-      typeof rawNumber === 'number'
-        ? rawNumber
-        : typeof rawNumber === 'string' && rawNumber.trim() !== ''
-          ? Number(rawNumber)
-          : NaN;
-    const phone = typeof body.phone === 'string' ? body.phone : '';
-    if (!Number.isInteger(number)) {
-      send(res, 404, { error: STATUS_NOT_FOUND_ERROR });
-      return;
-    }
-
-    const snap = await admin.firestore
-      .collection('orders')
-      .where('number', '==', number)
-      .limit(1)
-      .get();
-    if (snap.empty) {
-      send(res, 404, { error: STATUS_NOT_FOUND_ERROR });
-      return;
-    }
-    const order = snap.docs[0].data() as Record<string, unknown>;
-    const customerId = typeof order.customerId === 'string' ? order.customerId : '';
-    const customerSnap = customerId
-      ? await admin.firestore.collection('customers').doc(customerId).get()
-      : null;
-    const customerPhone =
-      customerSnap?.exists && typeof customerSnap.data()?.phone === 'string'
-        ? (customerSnap.data() as Record<string, unknown>).phone as string
-        : '';
-    if (!phoneMatches(customerPhone, phone)) {
-      send(res, 404, { error: STATUS_NOT_FOUND_ERROR });
-      return;
-    }
-
-    const settingsSnap = await admin.firestore.collection('meta').doc('settings').get();
-    const settings = (settingsSnap.exists ? settingsSnap.data() : {}) as Record<
-      string,
-      unknown
-    >;
-    const warrantyMonths = typeof settings.warrantyMonths === 'number' ? settings.warrantyMonths : 3;
-    const shopPhone = typeof settings.phone === 'string' ? settings.phone : '';
-    const deliveredAt = typeof order.deliveredAt === 'string' ? order.deliveredAt : '';
-
-    const result: PublicOrderStatus = {
-      number,
-      status: typeof order.status === 'string' ? order.status : '',
-      deviceBrand: typeof order.deviceBrand === 'string' ? order.deviceBrand : '',
-      deviceModel: typeof order.deviceModel === 'string' ? order.deviceModel : '',
-      expectedDate: typeof order.expectedDate === 'string' ? order.expectedDate : '',
-      diagnosis: typeof order.diagnosis === 'string' ? order.diagnosis : '',
-      serviceDone: typeof order.serviceDone === 'string' ? order.serviceDone : '',
-      total: orderTotal({
-        laborCost: typeof order.laborCost === 'number' ? order.laborCost : 0,
-        parts: Array.isArray(order.parts) ? (order.parts as { price: number; qty: number }[]) : [],
-        discount: typeof order.discount === 'number' ? order.discount : 0,
-      }),
-      paid: order.paid === true,
-      warrantyMonths,
-      warrantyValidUntil:
-        order.status === 'Entregue' && deliveredAt
-          ? addMonthsISO(deliveredAt, warrantyMonths)
-          : null,
-      shopPhone,
-    };
-    send(res, 200, result);
-    } catch (err) {
-      send(res, 503, { error: dbErrorMessage(err) });
-    }
-  };
-}
-
-// ---- Ramo Supabase (PDV_BACKEND=supabase) ----
-// Mesma rota/contrato. A consulta roda na RPC public_order_status
-// (só service_role; anônimo não chama direto), que devolve só os
-// campos seguros e aplica limite no banco: 20/min por IP (hash, nunca
-// IP cru) + 30 falhas/hora por número de OS. O limite em memória
-// continua como primeira barreira, igual ao ramo Firestore.
 export function createSupabaseStatusHandler(deps: SupabaseDeps | null) {
   return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
     if (req.method !== 'POST') {
@@ -225,10 +122,6 @@ export function createSupabaseStatusHandler(deps: SupabaseDeps | null) {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
-  const backend = resolveBackend(req, res);
-  if (!backend) return;
-  if (backend === 'supabase') {
-    return createSupabaseStatusHandler(getSupabaseDeps())(req, res);
-  }
-  return createStatusHandler(getAdmin())(req, res);
+  if (!resolveBackend(req, res)) return;
+  return createSupabaseStatusHandler(getSupabaseDeps())(req, res);
 }

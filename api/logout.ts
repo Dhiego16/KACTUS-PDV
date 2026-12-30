@@ -1,5 +1,5 @@
 // POST /api/logout — revoga a família do refresh token do cookie
-// HttpOnly e limpa o cookie (só ramo Supabase). Idempotente: sem
+// HttpOnly e limpa o cookie (Supabase). Idempotente: sem
 // cookie ou token desconhecido, responde ok do mesmo jeito.
 import { send, type ApiRequest, type ApiResponse } from './_lib/http.js';
 import { dbErrorMessage } from './_lib/dbError.js';
@@ -39,11 +39,6 @@ export function createLogoutHandler(deps: SupabaseDeps | null) {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
-  const backend = resolveBackend(req, res);
-  if (!backend) return;
-  if (backend !== 'supabase') {
-    send(res, 503, { error: SUPABASE_MISSING_ERROR });
-    return;
-  }
+  if (!resolveBackend(req, res)) return;
   return createLogoutHandler(getSupabaseDeps())(req, res);
 }
