@@ -16,7 +16,7 @@ import {
 } from '../shoficinaSync';
 import { unitvStatus, type UnitvStatus } from '../unitvSync';
 import {
-  listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
+  listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, verificarAtualizacaoPrograma, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
   type InstalledPrinter, type PrinterKind,
 } from '../printers';
 
@@ -191,6 +191,20 @@ export default function Notifications({
     } catch {
       setInstalledPrinters([]);
       setPrinterStatus('Não achei o programa neste PC (janela preta fechada ou chave errada). Abra o programa no PC da loja e busque de novo — ou digite o nome exato da impressora como reserva.');
+    }
+  }
+
+  const [verificandoAtualizacao, setVerificandoAtualizacao] = useState(false);
+  async function verificarAtualizacaoAgora() {
+    setVerificandoAtualizacao(true);
+    setPrinterStatus('Conferindo se saiu versão nova do programinha…');
+    try {
+      const r = await verificarAtualizacaoPrograma(waCfg);
+      setPrinterStatus(r.detalhe.charAt(0).toUpperCase() + r.detalhe.slice(1) + (r.estado === 'pronta' ? ' Depois que ele reiniciar, toque em "Buscar impressoras neste PC" para conferir a versão nova.' : ''));
+    } catch (e) {
+      setPrinterStatus(`Não consegui verificar a atualização: ${e instanceof Error ? e.message : 'programa do PC sem resposta'}.`);
+    } finally {
+      setVerificandoAtualizacao(false);
     }
   }
 
@@ -629,6 +643,9 @@ export default function Notifications({
             <button className="btn secondary" onClick={() => void buscarImpressoras()}>
               Buscar impressoras neste PC
             </button>
+            <button className="btn secondary" disabled={verificandoAtualizacao} onClick={() => void verificarAtualizacaoAgora()}>
+              {verificandoAtualizacao ? 'Verificando…' : 'Verificar atualização agora'}
+            </button>
           </div>
           <div className="grid-2">
             <div className="field">
@@ -677,6 +694,8 @@ export default function Notifications({
           <button className="btn" onClick={salvarImpressoras}>Salvar impressoras</button>
           {printerStatus && <p className="small" style={{ marginTop: 10 }}>{printerStatus}</p>}
           <p className="muted small">
+            O programinha se atualiza sozinho: confere ao abrir e a cada 30 minutos. O botão
+            "Verificar atualização agora" força a conferência na hora, quando avisarmos que saiu correção.
             A chave do programa é a mesma do WhatsApp automático (aba Avisos, neste aparelho).
             No celular o automático não liga: lá continua a impressão manual.
           </p>
