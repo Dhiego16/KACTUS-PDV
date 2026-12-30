@@ -44,7 +44,9 @@ export function setSnapshotSyncMeta(meta: {
 export function snapshotRecordCount(db: DB): number {
   return (
     db.customers.length + db.orders.length + db.products.length +
-    db.sales.length + db.subscriptions.length
+    db.sales.length + db.subscriptions.length +
+    // Backup antigo (antes de 30/12/2026) não tem deviceSales.
+    (db.deviceSales?.length ?? 0)
   );
 }
 
