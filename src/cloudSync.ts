@@ -43,6 +43,7 @@ export const COLLECTIONS = [
   'notifications',
   'compatibilities',
   'subscriptions',
+  'deviceSales',
 ] as const;
 
 export type CollectionName = (typeof COLLECTIONS)[number];
@@ -56,9 +57,9 @@ export type CloudStatus = 'off' | 'connecting' | 'syncing' | 'online' | 'offline
 export interface CloudHandle {
   /** Empurra o diff de uma mudança local (não bloqueia; retenta sozinho). */
   pushDiff(prev: DB, next: DB): void;
-  /** Reserva um número de OS/venda na nuvem (atômica).
+  /** Reserva um número de OS/venda/venda de aparelho na nuvem (atômica).
    * `localValue` é o contador atual do aparelho (nunca reserva abaixo dele). */
-  reserveNumber(kind: 'order' | 'sale', localValue: number, localEpoch: number): Promise<number | null>;
+  reserveNumber(kind: 'order' | 'sale' | 'deviceSale', localValue: number, localEpoch: number): Promise<number | null>;
   stop(): void;
 }
 
@@ -128,6 +129,13 @@ export function describeSyncError(err: unknown, context: string): string {
   if (typeof msg === 'string' && msg.includes('data_epoch_mismatch')) {
     return 'Os dados da loja foram limpos em outro aparelho — recarregando a base nova antes de enviar.';
   }
+  if (
+    code === '23505' &&
+    typeof msg === 'string' &&
+    /device_sales_imei|imei/i.test(msg)
+  ) {
+    return 'Este IMEI já tem uma venda de aparelho registrada — a venda duplicada não subiu para a nuvem. Confira o IMEI ou apague a venda repetida neste aparelho.';
+  }
   if (code === '42501' || (typeof msg === 'string' && /row-level security/i.test(msg))) {
     return `${context}: escrita recusada pela permissão do banco (RLS) — salvando neste aparelho.`;
   }
@@ -176,6 +184,7 @@ export function dbToDocs(db: DB): CloudDocs {
   docs.counters = {
     nextOrderNumber: db.nextOrderNumber,
     nextSaleNumber: db.nextSaleNumber,
+    nextDeviceSaleNumber: db.nextDeviceSaleNumber ?? 1,
     dataEpoch: db.dataEpoch ?? 0,
   };
   docs.panelCredits = {
@@ -206,6 +215,9 @@ export function docsToDb(docs: CloudDocs): DB {
     }
     if (typeof docs.counters.nextSaleNumber === 'number') {
       partial.nextSaleNumber = docs.counters.nextSaleNumber;
+    }
+    if (typeof docs.counters.nextDeviceSaleNumber === 'number') {
+      partial.nextDeviceSaleNumber = docs.counters.nextDeviceSaleNumber;
     }
     if (typeof docs.counters.dataEpoch === 'number') {
       partial.dataEpoch = docs.counters.dataEpoch;
@@ -267,7 +279,8 @@ export interface Diff {
 
 /**
  * Diferença entre o DB anterior e o novo, por entidade.
- * Os contadores (nextOrderNumber/nextSaleNumber) NÃO entram no diff: eles
+ * Os contadores (nextOrderNumber/nextSaleNumber/nextDeviceSaleNumber)
+ * NÃO entram no diff: eles
  * são gerenciados só pela transação de reserva (cloud.ts), para dois
  * computadores nunca criarem duas OS com o mesmo número.
  *
@@ -618,6 +631,7 @@ export function localHasData(db: DB): boolean {
   if (
     db.nextOrderNumber !== seed.nextOrderNumber ||
     db.nextSaleNumber !== seed.nextSaleNumber ||
+    (db.nextDeviceSaleNumber ?? 1) !== seed.nextDeviceSaleNumber ||
     (db.panelCredits ?? 0) !== 0
   ) {
     return true;
@@ -677,6 +691,10 @@ export function applyRemoteDB(local: DB, remote: DB): DB {
     ...remote,
     nextOrderNumber: Math.max(local.nextOrderNumber, remote.nextOrderNumber),
     nextSaleNumber: Math.max(local.nextSaleNumber, remote.nextSaleNumber),
+    nextDeviceSaleNumber: Math.max(
+      local.nextDeviceSaleNumber ?? 1,
+      remote.nextDeviceSaleNumber ?? 1,
+    ),
   };
 }
 
@@ -687,6 +705,7 @@ export function clearedDB(db: DB, dataEpoch: number): DB {
   return {
     ...db,
     subscriptions: [],
+    deviceSales: [],
     panelCredits: 0,
     customers: [],
     products: [],
@@ -697,6 +716,7 @@ export function clearedDB(db: DB, dataEpoch: number): DB {
     notifications: [],
     nextOrderNumber: 1001,
     nextSaleNumber: 5001,
+    nextDeviceSaleNumber: 1,
     dataEpoch,
   };
 }
