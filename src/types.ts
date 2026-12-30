@@ -291,10 +291,40 @@ export interface Subscription {
   lastRenewedAt?: string;
 }
 
+/** Venda de aparelho (30/12/2026, desenho aprovado pelo dono): registro
+ * próprio da aba Aparelhos, com documento A4 em 2 vias. A venda também
+ * gera uma Sale normal no caixa (item "Aparelho <marca> <modelo> IMEI
+ * <imei>", total = price) — `saleId` aponta para ela. IMEI é único
+ * entre vendas de aparelho (índice no Supabase, só dígitos; ver
+ * findDeviceSaleByImei em store.ts). Nome/telefone/CPF do comprador
+ * ficam copiados aqui para o documento não depender do cadastro. */
+export interface DeviceSale {
+  id: string;
+  number: number;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  /** CPF/CNPJ opcional do comprador, formatado. Ausente = não informado. */
+  customerCpf?: string;
+  deviceBrand: string;
+  deviceModel: string;
+  imei: string;
+  condition: 'novo' | 'seminovo';
+  price: number;
+  paymentMethod: string;
+  warrantyMonths: number;
+  cashier: string;
+  createdAt: string;
+  /** Sale gerada no caixa por esta venda (null/ausente se não gerou). */
+  saleId?: string | null;
+}
+
 export interface DB {
   users: User[];
   /** Assinaturas UniTV da loja (coleção `subscriptions`). */
   subscriptions: Subscription[];
+  /** Vendas de aparelhos (coleção `deviceSales`). */
+  deviceSales: DeviceSale[];
   /** Créditos restantes no painel de revenda, lançados manualmente
    * (meta/panelCredits). O PDV avisa quando baixa de 5. */
   panelCredits: number;
@@ -312,6 +342,9 @@ export interface DB {
   settings: Settings;
   nextOrderNumber: number;
   nextSaleNumber: number;
+  /** Próximo número de venda de aparelho (começa em 1; meta/counters,
+   * como os outros contadores — reserva atômica na nuvem). */
+  nextDeviceSaleNumber: number;
   /** Geração dos dados da loja. A limpeza total do Dono incrementa este
    * número na nuvem (meta/counters): aparelho com geração antiga descarta
    * a fila offline e aceita os contadores zerados, sem ressuscitar
