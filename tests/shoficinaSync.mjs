@@ -331,4 +331,20 @@ t('filtro 2026 na sincronização: antigo não entra, não atualiza e não gera 
   assert.deepEqual(r2.novoEstado['cliente:1'], estado['cliente:1']);
 });
 
+
+t('data que volta do Supabase (ISO Z) não gera conflito falso em massa', () => {
+  // Regressão 30/12/2026: construtor grava 2026-..T12:00:00 local e o
+  // Supabase devolve timestamptz como ..T15:00:00.000Z — mesmo dia.
+  // Comparar string crua deu conflito em 2.199 de 2.199 OS reais.
+  const db = clone(base);
+  for (const o of db.orders) {
+    const iso = (v) => (v ? new Date(v + '-03:00').toISOString() : '');
+    o.createdAt = iso(o.createdAt);
+    o.deliveredAt = iso(o.deliveredAt);
+  }
+  const r = shof.mergeShofSync(db, clone(pacote), {}, opts);
+  assert.equal(r.stats.conflitos, 0);
+  assert.equal(r.stats.osAtualizadas, 0);
+});
+
 console.log(`\n${n} testes da sincronização do SHOficina verdes.`);
