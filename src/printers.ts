@@ -78,7 +78,7 @@ export interface InstalledPrinter {
 }
 
 /** Versão mínima do programinha local para a impressão direta. */
-export const VERSAO_MINIMA_PROGRAMA = '2026-12-30-15h30';
+export const VERSAO_MINIMA_PROGRAMA = '2026-12-30-16h15';
 
 /** Versão do programinha que respondeu por último neste aparelho. */
 let versaoProgramaAtual = '';
