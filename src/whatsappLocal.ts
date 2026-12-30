@@ -47,12 +47,20 @@ export interface GatewayStatus {
   oficial?: boolean;
 }
 
-async function chamar(cfg: WhatsappLocalConfig, rota: string, init?: RequestInit): Promise<Response> {
+/** Chamada ao programinha local com a chave deste aparelho. Reusada
+ * pelo WhatsApp, pelas impressoras e pela sincronização do SHOficina
+ * (src/shoficinaSync.ts) — mesmo programa, mesmo endereço, mesma chave. */
+export async function chamar(
+  cfg: WhatsappLocalConfig,
+  rota: string,
+  init?: RequestInit,
+  timeoutMs = 8000,
+): Promise<Response> {
   const base = cfg.endereco.replace(/\/+$/, '');
   return fetch(base + rota, {
     ...init,
     headers: { 'Content-Type': 'application/json', 'X-Chave': cfg.chave, ...(init?.headers || {}) },
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 }
 
