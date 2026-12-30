@@ -1,5 +1,6 @@
 {
-  "versao": "2026-12-30-17h05",
+  "versao": "2026-12-30-18h00",
   "arquivo": "pacote.zip",
-  "sha256": "b13152ff597529c61836703e2c93e52366c4d755d8deb97b7be025a0443f072f"
+  "sha256": "b6440ed86df61573c0e2ea7b8ccbbffbee79ac401e3f1d36e9fd27d287252f47",
+  "assinatura": "ZEnnDLW5xh07CE5QrJUudbogYDCNcf89AIxrgHZKKl5UfTAxSvNbTkCqW4LVQq27uql26jxBBscCkbMk/QlFBg=="
 }
