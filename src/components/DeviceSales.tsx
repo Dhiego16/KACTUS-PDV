@@ -198,7 +198,7 @@ export function searchDeviceSales(deviceSales: DeviceSale[], query: string): Dev
       )) return true;
       if (!tokens.length) return false;
       const haystack = normalizeName(
-        `${s.customerName} ${s.deviceBrand} ${s.deviceModel} ${DEVICE_CONDITION_LABELS[s.condition]}`,
+        `${s.customerName} ${s.deviceBrand} ${s.deviceModel} ${DEVICE_CONDITION_LABELS[s.condition]} ${s.reviewNote ? 'conferir ' + s.reviewNote : ''} ${s.legacyId ? 'shoficina' : ''}`,
       );
       return tokens.every((t) => haystack.includes(t));
     })
@@ -324,8 +324,11 @@ export default function DeviceSales({
                           <span className={`pill ${s.condition === 'novo' ? 'green' : 'amber'}`}>
                             {DEVICE_CONDITION_LABELS[s.condition]}
                           </span>
+                          {s.reviewNote && (
+                            <><br /><span className="pill red" title={s.reviewNote}>Conferir IMEI</span></>
+                          )}
                         </td>
-                        <td data-label="IMEI">{s.imei}</td>
+                        <td data-label="IMEI">{s.imei || <span className="muted small">sem IMEI</span>}</td>
                         <td data-label="Valor" className="num">{brl(s.price)}</td>
                         <td data-label="Pagamento">{s.paymentMethod}</td>
                         <td data-label="Garantia">
