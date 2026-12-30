@@ -44,6 +44,10 @@ import {
 import {
   planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
 } from './unitvNotices';
+import {
+  isShofNotice, planShofNotices, repararAvisosShof, shofNoticeSendable,
+  staleShofNoticeIds,
+} from './shofNotices';
 
 type Tab = AppTab | 'devices';
 
@@ -265,11 +269,14 @@ export default function App() {
             dbRef.current.dataEpoch ?? 0,
           );
         }
-        // Aviso de OS sai a qualquer hora; o do UniTV só em horário
-        // comercial, com o recurso ligado e o ciclo ainda atual.
+        // Aviso de OS lançado no PDV sai a qualquer hora; o do UniTV
+        // e o que nasceu da sincronização do SHOficina só em horário
+        // comercial (seg–sáb 8h–19h), segurando fora dele, e só se o
+        // status/ciclo continuar valendo.
         const pendentes = dbRef.current.notifications.filter(
           (n) => deveEnviarAutomatico(n) &&
-            (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)),
+            (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)) &&
+            (!isShofNotice(n) || shofNoticeSendable(n, dbRef.current)),
         );
         for (const aviso of pendentes) {
           if (!vivo) break;
@@ -351,11 +358,31 @@ export default function App() {
         const resultado = mergeShofSync(atual, pacote, resposta.estado || {}, {
           forcar: new Set(resposta.forcar || []),
         });
+        // Aviso ao cliente (30/12/2026): OS recente que cai já com
+        // status (aguardando aprovação, em reparo, pronto...) ou que
+        // muda de status no sync gera o aviso de WhatsApp na mesma
+        // fila dos avisos de OS — um por OS+status, só recente, sem
+        // histórico nem carga em massa (src/shofNotices.ts). Aviso
+        // segurado por falta de valor/telefone é liberado aqui quando
+        // o dado aparece; aviso cujo status não vale mais é descartado.
+        const dbPlano = {
+          customers: resultado.customers,
+          orders: resultado.orders,
+          notifications: atual.notifications,
+          settings: atual.settings,
+        };
+        const plano = planShofNotices(dbPlano, resultado.osEventos);
+        const reparos = repararAvisosShof(dbPlano);
+        const velhos = staleShofNoticeIds({
+          ...dbPlano,
+          notifications: [...plano.avisos, ...atual.notifications],
+        });
         const mudou =
           !deepEqual(atual.customers, resultado.customers) ||
           !deepEqual(atual.products, resultado.products) ||
           !deepEqual(atual.orders, resultado.orders) ||
-          !deepEqual(atual.deviceSales, resultado.deviceSales);
+          !deepEqual(atual.deviceSales, resultado.deviceSales) ||
+          plano.avisos.length > 0 || reparos.length > 0 || velhos.length > 0;
         if (mudou) {
           update((d) => {
             d.customers = resultado.customers;
@@ -366,6 +393,23 @@ export default function App() {
               d.nextDeviceSaleNumber || 1,
               resultado.nextDeviceSaleNumber,
             );
+            for (const aviso of plano.avisos) {
+              if (!d.notifications.some((y) => y.id === aviso.id)) {
+                d.notifications.unshift(aviso);
+              }
+            }
+            for (const reparo of reparos) {
+              const x = d.notifications.find((y) => y.id === reparo.id);
+              if (x && x.status === 'pendente') {
+                x.phone = reparo.phone;
+                x.message = reparo.message;
+                delete x.autoError;
+              }
+            }
+            for (const id of velhos) {
+              const x = d.notifications.find((y) => y.id === id);
+              if (x && x.status === 'pendente') x.status = 'descartado';
+            }
           });
         }
         const st = resultado.stats;
@@ -384,6 +428,7 @@ export default function App() {
             aparelhosAtualizados: st.aparelhosAtualizados,
             aparelhosConferir: st.aparelhosConferir,
             conflitos: st.conflitos,
+            avisosOs: plano.avisos.length,
           },
         });
       } catch {
