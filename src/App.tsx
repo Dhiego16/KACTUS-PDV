@@ -295,7 +295,7 @@ export default function App() {
   // programinha local do PC da loja vigia os backups do sistema antigo.
   // De minuto em minuto, dono/atendente com o programinha configurado
   // neste aparelho pergunta se há backup novo; havendo, mescla só o
-  // novo/alterado (mergeShofSync: só clientes/OS de 2026 em diante,
+  // novo/alterado (mergeShofSync: clientes/OS/aparelhos de 2026+,
   // sem produtos; lançamento do PDV nunca é apagado nem sobrescrito,
   // divergência vira conflito visível para o Dono) e confirma com o
   // ack. Técnico não sincroniza. Gateway fora do ar ou sem backup
@@ -324,12 +324,18 @@ export default function App() {
         const mudou =
           !deepEqual(atual.customers, resultado.customers) ||
           !deepEqual(atual.products, resultado.products) ||
-          !deepEqual(atual.orders, resultado.orders);
+          !deepEqual(atual.orders, resultado.orders) ||
+          !deepEqual(atual.deviceSales, resultado.deviceSales);
         if (mudou) {
           update((d) => {
             d.customers = resultado.customers;
             d.products = resultado.products;
             d.orders = resultado.orders;
+            d.deviceSales = resultado.deviceSales;
+            d.nextDeviceSaleNumber = Math.max(
+              d.nextDeviceSaleNumber || 1,
+              resultado.nextDeviceSaleNumber,
+            );
           });
         }
         const st = resultado.stats;
@@ -344,6 +350,9 @@ export default function App() {
             produtosAtualizados: st.produtosAtualizados,
             osNovas: st.osNovas,
             osAtualizadas: st.osAtualizadas,
+            aparelhosNovos: st.aparelhosNovos,
+            aparelhosAtualizados: st.aparelhosAtualizados,
+            aparelhosConferir: st.aparelhosConferir,
             conflitos: st.conflitos,
           },
         });
