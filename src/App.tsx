@@ -24,7 +24,7 @@ import {
 } from './whatsappLocal';
 import { senderGate } from './whatsappSender';
 import {
-  claimNotification, heartbeatWhatsappSender, registrarBloqueioWhatsapp,
+  claimNotification, heartbeatWhatsappSender, pdvBackend, registrarBloqueioWhatsapp,
 } from './cloud';
 import {
   planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
@@ -96,7 +96,7 @@ export default function App() {
     void loadLocalSnapshot().then((snap) => {
       if (!alive || dbTouchedRef.current || !snap) return;
       const current = dbRef.current;
-      if (!shouldUseSnapshot(current, snap, localCacheSavedAt())) return;
+      if (!shouldUseSnapshot(current, snap, localCacheSavedAt(), pdvBackend() ?? undefined)) return;
       const fromLocal = normalizeDB(snap.db);
       dbRef.current = fromLocal;
       setDb(fromLocal);
@@ -294,7 +294,7 @@ export default function App() {
       const res = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, pin }),
+        body: JSON.stringify({ username, pin, backend: pdvBackend() ?? undefined }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         token?: string;
@@ -312,7 +312,14 @@ export default function App() {
         return;
       }
       const { loginWithCustomToken } = await import('./cloud');
-      await loginWithCustomToken(data.token);
+      try {
+        await loginWithCustomToken(data.token);
+      } catch (err) {
+        // Divergência cliente×servidor falha fechado com a causa exata,
+        // não como erro de rede (lacuna 4 do front).
+        setLoginError(err instanceof Error ? err.message : 'Login recusado pelo servidor.');
+        return;
+      }
       setUser(data.user);
       // Tela inicial por função: atendente no PDV, técnico nas OS,
       // dono no Painel. Só na entrada; depois a navegação é livre.

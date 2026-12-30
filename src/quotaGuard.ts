@@ -25,10 +25,13 @@ export const ECO_MODE_MS = 30 * 60 * 1000;
 export function isQuotaError(err: unknown): boolean {
   const code = (err as { code?: unknown })?.code;
   const msg = (err as { message?: unknown })?.message;
+  const status = (err as { status?: unknown })?.status;
   return (
     (typeof code === 'string' && code.includes('resource-exhausted')) ||
     code === 8 ||
-    (typeof msg === 'string' && /RESOURCE_EXHAUSTED|Quota exceeded/i.test(msg))
+    // Supabase/PostgREST: limite temporário chega como HTTP 429.
+    status === 429 ||
+    (typeof msg === 'string' && /RESOURCE_EXHAUSTED|Quota exceeded|too many requests/i.test(msg))
   );
 }
 

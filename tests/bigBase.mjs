@@ -72,7 +72,7 @@ t('telas usam paginação + contagem total (sem despejar a base)', () => {
 });
 
 t('abertura cache-first: cache só vale se a contagem fechar com o servidor', () => {
-  const cloud = readFileSync('src/cloud.ts', 'utf8');
+  const cloud = readFileSync('src/cloudFirestore.ts', 'utf8');
   assert.match(cloud, /getDocsFromCache/);
   assert.match(cloud, /cacheIsComplete\(cached\.size, count\.data\(\)\.count\)/);
   assert.match(cloud, /fetchCollectionCacheFirst/);

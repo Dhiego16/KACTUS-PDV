@@ -58,7 +58,7 @@ assert.match(app, /senderGate\(oficialId, st\.pcId\)/);
 assert.match(app, /claimNotification\(/);
 assert.match(app, /registrarBloqueioWhatsapp\(/);
 assert.match(app, /heartbeatWhatsappSender\(/);
-const cloud = readFileSync('src/cloud.ts', 'utf8');
+const cloud = readFileSync('src/cloudFirestore.ts', 'utf8');
 assert.match(cloud, /runTransaction\(fs, async \(tx\) => \{\s*\n\s*const ref = doc\(fs, 'notifications', id\);/);
 const notif = readFileSync('src/components/Notifications.tsx', 'utf8');
 assert.match(notif, /Usar este PC como enviador oficial/);

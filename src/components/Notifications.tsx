@@ -3,7 +3,7 @@ import type { DB, OrderStatus, User } from '../types';
 import { ORDER_STATUSES } from '../types';
 import { fmtDateTime, normalizeDB, roleLabel, todayISO, uid, whatsappLink } from '../store';
 import { clearedDB } from '../cloudSync';
-import { getIdToken, lerHeartbeatWhatsapp } from '../cloud';
+import { getIdToken, lerHeartbeatWhatsapp, pdvBackend } from '../cloud';
 import { senderGate, senderOnline, type SenderHeartbeat } from '../whatsappSender';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import {
@@ -24,7 +24,7 @@ async function callChangePin(body: Record<string, unknown>): Promise<string | nu
     const res = await fetch('/api/change-pin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, backend: pdvBackend() ?? undefined }),
     });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     return res.ok ? null : data.error || 'O servidor recusou a operação.';
@@ -377,7 +377,7 @@ export default function Notifications({
       const res = await fetch('/api/reset-data', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-        body: JSON.stringify({ confirm: 'APAGAR_TODOS_OS_DADOS' }),
+        body: JSON.stringify({ confirm: 'APAGAR_TODOS_OS_DADOS', backend: pdvBackend() ?? undefined }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;

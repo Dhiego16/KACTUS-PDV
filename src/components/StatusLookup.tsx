@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { ORDER_STATUSES } from '../types';
 import { brl, fmtDate, fmtExpectedDate } from '../store';
+import { pdvBackend } from '../cloud';
 
 interface PublicStatus {
   number: number;
@@ -41,7 +42,7 @@ export default function StatusLookup() {
       const res = await fetch('/api/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ number: num, phone }),
+        body: JSON.stringify({ number: num, phone, backend: pdvBackend() ?? undefined }),
       });
       const data = (await res.json().catch(() => ({}))) as PublicStatus & { error?: string };
       if (!res.ok) {

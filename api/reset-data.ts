@@ -23,6 +23,15 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from './_lib/http.js';
+import { dbErrorMessage } from './_lib/dbError.js';
+import { resolveBackend } from './_lib/backend.js';
+import {
+  asAuthLookup,
+  getSupabaseDeps,
+  SUPABASE_MISSING_ERROR,
+  verifyStaffJwt,
+  type SupabaseDeps,
+} from './_lib/supabase.js';
 
 export const RESET_CONFIRM = 'APAGAR_TODOS_OS_DADOS';
 
@@ -169,6 +178,105 @@ export function createResetDataHandler(admin: AdminDeps | null) {
   };
 }
 
+// ---- Ramo Supabase (PDV_BACKEND=supabase) ----
+// A limpeza vira UMA transação no banco (RPC reset_shop_data: cerca de
+// época +1, apaga, recarimba compatibilidades, zera créditos) — sem a
+// janela de falha parcial do Firestore. A RPC roda COM O JWT do
+// usuário (is_admin confere claim + papel atual); o servidor confere
+// antes assinatura, papel atual e token_version, como no change-pin.
+// Resposta no mesmo formato do ramo Firestore (nomes de coleção).
+const TABLE_TO_COLLECTION: Record<string, string> = {
+  customers: 'customers',
+  products: 'products',
+  orders: 'orders',
+  sales: 'sales',
+  expenses: 'expenses',
+  cash_sessions: 'cashSessions',
+  notifications: 'notifications',
+  subscriptions: 'subscriptions',
+};
+
+export function createSupabaseResetDataHandler(deps: SupabaseDeps | null) {
+  return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
+    if (req.method !== 'POST') {
+      send(res, 405, { error: 'Método não permitido.' });
+      return;
+    }
+    if (!deps) {
+      send(res, 503, { error: SUPABASE_MISSING_ERROR });
+      return;
+    }
+    const token = bearerToken(req);
+    const claims = token ? verifyStaffJwt(deps, token) : null;
+    if (!claims) {
+      send(res, 401, { error: 'Não autorizado.' });
+      return;
+    }
+    try {
+      const caller = asAuthLookup(
+        await deps.rpc('auth_lookup_user_by_id', { p_user_id: claims.appUserId }),
+      );
+      if (
+        !caller ||
+        caller.user.active === false ||
+        caller.credential?.tokenVersion !== claims.tokenVersion
+      ) {
+        send(res, 401, { error: 'Não autorizado.' });
+        return;
+      }
+      if (caller.user.role !== 'admin') {
+        send(res, 403, {
+          error: 'Somente o dono (admin) pode apagar os dados da loja.',
+        });
+        return;
+      }
+      const body = readJsonBody(req);
+      if (body.confirm !== RESET_CONFIRM) {
+        send(res, 400, { error: 'Confirmação da limpeza não confere.' });
+        return;
+      }
+      const result = (await deps.rpc(
+        'reset_shop_data',
+        { p_confirm: RESET_CONFIRM },
+        token as string,
+      )) as {
+        dataEpoch?: number;
+        nextOrderNumber?: number;
+        nextSaleNumber?: number;
+        deleted?: Record<string, number>;
+      } | null;
+      if (!result || typeof result.dataEpoch !== 'number') {
+        send(res, 503, { error: dbErrorMessage(new Error('reset sem retorno')) });
+        return;
+      }
+      const deleted: Record<string, number> = {};
+      const remaining: Record<string, number> = {};
+      for (const name of RESET_COLLECTIONS) {
+        const table =
+          Object.entries(TABLE_TO_COLLECTION).find(([, c]) => c === name)?.[0] ??
+          name;
+        deleted[name] = result.deleted?.[table] ?? 0;
+        remaining[name] = 0;
+      }
+      send(res, 200, {
+        ok: true,
+        dataEpoch: result.dataEpoch,
+        nextOrderNumber: result.nextOrderNumber ?? 1001,
+        nextSaleNumber: result.nextSaleNumber ?? 5001,
+        deleted,
+        remaining,
+      });
+    } catch (err) {
+      send(res, 503, { error: dbErrorMessage(err) });
+    }
+  };
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const backend = resolveBackend(req, res);
+  if (!backend) return;
+  if (backend === 'supabase') {
+    return createSupabaseResetDataHandler(getSupabaseDeps())(req, res);
+  }
   return createResetDataHandler(getAdmin())(req, res);
 }

@@ -11,6 +11,26 @@
 import type { DB } from './types';
 import { defaultSettings, normalizeDB, seedDB } from './store';
 
+export type PdvBackend = 'firestore' | 'supabase';
+
+/** Flag de backend (VITE_PDV_BACKEND, build-time). Ausente = firestore
+ * (produção atual, antes da virada). Valor desconhecido NÃO cai para
+ * nenhum dos dois: erro explícito, falha fechado — login num banco e
+ * dados no outro é o pior cenário da migração. Sem dual-write. */
+export function pdvBackendFromEnv(
+  env: Record<string, string | undefined>,
+): { backend: PdvBackend } | { error: string } {
+  const raw = (env.VITE_PDV_BACKEND ?? '').trim().toLowerCase();
+  if (!raw || raw === 'firestore') return { backend: 'firestore' };
+  if (raw === 'supabase') {
+    if (!env.VITE_SUPABASE_URL || !(env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY)) {
+      return { error: 'Supabase não configurado neste aparelho (faltam VITE_SUPABASE_URL/VITE_SUPABASE_ANON_KEY).' };
+    }
+    return { backend: 'supabase' };
+  }
+  return { error: `Backend de dados desconhecido (VITE_PDV_BACKEND="${raw}") — sincronização desligada por segurança.` };
+}
+
 /** Coleções de entidades (um documento por entidade, id = id da entidade). */
 export const COLLECTIONS = [
   'users',
@@ -26,6 +46,21 @@ export const COLLECTIONS = [
 ] as const;
 
 export type CollectionName = (typeof COLLECTIONS)[number];
+
+/** Estado visível da nuvem (selo na tela). Mesmo contrato nos dois
+ * backends: fila pendente = 'syncing', escrita/leitura recusada ou
+ * canal caído nunca vira 'online'. */
+export type CloudStatus = 'off' | 'connecting' | 'syncing' | 'online' | 'offline' | 'error';
+
+/** Contrato que o App conhece da camada de nuvem (Firestore ou Supabase). */
+export interface CloudHandle {
+  /** Empurra o diff de uma mudança local (não bloqueia; retenta sozinho). */
+  pushDiff(prev: DB, next: DB): void;
+  /** Reserva um número de OS/venda na nuvem (atômica).
+   * `localValue` é o contador atual do aparelho (nunca reserva abaixo dele). */
+  reserveNumber(kind: 'order' | 'sale', localValue: number, localEpoch: number): Promise<number | null>;
+  stop(): void;
+}
 
 
 export const META_SETTINGS_ID = 'settings';
@@ -80,11 +115,31 @@ export function stripUndefined<T>(value: T): T {
 export function describeSyncError(err: unknown, context: string): string {
   const code = (err as { code?: unknown })?.code;
   const msg = (err as { message?: unknown })?.message;
+  const status = (err as { status?: unknown })?.status;
   if (
     (typeof code === 'string' && code.includes('resource-exhausted')) ||
     (typeof msg === 'string' && /RESOURCE_EXHAUSTED|Quota exceeded/i.test(msg))
   ) {
     return 'Limite de uso do banco de dados atingido por hoje — salvando neste aparelho, sincroniza quando o limite resetar.';
+  }
+  // Supabase/PostgREST (migração 30/12/2026): mesmos cuidados do ramo
+  // Firestore — erro de infra nunca vira "senha incorreta" e o selo
+  // nomeia a causa sem vazar detalhe interno.
+  if (typeof msg === 'string' && msg.includes('data_epoch_mismatch')) {
+    return 'Os dados da loja foram limpos em outro aparelho — recarregando a base nova antes de enviar.';
+  }
+  if (code === '42501' || (typeof msg === 'string' && /row-level security/i.test(msg))) {
+    return `${context}: escrita recusada pela permissão do banco (RLS) — salvando neste aparelho.`;
+  }
+  if (
+    status === 401 ||
+    code === 'PGRST301' ||
+    (typeof msg === 'string' && /JWT (expired|invalid)|invalid JWT/i.test(msg))
+  ) {
+    return 'Sessão expirada — saia e entre novamente para sincronizar. Nada foi perdido neste aparelho.';
+  }
+  if (status === 429 || (typeof msg === 'string' && /too many requests/i.test(msg))) {
+    return 'Banco de dados temporariamente limitado — salvando neste aparelho, sincroniza sozinho em seguida.';
   }
   const message = (err as { message?: unknown })?.message;
   const detail =
@@ -177,7 +232,20 @@ export interface StockDelta {
   delta: number;
 }
 
+/** Id único de um diff (idempotência da fila offline, 30/12/2026):
+ * reenvio após timeout/reload carrega o MESMO id, para o servidor
+ * reconhecer o que já aplicou (delta de estoque não baixa em dobro). */
+export function newDiffId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  return `diff-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export interface Diff {
+  /** Idempotência: nasce com o diff e sobrevive na fila persistida.
+   * Opcional só para fila antiga (sem id) continuar legível — o
+   * parseOutbox atribui um na carga. */
+  id?: string;
   /** Geração dos dados em que a mudança nasceu. Diff de geração antiga
    * (fila offline de antes da limpeza total) é descartado, nunca enviado. */
   dataEpoch: number;
@@ -245,7 +313,7 @@ export function diffDB(prev: DB, next: DB): Diff {
     (prev.panelCredits ?? 0) === (next.panelCredits ?? 0)
       ? null
       : Math.max(0, Math.floor(next.panelCredits ?? 0));
-  return { dataEpoch: next.dataEpoch ?? 0, upserts, patches, stockDeltas, deletes, settings, panelCredits };
+  return { id: newDiffId(), dataEpoch: next.dataEpoch ?? 0, upserts, patches, stockDeltas, deletes, settings, panelCredits };
 }
 
 /** Campos que mudaram entre duas versões do mesmo documento. */
@@ -362,6 +430,25 @@ export function cacheIsComplete(cacheSize: number, serverCount: number): boolean
 /** Chave versionada da fila offline persistida (Fase 2, item 2f). */
 export const OUTBOX_STORAGE_KEY = 'kactus-pdv-outbox-v1';
 
+/** Fila offline é POR BACKEND (migração Supabase, 30/12/2026): diff
+ * pendente do Firestore nunca é despejado no Supabase nem o contrário
+ * (rollback não mistura bases). Firestore mantém a chave histórica. */
+export function outboxStorageKey(backend: 'firestore' | 'supabase'): string {
+  return backend === 'supabase' ? `${OUTBOX_STORAGE_KEY}:supabase` : OUTBOX_STORAGE_KEY;
+}
+
+/** Lançado quando a nuvem já está numa geração nova (limpeza total feita
+ * em outro aparelho): criar OS/venda com o contador antigo reusaria
+ * número e ressuscitaria dado apagado. Quem chama avisa e aborta.
+ * Mora aqui (lógica pura) para os dois backends lançarem a MESMA classe
+ * e o `instanceof` das telas valer nos dois. */
+export class DataEpochChangedError extends Error {
+  constructor() {
+    super('Os dados da loja foram limpos em outro aparelho. Aguarde a sincronização e tente de novo.');
+    this.name = 'DataEpochChangedError';
+  }
+}
+
 /** Serializa a fila para o localStorage (JSON com versão). */
 export function serializeOutbox(outbox: Diff[]): string {
   return JSON.stringify({ v: 1, diffs: outbox });
@@ -387,6 +474,9 @@ export function parseOutbox(raw: string | null): Diff[] {
           Array.isArray((d as Diff).deletes),
       )
       .map((d) => ({
+        // Fila antiga sem id ganha um na carga (e ele persiste no
+        // próximo serialize): reenvio passa a ser reconhecível.
+        id: typeof (d as Diff).id === 'string' && (d as Diff).id ? (d as Diff).id : newDiffId(),
         dataEpoch:
           typeof (d as Diff).dataEpoch === 'number' ? (d as Diff).dataEpoch : 0,
         upserts: d.upserts,

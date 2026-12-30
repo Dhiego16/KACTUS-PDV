@@ -47,8 +47,8 @@ t('cache parcial (5.000 de 6.814) não é completo; igual é', () => {
   assert.equal(cs.cacheIsComplete(0, 0), false);
 });
 
-t('cloud.ts usa WriteBatch, contagem do servidor e selo syncing', () => {
-  const cloud = readFileSync('src/cloud.ts', 'utf8');
+t('cloudFirestore.ts usa WriteBatch, contagem do servidor e selo syncing', () => {
+  const cloud = readFileSync('src/cloudFirestore.ts', 'utf8');
   assert.match(cloud, /writeBatch\(fs\)/);
   assert.match(cloud, /batch\.commit\(\)/);
   assert.match(cloud, /getCountFromServer/);

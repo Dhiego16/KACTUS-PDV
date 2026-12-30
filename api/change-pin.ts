@@ -24,7 +24,15 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from './_lib/http.js';
-import { GENERIC_LOGIN_ERROR, SEED_PIN, SEED_USER_IDS } from './login.js';
+import { GENERIC_LOGIN_ERROR, pinHashParams, SEED_PIN, SEED_USER_IDS } from './login.js';
+import { resolveBackend } from './_lib/backend.js';
+import {
+  asAuthLookup,
+  getSupabaseDeps,
+  SUPABASE_MISSING_ERROR,
+  verifyStaffJwt,
+  type SupabaseDeps,
+} from './_lib/supabase.js';
 import { dbErrorMessage } from './_lib/dbError.js';
 
 export const CHANGE_PIN_MIN_LENGTH = 4;
@@ -139,6 +147,112 @@ export function createChangePinHandler(admin: AdminDeps | null) {
   };
 }
 
+// ---- Ramo Supabase (PDV_BACKEND=supabase) ----
+// Mesmas regras do ramo Firestore. Autenticação: JWT HS256 da equipe
+// (assinatura + expiração) E conferência do papel/token_version
+// ATUAIS no banco — token de usuário rebaixado/excluído ou de antes da
+// última troca de PIN não vale. Trocar o PIN incrementa token_version
+// e revoga refresh tokens: sessões antigas caem na hora.
+export function createSupabaseChangePinHandler(deps: SupabaseDeps | null) {
+  return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
+    if (req.method !== 'POST') {
+      send(res, 405, { error: 'Método não permitido.' });
+      return;
+    }
+    if (!deps) {
+      send(res, 503, { error: SUPABASE_MISSING_ERROR });
+      return;
+    }
+    const token = bearerToken(req);
+    const claims = token ? verifyStaffJwt(deps, token) : null;
+    if (!claims) {
+      send(res, 401, { error: 'Não autorizado.' });
+      return;
+    }
+    try {
+      const caller = asAuthLookup(
+        await deps.rpc('auth_lookup_user_by_id', { p_user_id: claims.appUserId }),
+      );
+      if (
+        !caller ||
+        caller.user.active === false ||
+        caller.user.role !== claims.appRole ||
+        caller.credential?.tokenVersion !== claims.tokenVersion
+      ) {
+        send(res, 401, { error: 'Não autorizado.' });
+        return;
+      }
+      const body = readJsonBody(req);
+      const userId = typeof body.userId === 'string' ? body.userId : '';
+      if (!userId) {
+        send(res, 400, { error: 'Informe o usuário.' });
+        return;
+      }
+      const isAdmin = caller.user.role === 'admin';
+      const isSelf = claims.appUserId === userId;
+
+      if (body.deleteCredentials === true) {
+        if (!isAdmin) {
+          send(res, 403, { error: 'Somente o dono (admin) pode fazer isso.' });
+          return;
+        }
+        await deps.rpc('auth_delete_credentials', {
+          p_user_id: userId,
+          p_actor_user_id: claims.appUserId,
+        });
+        send(res, 200, { ok: true });
+        return;
+      }
+
+      const newPin = typeof body.newPin === 'string' ? body.newPin.trim() : '';
+      if (newPin.length < CHANGE_PIN_MIN_LENGTH) {
+        send(res, 400, { error: 'A nova senha precisa ter pelo menos 4 dígitos.' });
+        return;
+      }
+      if (!isSelf && !isAdmin) {
+        send(res, 403, { error: 'Somente o dono (admin) pode fazer isso.' });
+        return;
+      }
+      if (isSelf && !isAdmin) {
+        const currentPin =
+          typeof body.currentPin === 'string' ? body.currentPin.trim() : '';
+        const target = asAuthLookup(
+          await deps.rpc('auth_lookup_user_by_id', { p_user_id: userId }),
+        );
+        if (!target) {
+          send(res, 404, { error: 'Usuário não encontrado.' });
+          return;
+        }
+        const cred = target.credential;
+        const ok =
+          cred?.salt && cred?.hash
+            ? verifyPin(currentPin, { salt: cred.salt, hash: cred.hash })
+            : SEED_USER_IDS.includes(userId) && currentPin === SEED_PIN;
+        if (!ok) {
+          send(res, 401, { error: GENERIC_LOGIN_ERROR });
+          return;
+        }
+      }
+      const params = pinHashParams(newPin);
+      await deps.rpc('auth_set_pin', {
+        p_user_id: userId,
+        p_salt: params.p_salt,
+        p_hash: params.p_hash,
+        p_params: params.p_params,
+        p_actor_user_id: claims.appUserId,
+      });
+      send(res, 200, { ok: true });
+    } catch (err) {
+      send(res, 503, { error: dbErrorMessage(err) });
+    }
+  };
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
+  const backend = resolveBackend(req, res);
+  if (!backend) return;
+  if (backend === 'supabase') {
+    return createSupabaseChangePinHandler(getSupabaseDeps())(req, res);
+  }
   return createChangePinHandler(getAdmin())(req, res);
 }

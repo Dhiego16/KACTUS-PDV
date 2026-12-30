@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DB, OrderPhoto, OrderStatus, ServiceOrder, User } from '../types';
 import { ORDER_STATUSES } from '../types';
 import { brl, buildNotificationMessage, canEditDiagnosis, canSeeDevicePassword, deliveredUnpaidWarning, fmtDate, fmtDateTime, fmtExpectedDate, formatCpfCnpj, isDeliveredUnpaid, normalizeExpectedDate, orderTotal, quickExpectedDate, searchWarranty, toDatetimeLocalValue, todayISO, uid, validateOrderForm, warrantyText, whatsappLink } from '../store';
-import { reserveOrderNumber, DataEpochChangedError } from '../cloud';
+import { reserveOrderNumber, DataEpochChangedError, fetchOrderPhotos } from '../cloud';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import { PrintDoc, PrintPreview } from './PrintDoc';
 import { OS_PRINT_FORMAT } from '../printFormat';
@@ -583,6 +583,15 @@ function OrderDetail({
     return () => window.removeEventListener('keydown', h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Fotos da OS sob demanda (Supabase: order_photos fora da carga
+  // inicial/Realtime; Firestore: já vêm no documento e isto é no-op).
+  // A camada de nuvem injeta as fotos no DB da tela ao chegarem, sem
+  // quebrar edição nem impressão.
+  useEffect(() => {
+    void fetchOrderPhotos(order.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order.id]);
 
   const customer = db.customers.find((c) => c.id === order.customerId);
   const live: ServiceOrder = { ...order, status, diagnosis, serviceDone, devicePassword, discount, internalNotes: notes, technicianId };

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
 const orders = readFileSync('src/components/Orders.tsx', 'utf8');
-const cloud = readFileSync('src/cloud.ts', 'utf8');
+const cloud = readFileSync('src/cloudFirestore.ts', 'utf8');
 const app = readFileSync('src/App.tsx', 'utf8');
 
 // 1. Aviso interno nasce mesmo sem telefone do cliente (telefone só

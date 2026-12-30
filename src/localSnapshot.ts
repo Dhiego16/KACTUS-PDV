@@ -19,6 +19,25 @@ export interface LocalSnapshot {
   savedAt: number;
   dataEpoch: number;
   db: DB;
+  /** Backend que gravou o backup (migração Supabase, 30/12/2026).
+   * Ausente = era Firestore. Backup de outro backend nunca entra:
+   * rollback não mistura bases. */
+  backend?: 'firestore' | 'supabase';
+  /** Cursor do log de mudanças (sync_changes.seq) já aplicado neste
+   * aparelho, quando o backend é Supabase. Ausente = sem cursor
+   * (leitura completa paginada na próxima abertura). */
+  cursor?: number;
+}
+
+/** Backend/cursor que os próximos salvamentos devem carimbar. Quem
+ * liga é a camada de nuvem ao iniciar (setSnapshotSyncMeta); antes
+ * disso o backup segue sem carimbo, como sempre foi. */
+let snapshotMeta: { backend?: 'firestore' | 'supabase'; cursor?: number } = {};
+export function setSnapshotSyncMeta(meta: {
+  backend?: 'firestore' | 'supabase';
+  cursor?: number;
+}): void {
+  snapshotMeta = { ...snapshotMeta, ...meta };
 }
 
 /** Registros que contam para saber se um backup está mais completo. */
@@ -30,12 +49,18 @@ export function snapshotRecordCount(db: DB): number {
 }
 
 /** Monta o snapshot gravável (sem fotos de OS). Puro/testável. */
-export function makeSnapshot(db: DB, savedAt: number): LocalSnapshot {
+export function makeSnapshot(
+  db: DB,
+  savedAt: number,
+  meta: { backend?: 'firestore' | 'supabase'; cursor?: number } = snapshotMeta,
+): LocalSnapshot {
   return {
     v: 1,
     savedAt,
     dataEpoch: db.dataEpoch ?? 0,
     db: { ...db, orders: db.orders.map((o) => ({ ...o, photos: [] })) },
+    ...(meta.backend ? { backend: meta.backend } : {}),
+    ...(typeof meta.cursor === 'number' ? { cursor: meta.cursor } : {}),
   };
 }
 
@@ -51,8 +76,12 @@ export function shouldUseSnapshot(
   current: DB,
   snapshot: LocalSnapshot | null,
   currentSavedAt: number,
+  backend?: 'firestore' | 'supabase',
 ): boolean {
   if (!snapshot || snapshot.v !== 1 || !snapshot.db) return false;
+  // Backup gravado pelo outro backend não entra (rollback limpo).
+  // Backup sem carimbo é da era Firestore: só entra no Firestore.
+  if (backend && (snapshot.backend ?? 'firestore') !== backend) return false;
   const currentEpoch = current.dataEpoch ?? 0;
   if (snapshot.dataEpoch > currentEpoch) return true;
   if (snapshot.dataEpoch < currentEpoch) return false;
