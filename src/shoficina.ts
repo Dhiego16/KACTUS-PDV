@@ -202,6 +202,24 @@ export function shofOrderStatus(
     }
     return { status: 'Entregue', arquivada: true };
   }
+  // Situações abertas que o SHOficina pode trazer (30/12/2026, pedido
+  // do Dhiego de avisar o cliente quando a OS cai já com status): sem
+  // este mapeamento elas caíam em "Entregue" e o aviso nunca nascia.
+  // "entregue" vem antes de reparo para "entregue sem reparo" não
+  // virar "Em reparo" pelo pedaço "em reparo" dentro de "sem reparo".
+  if (sit.includes('entregue')) return { status: 'Entregue', arquivada: false };
+  if (
+    sit.includes('em reparo') || sit.includes('reparando') ||
+    sit.includes('em conserto') || sit.includes('consertando')
+  ) {
+    return { status: 'Em reparo', arquivada: false };
+  }
+  if (sit.includes('em analise') || sit.includes('analisando') || sit.includes('diagnostico')) {
+    return { status: 'Em análise', arquivada: false };
+  }
+  if (sit.includes('recebido') || sit.includes('recebida')) {
+    return { status: 'Recebido', arquivada: false };
+  }
   return { status: 'Entregue', arquivada: false };
 }
 
@@ -567,6 +585,25 @@ export interface ShofSyncStats extends ShofStats {
   conflitos: number;
 }
 
+/** OS que entrou agora pelo sync ou cujo status mudou agora ao
+ * aplicar o pacote (30/12/2026): é daqui que nasce o aviso de
+ * WhatsApp ao cliente (src/shofNotices.ts). Conflito não gera evento
+ * (o PDV ganhou, nada mudou), reprocessar o mesmo pacote também não
+ * (baseline igual = nenhuma aplicação), e OS arquivada por idade
+ * entra como "Entregue", que o planejador de avisos ignora. */
+export interface ShofOsEvento {
+  legacyId: string;
+  orderId: string;
+  orderNumber: number;
+  status: OrderStatus;
+  tipo: 'nova' | 'status';
+  /** Dia de entrada no SHOficina (YYYY-MM-DD, '' se ilegível). */
+  entrada: string;
+  /** Dia em que ficou pronta / saiu, quando o pacote traz. */
+  pronto: string;
+  saida: string;
+}
+
 export interface ShofSyncResult {
   customers: Customer[];
   products: Product[];
@@ -576,6 +613,7 @@ export interface ShofSyncResult {
   stats: ShofSyncStats;
   novoEstado: ShofSyncEstado;
   conflitos: ShofConflito[];
+  osEventos: ShofOsEvento[];
 }
 
 /** JSON com chaves ordenadas (recursivo), para hash estável. */
@@ -786,6 +824,7 @@ export function mergeShofSync(
     }
   }
   const conflitos: ShofConflito[] = [];
+  const osEventos: ShofOsEvento[] = [];
   const registrarConflito = (c: ShofConflito) => {
     const i = conflitos.findIndex((x) => x.chave === c.chave);
     if (i >= 0) conflitos[i] = c;
@@ -957,6 +996,12 @@ export function mergeShofSync(
       stats.osNovas += 1;
       if (status === 'Aguard. aprovação') stats.osAbertasRecentes += 1;
       if (arquivada) stats.osArquivadas += 1;
+      osEventos.push({
+        legacyId: rec.legacyId, orderId: built.id, orderNumber: built.number,
+        status, tipo: 'nova',
+        entrada: diaDoPacote(rec.entrada), pronto: diaDoPacote(rec.pronto),
+        saida: diaDoPacote(rec.saida),
+      });
       continue;
     }
     const pdvHash = hashEstavel(osCanonPdv(existing));
@@ -995,6 +1040,17 @@ export function mergeShofSync(
       if (mudou) {
         if (status === 'Aguard. aprovação') stats.osAbertasRecentes += 1;
         if (arquivada) stats.osArquivadas += 1;
+      }
+      // Status que ficou valendo no PDV mudou agora: evento para o
+      // aviso ao cliente. Sem mudança de status, sem aviso novo.
+      if (existing.status !== statusAntigo) {
+        osEventos.push({
+          legacyId: rec.legacyId, orderId: existing.id,
+          orderNumber: existing.number, status: existing.status,
+          tipo: 'status',
+          entrada: diaDoPacote(rec.entrada), pronto: diaDoPacote(rec.pronto),
+          saida: diaDoPacote(rec.saida),
+        });
       }
     }
     novoEstado[chave] = { shof: shofHash, pdv: hashEstavel(osCanonPdv(existing)) };
@@ -1072,5 +1128,5 @@ export function mergeShofSync(
   }
 
   stats.conflitos = conflitos.length;
-  return { customers, products, orders, deviceSales, nextDeviceSaleNumber, stats, novoEstado, conflitos };
+  return { customers, products, orders, deviceSales, nextDeviceSaleNumber, stats, novoEstado, conflitos, osEventos };
 }
