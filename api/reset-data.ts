@@ -45,6 +45,7 @@ export const RESET_COLLECTIONS = [
   'cashSessions',
   'notifications',
   'subscriptions',
+  'deviceSales',
 ] as const;
 
 export function createResetDataHandler(admin: AdminDeps | null) {
@@ -111,6 +112,7 @@ export function createResetDataHandler(admin: AdminDeps | null) {
       {
         nextOrderNumber: 1001,
         nextSaleNumber: 5001,
+        nextDeviceSaleNumber: 1,
         dataEpoch,
         resetAt: new Date().toISOString(),
         resetBy: claims.uid,
@@ -162,6 +164,7 @@ export function createResetDataHandler(admin: AdminDeps | null) {
       dataEpoch,
       nextOrderNumber: 1001,
       nextSaleNumber: 5001,
+      nextDeviceSaleNumber: 1,
       deleted,
       remaining,
     });
@@ -194,6 +197,7 @@ const TABLE_TO_COLLECTION: Record<string, string> = {
   cash_sessions: 'cashSessions',
   notifications: 'notifications',
   subscriptions: 'subscriptions',
+  device_sales: 'deviceSales',
 };
 
 export function createSupabaseResetDataHandler(deps: SupabaseDeps | null) {
@@ -243,6 +247,7 @@ export function createSupabaseResetDataHandler(deps: SupabaseDeps | null) {
         dataEpoch?: number;
         nextOrderNumber?: number;
         nextSaleNumber?: number;
+        nextDeviceSaleNumber?: number;
         deleted?: Record<string, number>;
       } | null;
       if (!result || typeof result.dataEpoch !== 'number') {
@@ -263,6 +268,7 @@ export function createSupabaseResetDataHandler(deps: SupabaseDeps | null) {
         dataEpoch: result.dataEpoch,
         nextOrderNumber: result.nextOrderNumber ?? 1001,
         nextSaleNumber: result.nextSaleNumber ?? 5001,
+        nextDeviceSaleNumber: result.nextDeviceSaleNumber ?? 1,
         deleted,
         remaining,
       });
