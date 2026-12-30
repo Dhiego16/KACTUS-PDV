@@ -458,8 +458,13 @@ kbd {
 #print-root { display: none; }
 .print-area { display: none; }
 @media print {
+  /* Sem isto, o color-scheme: dark do tema da tela faz o navegador
+     pintar a área da margem da folha de escuro — a "moldura feia"
+     em volta da OS e da venda de aparelho (foto do Dhiego em
+     30/12/2026). Impressão é sempre preto no branco. */
+  :root { color-scheme: light; }
   html, body, #root { height: auto !important; }
-  body { background: #fff; }
+  html, body { background: #fff !important; }
   body > *:not(#print-root) { display: none !important; }
   #print-root { display: block !important; }
   .print-area {
