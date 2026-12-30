@@ -322,6 +322,13 @@ export interface DeviceSale {
   createdAt: string;
   /** Sale gerada no caixa por esta venda (null/ausente se não gerou). */
   saleId?: string | null;
+  /** Venda importada do SHOficina (30/12/2026): chave legada
+   * "<venda>:<item>" da sincronização automática. Ausente = venda
+   * lançada direto no PDV. Importada nunca gera Sale/caixa. */
+  legacyId?: string;
+  /** Pendência de conferência do Dono (ex.: IMEI ausente/inválido/
+   * duplicado na importação do SHOficina). Ausente = nada a conferir. */
+  reviewNote?: string;
 }
 
 export interface DB {
