@@ -16,7 +16,7 @@ import {
 } from '../shoficinaSync';
 import { unitvStatus, type UnitvStatus } from '../unitvSync';
 import {
-  listPrinters, loadPrintAuto, printTestPage, savePrintAuto,
+  listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
   type InstalledPrinter, type PrinterKind,
 } from '../printers';
 
@@ -181,9 +181,13 @@ export default function Notifications({
     try {
       const lista = await listPrinters(waCfg);
       setInstalledPrinters(lista);
-      setPrinterStatus(lista.length
+      const versao = versaoPrograma();
+      const avisoVersao = programaDesatualizado()
+        ? ` ATENÇÃO: o programinha rodando neste PC é a versão ${versao || 'antiga (sem carimbo)'}; baixe o zip ${VERSAO_MINIMA_PROGRAMA} ou mais novo do Drive, substitua sem apagar gateway\\dados nem config.json, feche a janela preta antiga e abra o iniciar.bat de novo.`
+        : ` Programinha versão ${versao}.`;
+      setPrinterStatus((lista.length
         ? `${lista.length} impressora(s) neste PC. Escolha a da OS (A4) e a do cupom (térmica) e salve.`
-        : 'O programa respondeu, mas não achou impressora instalada neste PC.');
+        : 'O programa respondeu, mas não achou impressora instalada neste PC.') + avisoVersao);
     } catch {
       setInstalledPrinters([]);
       setPrinterStatus('Não achei o programa neste PC (janela preta fechada ou chave errada). Abra o programa no PC da loja e busque de novo — ou digite o nome exato da impressora como reserva.');
@@ -197,7 +201,7 @@ export default function Notifications({
     setPrinterStatus(`Mandando a página de teste para ${nome}…`);
     try {
       await printTestPage(waCfg, kind, nome, db.settings.shopName);
-      setPrinterStatus(`Teste enviado para ${nome}. Confira se a folha saiu nela.`);
+      setPrinterStatus(`Teste enviado para ${nome} (programinha versão ${versaoPrograma() || 'antiga'}). Confira se a folha saiu nela.`);
     } catch (e) {
       setPrinterStatus(`Não consegui testar: ${e instanceof Error ? e.message : 'programa do PC sem resposta'}.`);
     } finally {
