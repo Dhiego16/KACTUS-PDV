@@ -77,12 +77,25 @@ export interface InstalledPrinter {
   padrao: boolean;
 }
 
+/** Versão mínima do programinha local para a impressão direta. */
+export const VERSAO_MINIMA_PROGRAMA = '2026-12-30-15h10';
+
+/** Versão do programinha que respondeu por último neste aparelho. */
+let versaoProgramaAtual = '';
+export function versaoPrograma(): string { return versaoProgramaAtual; }
+
+/** Programinha antigo (sem carimbo ou anterior ao mínimo)? */
+export function programaDesatualizado(): boolean {
+  return !versaoProgramaAtual || versaoProgramaAtual < VERSAO_MINIMA_PROGRAMA;
+}
+
 /** Impressoras instaladas no PC da loja, listadas pelo programinha. */
 export async function listPrinters(cfg: WhatsappLocalConfig): Promise<InstalledPrinter[]> {
   const res = await chamar(cfg, '/impressoras', undefined, 10000);
   if (res.status === 401) throw new Error('Chave incorreta. Confira a chave no arquivo config.json do programa no PC.');
   if (!res.ok) throw new Error('O programa do PC respondeu com erro ao listar as impressoras.');
-  const data = (await res.json()) as { impressoras?: InstalledPrinter[] };
+  const data = (await res.json()) as { impressoras?: InstalledPrinter[]; versao?: string };
+  versaoProgramaAtual = String(data.versao || '');
   return Array.isArray(data.impressoras) ? data.impressoras : [];
 }
 
@@ -97,8 +110,9 @@ export interface PrintJob {
 export async function printViaGateway(cfg: WhatsappLocalConfig, job: PrintJob): Promise<void> {
   const res = await chamar(cfg, '/imprimir', { method: 'POST', body: JSON.stringify(job) }, 60000);
   if (res.status === 401) throw new Error('Chave incorreta.');
+  const data = (await res.json().catch(() => ({}))) as { erro?: string; versao?: string };
+  if (data.versao) versaoProgramaAtual = String(data.versao);
   if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as { erro?: string };
     throw new Error(data.erro || 'O programa do PC não conseguiu imprimir.');
   }
 }
