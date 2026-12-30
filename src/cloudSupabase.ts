@@ -89,6 +89,7 @@ export const TABLE_BY_COLLECTION: Record<string, string> = {
   compatibilities: 'compatibilities',
   subscriptions: 'subscriptions',
   deviceSales: 'device_sales',
+  receivables: 'receivables',
 };
 export const COLLECTION_BY_TABLE: Record<string, string> = Object.fromEntries(
   Object.entries(TABLE_BY_COLLECTION).map(([c, t]) => [t, c]),
@@ -98,7 +99,7 @@ export const COLLECTION_BY_TABLE: Record<string, string> = Object.fromEntries(
  * delete vai na ordem inversa. */
 export const WRITE_ORDER = [
   'users', 'customers', 'products', 'subscriptions', 'compatibilities',
-  'orders', 'sales', 'deviceSales', 'expenses', 'cashSessions', 'notifications',
+  'orders', 'sales', 'deviceSales', 'receivables', 'expenses', 'cashSessions', 'notifications',
 ] as const;
 
 type Doc = Record<string, unknown>;
@@ -291,6 +292,20 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('review_note', 'reviewNote', strOrNull(doc.reviewNote));
       put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
       break;
+    case 'receivables':
+      put('customer_id', 'customerId', strOrNull(doc.customerId));
+      put('customer_name', 'customerName', str(doc.customerName));
+      put('customer_phone', 'customerPhone', str(doc.customerPhone));
+      put('source_type', 'sourceType', ['os','venda','aparelho','manual'].includes(str(doc.sourceType)) ? str(doc.sourceType) : 'manual');
+      put('source_id', 'sourceId', strOrNull(doc.sourceId));
+      put('source_label', 'sourceLabel', str(doc.sourceLabel));
+      put('description', 'description', str(doc.description));
+      put('total_amount', 'totalAmount', num(doc.totalAmount));
+      put('installments', 'installments', Array.isArray(doc.installments) ? doc.installments : []);
+      put('status', 'status', ['aberta','parcial','paga','cancelada'].includes(str(doc.status)) ? str(doc.status) : 'aberta');
+      put('created_by', 'createdBy', str(doc.createdBy));
+      put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
+      break;
     default:
       break;
   }
@@ -435,6 +450,16 @@ export function rowToDoc(collection: string, row: Row): Doc {
         saleId: row.sale_id ? str(row.sale_id) : null,
         ...(row.legacy_id ? { legacyId: str(row.legacy_id) } : {}),
         ...(row.review_note ? { reviewNote: str(row.review_note) } : {}),
+      };
+    case 'receivables':
+      return {
+        id, customerId: str(row.customer_id), customerName: str(row.customer_name),
+        customerPhone: str(row.customer_phone), sourceType: str(row.source_type) || 'manual',
+        sourceId: str(row.source_id), sourceLabel: str(row.source_label),
+        description: str(row.description), totalAmount: num(row.total_amount),
+        installments: Array.isArray(row.installments) ? row.installments : [],
+        status: str(row.status) || 'aberta', createdBy: str(row.created_by),
+        createdAt: iso(row.created_at),
       };
     default:
       return { id };

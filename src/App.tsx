@@ -22,6 +22,7 @@ const Notifications = lazy(() => import('./components/Notifications'));
 const Compatibility = lazy(() => import('./components/Compatibility'));
 const Subscriptions = lazy(() => import('./components/Subscriptions'));
 const DeviceSales = lazy(() => import('./components/DeviceSales'));
+const Receivables = lazy(() => import('./components/Receivables'));
 import StatusLookup from './components/StatusLookup';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
@@ -49,8 +50,9 @@ import {
   staleShofNoticeIds,
 } from './shofNotices';
 import { pendingReminderSendable } from './pendingOrders';
+import { receivableReminderSendable } from './receivables';
 
-type Tab = AppTab | 'devices';
+type Tab = AppTab | 'devices' | 'receivables';
 
 /** Rótulos curtos da barrinha inferior do celular (liquid glass). */
 const SHORT_LABELS: Partial<Record<Tab, string>> = {
@@ -63,10 +65,11 @@ const SHORT_LABELS: Partial<Record<Tab, string>> = {
   compat: 'Capas',
   subscriptions: 'Assin.',
   devices: 'Aparelhos',
+  receivables: 'Receber',
   notices: 'Avisos',
 };
 /** Abas principais da barrinha; o restante vai para o “Mais”. */
-const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'devices', 'subscriptions', 'compat', 'customers', 'stock', 'notices'];
+const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'receivables', 'devices', 'subscriptions', 'compat', 'customers', 'stock', 'notices'];
 
 const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'dashboard', label: 'Painel do dono', roles: ['admin'] },
@@ -74,6 +77,7 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'pos', label: 'PDV — Caixa', roles: ['admin', 'caixa'] },
   { id: 'cash', label: 'Caixa do dia', roles: ['admin', 'caixa'] },
   { id: 'devices', label: 'Aparelhos', roles: ['admin', 'caixa'] },
+  { id: 'receivables', label: 'Contas a receber', roles: ['admin', 'caixa'] },
   { id: 'stock', label: 'Estoque', roles: ['admin', 'caixa', 'tecnico'] },
   { id: 'customers', label: 'Clientes', roles: ['admin', 'caixa'] },
   { id: 'compat', label: 'Compatibilidade', roles: ['admin', 'caixa', 'tecnico'] },
@@ -283,7 +287,7 @@ export default function App() {
             (!isShofNotice(n) || shofNoticeSendable(n, dbRef.current)) &&
             (!n.reminderType || (n.reminderType === 'os-parada'
               ? pendingReminderSendable(n, dbRef.current)
-              : false)),
+              : receivableReminderSendable(n, dbRef.current))),
         );
         for (const aviso of pendentes) {
           if (!vivo) break;
@@ -941,6 +945,7 @@ export default function App() {
         {tab === 'compat' && <Compatibility db={db} update={update} user={user} />}
         {tab === 'subscriptions' && <Subscriptions db={db} update={update} user={user} />}
         {tab === 'devices' && <DeviceSales db={db} update={update} user={user} />}
+        {tab === 'receivables' && <Receivables db={db} update={update} user={user} />}
         {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
         </Suspense>
       </main>

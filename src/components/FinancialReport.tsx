@@ -59,6 +59,7 @@ export default function FinancialReport({ db }: { db: DB }) {
         <div className="card"><div className="label">Aparelho no caixa</div><div className="value">{brl(rep.aparelho.total)}</div><div className="detail">{rep.aparelho.count} venda(s) • histórico SHOficina sem caixa: {rep.aparelho.historico.count} ({brl(rep.aparelho.historico.total)})</div></div>
         <div className="card"><div className="label">Venda comum</div><div className="value">{brl(rep.vendaComum.total)}</div><div className="detail">{rep.vendaComum.count} venda(s) • lucro conhecido {brl(rep.vendaComum.profitKnown)} ({pct(rep.vendaComum.profitCoverage)})</div></div>
         <div className="card"><div className="label">Assinaturas UniTV</div><div className="value">{brl(rep.unitv.total)}</div><div className="detail">{rep.unitv.count} renovação(ões) pelo PDV</div></div>
+        <div className="card"><div className="label">Contas a receber (fiado/parcelas)</div><div className="value">{brl(rep.contasReceber.aberto)}</div><div className="detail">atrasado {brl(rep.contasReceber.atrasado)} • recebido no período {brl(rep.contasReceber.recebidoPeriodo)} (já está no caixa)</div></div>
         <div className="card"><div className="label">Total recebido no caixa</div><div className="value">{brl(rep.totalGeralCaixa)}</div><div className="detail">{delta(rep.totalGeralCaixa, rep.previous.recebidoCaixa)}</div></div>
       </div>
       <p className="muted small">

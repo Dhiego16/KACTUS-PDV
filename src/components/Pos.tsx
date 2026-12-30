@@ -39,7 +39,8 @@ export default function Pos({
   const total = Math.max(0, subtotal - discount);
   const change = payment === 'Dinheiro' ? Math.max(0, received - total) : 0;
 
-  const readyOrders = db.orders.filter((o) => o.status === 'Pronto' && !o.paid);
+  const readyOrders = db.orders.filter((o) => o.status === 'Pronto' && !o.paid &&
+    !db.receivables.some((r) => r.sourceType === 'os' && r.sourceId === o.id && r.status !== 'cancelada' && r.status !== 'paga'));
 
   // PDV separado por perfil: atendente/caixa só vende acessórios; admin vê tudo.
   const visibleProducts = useMemo(

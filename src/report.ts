@@ -60,6 +60,7 @@ export interface FinancialReport {
   vendaComum: MoneyBucket & { profitKnown: number; profitCoverage: number };
   unitv: MoneyBucket;
   caixa: { recebido: number; byPayment: { method: string; total: number }[] };
+  contasReceber: { aberto: number; atrasado: number; recebidoPeriodo: number };
   despesas: { despesa: number; sangria: number; suprimento: number; resultadoCaixa: number };
   totalGeralCaixa: number;
   lucroConhecidoTotal: number;
@@ -130,7 +131,7 @@ function compute(db: DB, period: ReportPeriod) {
       const share = subtotal > 0 ? (s.total * item.price * item.qty) / subtotal : 0;
       const bucket: Bucket = item.orderId ? 'os'
         : item.subscriptionId ? 'unitv'
-        : deviceSaleIds.has(s.id) ? 'aparelho' : 'comum';
+        : item.deviceSaleId || deviceSaleIds.has(s.id) ? 'aparelho' : 'comum';
       buckets[bucket].total += share;
       if (bucket === 'os') {
         osSaleIds.add(s.id);
@@ -211,6 +212,20 @@ function compute(db: DB, period: ReportPeriod) {
     },
     unitv: buckets.unitv,
     caixa: { recebido: r2(recebidoCaixa), byPayment: byPayment(payMap) },
+    contasReceber: (() => {
+      const today = new Date().toISOString().slice(0, 10);
+      let aberto = 0; let atrasado = 0; let recebidoPeriodo = 0;
+      for (const r of db.receivables || []) {
+        if (r.status === 'cancelada') continue;
+        for (const i of r.installments) {
+          const open = Math.max(0, i.amount - i.paidAmount);
+          aberto += open;
+          if (open > 0 && i.dueDate < today) atrasado += open;
+          for (const p of i.payments) if (inPeriod(p.paidAt, period)) recebidoPeriodo += p.amount;
+        }
+      }
+      return { aberto: r2(aberto), atrasado: r2(atrasado), recebidoPeriodo: r2(recebidoPeriodo) };
+    })(),
     despesas: {
       despesa, sangria, suprimento,
       resultadoCaixa: r2(recebidoCaixa + suprimento - despesa - sangria),

@@ -43,6 +43,7 @@ export const COLLECTIONS = [
   'compatibilities',
   'subscriptions',
   'deviceSales',
+  'receivables',
 ] as const;
 
 export type CollectionName = (typeof COLLECTIONS)[number];

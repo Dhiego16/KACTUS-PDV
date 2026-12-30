@@ -148,6 +148,10 @@ export interface SaleItem {
   /** Id da assinatura renovada neste item (só na venda de renovação
    * gerada pela aba Assinaturas). */
   subscriptionId?: string;
+  /** Baixa de conta a receber que originou este item. */
+  receivableId?: string;
+  /** Venda de aparelho vinculada ao recebimento. */
+  deviceSaleId?: string;
 }
 
 export interface Sale {
@@ -353,12 +357,32 @@ export interface DeviceSale {
   reviewNote?: string;
 }
 
+export type ReceivableSource = 'os' | 'venda' | 'aparelho' | 'manual';
+export interface ReceivablePayment {
+  id: string; amount: number; method: string; paidAt: string;
+  saleId: string; cashier: string;
+}
+export interface ReceivableInstallment {
+  id: string; number: number; amount: number; dueDate: string;
+  paidAmount: number; payments: ReceivablePayment[];
+}
+export interface Receivable {
+  id: string;
+  customerId: string; customerName: string; customerPhone: string;
+  sourceType: ReceivableSource; sourceId: string; sourceLabel: string;
+  description: string; totalAmount: number;
+  installments: ReceivableInstallment[];
+  status: 'aberta' | 'parcial' | 'paga' | 'cancelada';
+  createdAt: string; createdBy: string;
+}
+
 export interface DB {
   users: User[];
   /** Assinaturas UniTV da loja (coleção `subscriptions`). */
   subscriptions: Subscription[];
   /** Vendas de aparelhos (coleção `deviceSales`). */
   deviceSales: DeviceSale[];
+  receivables: Receivable[];
   /** Créditos restantes no painel de revenda, lançados manualmente
    * (meta/panelCredits). O PDV avisa quando baixa de 5. */
   panelCredits: number;

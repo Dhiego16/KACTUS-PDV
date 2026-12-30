@@ -1,4 +1,4 @@
-import type { DB, DeviceSale, OrderStatus, Product, Settings, User } from './types';
+import type { DB, DeviceSale, OrderStatus, Product, Receivable, Settings, User } from './types';
 import { normalizePhotos } from './photo';
 import { normalizeSavedShoppingList } from './shopping';
 import { scheduleLocalSnapshotSave, snapshotRecordCount } from './localSnapshot';
@@ -137,6 +137,7 @@ export function seedDB(): DB {
     compatibilities: [],
     subscriptions: [],
     deviceSales: [],
+    receivables: [],
     panelCredits: 0,
     customers: [],
     products: [],
@@ -312,6 +313,36 @@ export function normalizeDB(parsed: unknown): DB {
       ...(typeof d.reviewNote === 'string' && d.reviewNote.trim()
         ? { reviewNote: d.reviewNote.trim() }
         : {}),
+    }));
+  merged.receivables = (p.receivables || [])
+    .filter((r) => r && typeof r.id === 'string' && r.id && Array.isArray(r.installments))
+    .map((r): Receivable => ({
+      id: r.id,
+      customerId: typeof r.customerId === 'string' ? r.customerId : '',
+      customerName: typeof r.customerName === 'string' ? r.customerName : '',
+      customerPhone: typeof r.customerPhone === 'string' ? r.customerPhone : '',
+      sourceType: ['os','venda','aparelho','manual'].includes(r.sourceType) ? r.sourceType : 'manual',
+      sourceId: typeof r.sourceId === 'string' ? r.sourceId : '',
+      sourceLabel: typeof r.sourceLabel === 'string' ? r.sourceLabel : '',
+      description: typeof r.description === 'string' ? r.description : '',
+      totalAmount: typeof r.totalAmount === 'number' && r.totalAmount > 0 ? r.totalAmount : 0,
+      installments: r.installments.filter((i) => i && typeof i.id === 'string').map((i, idx) => ({
+        id: i.id,
+        number: typeof i.number === 'number' ? i.number : idx + 1,
+        amount: typeof i.amount === 'number' && i.amount > 0 ? i.amount : 0,
+        dueDate: typeof i.dueDate === 'string' ? i.dueDate.slice(0,10) : '',
+        paidAmount: typeof i.paidAmount === 'number' && i.paidAmount > 0 ? i.paidAmount : 0,
+        payments: Array.isArray(i.payments) ? i.payments.filter((x) => x && typeof x.id === 'string').map((x) => ({
+          id: x.id, amount: typeof x.amount === 'number' ? x.amount : 0,
+          method: typeof x.method === 'string' ? x.method : '',
+          paidAt: typeof x.paidAt === 'string' ? x.paidAt : '',
+          saleId: typeof x.saleId === 'string' ? x.saleId : '',
+          cashier: typeof x.cashier === 'string' ? x.cashier : '',
+        })) : [],
+      })),
+      status: ['aberta','parcial','paga','cancelada'].includes(r.status) ? r.status : 'aberta',
+      createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
+      createdBy: typeof r.createdBy === 'string' ? r.createdBy : '',
     }));
   merged.panelCredits =
     typeof p.panelCredits === 'number' && Number.isFinite(p.panelCredits)
