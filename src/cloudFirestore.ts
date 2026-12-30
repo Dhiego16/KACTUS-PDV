@@ -86,7 +86,7 @@ export interface CloudHandle {
   pushDiff(prev: DB, next: DB): void;
   /** Reserva um número de OS/venda na nuvem (transação atômica).
    * `localValue` é o contador atual do aparelho (nunca reserva abaixo dele). */
-  reserveNumber(kind: 'order' | 'sale', localValue: number, localEpoch: number): Promise<number | null>;
+  reserveNumber(kind: 'order' | 'sale' | 'deviceSale', localValue: number, localEpoch: number): Promise<number | null>;
   stop(): void;
 }
 
@@ -162,6 +162,10 @@ export function reserveOrderNumber(localValue: number, localEpoch = 0): Promise<
 
 export function reserveSaleNumber(localValue: number, localEpoch = 0): Promise<number | null> {
   return activeHandle ? activeHandle.reserveNumber('sale', localValue, localEpoch) : Promise.resolve(null);
+}
+
+export function reserveDeviceSaleNumber(localValue: number, localEpoch = 0): Promise<number | null> {
+  return activeHandle ? activeHandle.reserveNumber('deviceSale', localValue, localEpoch) : Promise.resolve(null);
 }
 
 // ---------- um enviador só do WhatsApp (29/12/2026) ----------
@@ -731,10 +735,15 @@ export async function initCloud(opts: {
     void flushOutbox();
   }
 
-  async function reserveNumber(kind: 'order' | 'sale', localValue: number, localEpoch = 0): Promise<number | null> {
+  async function reserveNumber(kind: 'order' | 'sale' | 'deviceSale', localValue: number, localEpoch = 0): Promise<number | null> {
     if (stopped) return null;
-    const field = kind === 'order' ? 'nextOrderNumber' : 'nextSaleNumber';
-    const fallback = kind === 'order' ? 1001 : 5001;
+    const field =
+      kind === 'order'
+        ? 'nextOrderNumber'
+        : kind === 'sale'
+          ? 'nextSaleNumber'
+          : 'nextDeviceSaleNumber';
+    const fallback = kind === 'order' ? 1001 : kind === 'sale' ? 5001 : 1;
     try {
       return await runTransaction(fs, async (tx) => {
         const ref = doc(fs, 'meta', META_COUNTERS_ID);
@@ -959,7 +968,7 @@ export async function initCloud(opts: {
               const cloudEpoch = typeof cur.dataEpoch === 'number' ? cur.dataEpoch : 0;
               const localEpoch = typeof all.counters?.dataEpoch === 'number' ? all.counters.dataEpoch : 0;
               if (cloudEpoch === localEpoch) {
-                for (const f of ['nextOrderNumber', 'nextSaleNumber'] as const) {
+                for (const f of ['nextOrderNumber', 'nextSaleNumber', 'nextDeviceSaleNumber'] as const) {
                   const cloudVal = typeof cur[f] === 'number' ? (cur[f] as number) : 0;
                   const localVal = all.counters?.[f] as number;
                   next[f] = Math.max(cloudVal, localVal);
