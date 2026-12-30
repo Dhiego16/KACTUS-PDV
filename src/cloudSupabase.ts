@@ -280,6 +280,8 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('warranty_months', 'warrantyMonths', int(doc.warrantyMonths));
       put('cashier', 'cashier', str(doc.cashier));
       put('sale_id', 'saleId', strOrNull(doc.saleId));
+      put('legacy_id', 'legacyId', strOrNull(doc.legacyId));
+      put('review_note', 'reviewNote', strOrNull(doc.reviewNote));
       put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
       break;
     default:
@@ -417,6 +419,8 @@ export function rowToDoc(collection: string, row: Row): Doc {
         cashier: str(row.cashier),
         createdAt: iso(row.created_at),
         saleId: row.sale_id ? str(row.sale_id) : null,
+        ...(row.legacy_id ? { legacyId: str(row.legacy_id) } : {}),
+        ...(row.review_note ? { reviewNote: str(row.review_note) } : {}),
       };
     default:
       return { id };
