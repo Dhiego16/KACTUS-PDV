@@ -443,7 +443,24 @@ function hashEstavel(value: unknown): string {
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(6, '0');
 }
 
-const trimStr = (s: string | undefined) => (s || '').trim();
+const trimStr = (s: string | undefined) => (s || '').trim().replace(/\s+/g, ' ');
+const centavos = (v: number | undefined) => Math.round((Number(v) || 0) * 100) / 100;
+
+/** Dia local (America/Sao_Paulo, UTC-3) de uma data, em qualquer
+ * formato que ela volte: o construtor grava "2026-01-05T12:00:00"
+ * (hora local sem fuso) e o Supabase devolve timestamptz como
+ * "2026-01-05T15:00:00.000Z" — é o MESMO dia/instante. Comparar a
+ * string crua gerou conflito falso em todas as OS na primeira
+ * sincronização real (30/12/2026: 2.199 de 2.199). */
+function diaCanon(v: string | undefined): string {
+  const s = trimStr(v);
+  if (!s) return '';
+  if (/(Z|[+-]\d{2}:?\d{2})$/.test(s)) {
+    const t = Date.parse(s);
+    if (!Number.isNaN(t)) return new Date(t - 3 * 3600000).toISOString().slice(0, 10);
+  }
+  return diaDoPacote(s) || s.slice(0, 10);
+}
 
 // Campos derivados-do-SHOficina de cada registro, normalizados para
 // comparar PDV × pacote sem brigar por formatação (acento/caixa no
@@ -474,16 +491,16 @@ function osCanonPdv(o: ServiceOrder) {
     customerId: o.customerId,
     deviceBrand: trimStr(o.deviceBrand),
     deviceModel: trimStr(o.deviceModel),
-    imei: trimStr(o.imei),
+    imei: trimStr(o.imei).replace(/\D/g, ''),
     defect: trimStr(o.defect),
     diagnosis: trimStr(o.diagnosis),
     status: o.status,
-    expectedDate: trimStr(o.expectedDate),
-    laborCost: o.laborCost,
-    parts: o.parts.map((p) => ({ productId: p.productId, name: trimStr(p.name), price: p.price, qty: p.qty })),
+    expectedDate: diaCanon(o.expectedDate),
+    laborCost: centavos(o.laborCost),
+    parts: o.parts.map((p) => ({ productId: p.productId, name: trimStr(p.name), price: centavos(p.price), qty: Number(p.qty) || 0 })),
     internalNotes: trimStr(o.internalNotes),
-    createdAt: o.createdAt,
-    deliveredAt: o.deliveredAt,
+    createdAt: diaCanon(o.createdAt),
+    deliveredAt: diaCanon(o.deliveredAt),
     legacyId: o.legacyId || '',
     legacyNumber: o.legacyNumber || 0,
   };
@@ -494,10 +511,10 @@ function osCanonPdv(o: ServiceOrder) {
 function osCanonPacote(rec: ShofOrdem) {
   return {
     legacyCustomerId: rec.legacyCustomerId,
-    entrada: trimStr(rec.entrada),
-    saida: trimStr(rec.saida),
+    entrada: diaCanon(rec.entrada),
+    saida: diaCanon(rec.saida),
     pronto: trimStr(rec.pronto),
-    previsto: trimStr(rec.previsto),
+    previsto: diaCanon(rec.previsto),
     situacao: trimStr(rec.situacao),
     aparelho: trimStr(rec.aparelho),
     marca: trimStr(rec.marca),
@@ -507,11 +524,11 @@ function osCanonPacote(rec: ShofOrdem) {
     laudo: trimStr(rec.laudo),
     obsServico: trimStr(rec.obsServico),
     parts: rec.parts.map((p) => ({
-      legacyProductId: p.legacyProductId, name: trimStr(p.name), price: p.price, qty: p.qty,
+      legacyProductId: p.legacyProductId, name: trimStr(p.name), price: centavos(p.price), qty: Number(p.qty) || 0,
     })),
-    totalPecas: rec.totalPecas,
-    totalMao: rec.totalMao,
-    totalOutros: rec.totalOutros,
+    totalPecas: centavos(rec.totalPecas),
+    totalMao: centavos(rec.totalMao),
+    totalOutros: centavos(rec.totalOutros),
   };
 }
 
