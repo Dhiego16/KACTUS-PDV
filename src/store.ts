@@ -1,4 +1,4 @@
-import type { DB, OrderStatus, Product, Settings, User } from './types';
+import type { DB, DeviceSale, OrderStatus, Product, Settings, User } from './types';
 import { normalizePhotos } from './photo';
 import { scheduleLocalSnapshotSave, snapshotRecordCount } from './localSnapshot';
 
@@ -97,6 +97,32 @@ export function findProductByBarcode<T extends { barcode?: string }>(
   return products.find((p) => (p.barcode || '').trim() === c);
 }
 
+/** IMEI só com dígitos: a comparação de unicidade ignora formatação
+ * (espaço/hífen), igual ao índice único do Supabase (imei_digits). */
+export function imeiDigits(imei: string): string {
+  return (imei || '').replace(/\D/g, '');
+}
+
+/**
+ * Venda de aparelho já registrada com este IMEI (comparação só de
+ * dígitos), ou undefined. IMEI vazio/sem dígitos nunca casa. É a
+ * conferência ANTES de salvar: o banco também recusa duplicado
+ * (índice único), mas aí o diff fica preso na fila — barrar na tela
+ * com esta busca é o caminho honesto. `exceptId` ignora a própria
+ * venda ao editar.
+ */
+export function findDeviceSaleByImei(
+  deviceSales: Pick<DeviceSale, 'id' | 'imei'>[],
+  imei: string,
+  exceptId?: string,
+): Pick<DeviceSale, 'id' | 'imei'> | undefined {
+  const digits = imeiDigits(imei);
+  if (!digits) return undefined;
+  return deviceSales.find(
+    (d) => d.id !== exceptId && imeiDigits(d.imei) === digits,
+  );
+}
+
 export function seedDB(): DB {
   return {
     // Usuários sem PIN: a senha inicial ('1234') só existe no servidor,
@@ -109,6 +135,7 @@ export function seedDB(): DB {
     ],
     compatibilities: [],
     subscriptions: [],
+    deviceSales: [],
     panelCredits: 0,
     customers: [],
     products: [],
@@ -120,6 +147,7 @@ export function seedDB(): DB {
     settings: defaultSettings(),
     nextOrderNumber: 1001,
     nextSaleNumber: 5001,
+    nextDeviceSaleNumber: 1,
     dataEpoch: 0,
   };
 }
@@ -237,12 +265,54 @@ export function normalizeDB(parsed: unknown): DB {
         ? { lastRenewedAt: s.lastRenewedAt }
         : {}),
     }));
+  // Vendas de aparelhos (30/12/2026): backup/local antigo não tem o
+  // campo — carrega vazio. Registro sem id não entra; o resto ganha os
+  // padrões (garantia padrão da loja = 3 meses, como settings).
+  merged.deviceSales = (p.deviceSales || [])
+    .filter((d) => d && typeof d.id === 'string' && d.id)
+    .map((d) => ({
+      id: d.id,
+      number:
+        typeof d.number === 'number' && Number.isInteger(d.number) && d.number >= 1
+          ? d.number
+          : 0,
+      customerId: typeof d.customerId === 'string' ? d.customerId : '',
+      customerName: typeof d.customerName === 'string' ? d.customerName : '',
+      customerPhone: typeof d.customerPhone === 'string' ? d.customerPhone : '',
+      ...(typeof d.customerCpf === 'string' && d.customerCpf.trim()
+        ? { customerCpf: d.customerCpf.trim() }
+        : {}),
+      deviceBrand: typeof d.deviceBrand === 'string' ? d.deviceBrand : '',
+      deviceModel: typeof d.deviceModel === 'string' ? d.deviceModel : '',
+      imei: typeof d.imei === 'string' ? d.imei.trim() : '',
+      condition: d.condition === 'seminovo' ? ('seminovo' as const) : ('novo' as const),
+      price: typeof d.price === 'number' && Number.isFinite(d.price) && d.price > 0 ? d.price : 0,
+      paymentMethod: typeof d.paymentMethod === 'string' ? d.paymentMethod : '',
+      warrantyMonths:
+        typeof d.warrantyMonths === 'number' && Number.isInteger(d.warrantyMonths) && d.warrantyMonths >= 0
+          ? d.warrantyMonths
+          : 3,
+      cashier: typeof d.cashier === 'string' ? d.cashier : '',
+      createdAt: typeof d.createdAt === 'string' ? d.createdAt : '',
+      saleId: typeof d.saleId === 'string' && d.saleId ? d.saleId : null,
+    }));
   merged.panelCredits =
     typeof p.panelCredits === 'number' && Number.isFinite(p.panelCredits)
       ? Math.max(0, Math.floor(p.panelCredits))
       : 0;
   merged.nextOrderNumber = p.nextOrderNumber || base.nextOrderNumber;
   merged.nextSaleNumber = p.nextSaleNumber || base.nextSaleNumber;
+  // Contador de aparelho: backup antigo sem o campo começa em 1, mas
+  // nunca abaixo do maior número já usado (importar backup com vendas
+  // e contador atrasado não pode reusar número).
+  merged.nextDeviceSaleNumber = Math.max(
+    typeof p.nextDeviceSaleNumber === 'number' &&
+      Number.isInteger(p.nextDeviceSaleNumber) &&
+      p.nextDeviceSaleNumber >= 1
+      ? p.nextDeviceSaleNumber
+      : base.nextDeviceSaleNumber,
+    merged.deviceSales.reduce((max, d) => Math.max(max, d.number + 1), 1),
+  );
   merged.dataEpoch =
     typeof p.dataEpoch === 'number' && Number.isInteger(p.dataEpoch) && p.dataEpoch >= 0
       ? p.dataEpoch
