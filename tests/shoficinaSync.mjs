@@ -347,4 +347,42 @@ t('data que volta do Supabase (ISO Z) não gera conflito falso em massa', () => 
   assert.equal(r.stats.osAtualizadas, 0);
 });
 
+
+t('aparelho: entra uma vez, segunda sincronização 0 novos/0 conflitos, apagado não ressuscita', () => {
+  const p = clone(pacote);
+  p.aparelhos = [
+    { legacyId: '101:2', legacyVendaId: '101', legacyCustomerId: '1', data: '2026-12-27', descricao: 'APARELHO A21S 64GB', imei: '222222222222222', imeiStatus: 'ok', valor: 499 },
+    { legacyId: '102:3', legacyVendaId: '102', legacyCustomerId: '1', data: '2026-12-28', descricao: 'MOTO E7 64GB', imei: '', imeiStatus: 'invalido', valor: 450 },
+  ];
+  const r1 = shof.mergeShofSync(clone(base), p, estado, opts);
+  assert.equal(r1.stats.aparelhosNovos, 2);
+  assert.equal(r1.stats.aparelhosConferir, 1);
+  assert.equal(r1.stats.conflitos, 0);
+  // Data voltando do Supabase em ISO Z não vira conflito falso.
+  const db2 = clone(r1);
+  for (const d of db2.deviceSales) d.createdAt = new Date(d.createdAt + '-03:00').toISOString();
+  const r2 = shof.mergeShofSync(db2, clone(p), r1.novoEstado, opts);
+  assert.equal(r2.stats.aparelhosNovos, 0);
+  assert.equal(r2.stats.aparelhosAtualizados, 0);
+  assert.equal(r2.stats.conflitos, 0);
+  assert.equal(r2.deviceSales.length, r1.deviceSales.length);
+  // Apagado no PDV não ressuscita.
+  const db3 = clone(r2);
+  db3.deviceSales = db3.deviceSales.filter((d) => d.legacyId !== '101:2');
+  const r3 = shof.mergeShofSync(db3, clone(p), r2.novoEstado, opts);
+  assert.equal(r3.stats.aparelhosNovos, 0);
+  assert.ok(!r3.deviceSales.some((d) => d.legacyId === '101:2'));
+  // Mudança só no SHOficina aplica; dos dois lados conflita e PDV ganha.
+  const p2 = clone(p); p2.aparelhos[0].valor = 449;
+  const r4 = shof.mergeShofSync(clone(r2), p2, r2.novoEstado, opts);
+  assert.equal(r4.stats.aparelhosAtualizados, 1);
+  assert.equal(r4.deviceSales.find((d) => d.legacyId === '101:2').price, 449);
+  const db5 = clone(r2);
+  db5.deviceSales.find((d) => d.legacyId === '101:2').price = 399;
+  const r5 = shof.mergeShofSync(db5, p2, r2.novoEstado, opts);
+  assert.equal(r5.stats.conflitos, 1);
+  assert.equal(r5.conflitos[0].tipo, 'aparelho');
+  assert.equal(r5.deviceSales.find((d) => d.legacyId === '101:2').price, 399);
+});
+
 console.log(`\n${n} testes da sincronização do SHOficina verdes.`);
