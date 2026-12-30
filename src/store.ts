@@ -298,6 +298,10 @@ export function normalizeDB(parsed: unknown): DB {
       cashier: typeof d.cashier === 'string' ? d.cashier : '',
       createdAt: typeof d.createdAt === 'string' ? d.createdAt : '',
       saleId: typeof d.saleId === 'string' && d.saleId ? d.saleId : null,
+      ...(typeof d.legacyId === 'string' && d.legacyId ? { legacyId: d.legacyId } : {}),
+      ...(typeof d.reviewNote === 'string' && d.reviewNote.trim()
+        ? { reviewNote: d.reviewNote.trim() }
+        : {}),
     }));
   merged.panelCredits =
     typeof p.panelCredits === 'number' && Number.isFinite(p.panelCredits)
