@@ -59,11 +59,17 @@ export function canAutoPrint(
 // ---------- chamadas ao programinha local ----------
 async function chamar(cfg: WhatsappLocalConfig, rota: string, init?: RequestInit, timeoutMs = 30000): Promise<Response> {
   const base = cfg.endereco.replace(/\/+$/, '');
-  return fetch(base + rota, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', 'X-Chave': cfg.chave, ...(init?.headers || {}) },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  try {
+    return await fetch(base + rota, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', 'X-Chave': cfg.chave, ...(init?.headers || {}) },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    // Só aqui é "programa fechado": se ele respondeu com erro, a
+    // mensagem dele vai inteira para a tela, sem culpar o programa.
+    throw new Error('não achei o programa neste PC. Confira se ele está aberto (janela preta) e se a chave está certa.');
+  }
 }
 
 export interface InstalledPrinter {
