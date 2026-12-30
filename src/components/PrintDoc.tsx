@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LOGO_DATA_URI } from '../logo';
-import type { Customer, Sale, ServiceOrder, Settings } from '../types';
-import { brl, fmtDate, fmtDateTimeFull, fmtExpectedDateFull, orderTotal, warrantyEndDate, warrantyTermLines } from '../store';
+import type { Customer, DeviceSale, Sale, ServiceOrder, Settings } from '../types';
+import { brl, fmtDate, fmtDateTimeFull, fmtExpectedDateFull, orderTotal, warrantyEndDate, warrantyTermLines, warrantyText } from '../store';
 import {
   canAutoPrint, currentPrintHtml, designatedPrinter, loadPrintAuto,
   loadWhatsappConfig, printViaGateway, printerKindLabel, type PrinterKind,
@@ -36,6 +36,7 @@ export function PrintDoc({
   order,
   customer,
   sale,
+  deviceSale,
   orderNumbers,
   technicianName,
   printedBy,
@@ -45,6 +46,8 @@ export function PrintDoc({
   order?: ServiceOrder;
   customer?: Customer | null;
   sale?: Sale;
+  /** Venda de aparelho: documento A4 em 2 vias, como a OS. */
+  deviceSale?: DeviceSale;
   /** Números das OS vinculadas à venda (o id não é legível no cupom). */
   orderNumbers?: number[];
   /** Nome do técnico da OS (sai na tabela da folha A4). */
@@ -52,8 +55,9 @@ export function PrintDoc({
   /** Quem está imprimindo (rodapé da folha A4, como no modelo da loja). */
   printedBy?: string;
 }) {
-  // OS sempre em A4 (assinaturas); venda sempre na térmica.
-  format = resolvePrintFormat({ order, sale }, format);
+  // OS e venda de aparelho sempre em A4 (assinaturas); venda comum
+  // sempre na térmica.
+  format = deviceSale ? 'a4' : resolvePrintFormat({ order, sale }, format);
   const cls = `print-area ${format === 'a4' ? 'a4' : format}`;
   return createPortal(
     <>
@@ -61,7 +65,16 @@ export function PrintDoc({
           térmica com margem zero para o navegador não encolher o cupom. */}
       <style>{PRINT_PAGE_CSS[format]}</style>
       <div className={cls} id="print-area">
-        {format === 'a4' && order ? (
+        {format === 'a4' && deviceSale ? (
+          /* Venda de aparelho em 2 vias (30/12/2026), igual à OS:
+             cliente e loja, uma folha para cada, conteúdo idêntico
+             e só o rótulo da via muda. */
+          OS_COPIES.map((via) => (
+            <div className="os-via" key={via}>
+              <DeviceSaleA4 settings={settings} deviceSale={deviceSale} printedBy={printedBy} via={via} />
+            </div>
+          ))
+        ) : format === 'a4' && order ? (
           /* 2 vias por padrão (29/12/2026): cliente e loja, uma folha
              para cada — a quebra de página entre elas vai no CSS
              (.os-via em index.css). */
@@ -370,6 +383,178 @@ function OsA4({
 }
 
 /**
+ * Linhas do termo de garantia da VENDA DE APARELHO (30/12/2026): prazo
+ * editável da venda (padrão 3 meses), o que a garantia cobre e o que
+ * faz perder — completo só neste documento A4 assinado, nunca em
+ * cupom térmico. Aparelho seminovo tem a ressalva do desgaste já
+ * existente; garantia zerada na venda sai dita por extenso.
+ */
+export function deviceWarrantyTermLines(
+  deviceSale: Pick<DeviceSale, 'condition' | 'warrantyMonths' | 'createdAt'>,
+): string[] {
+  if (!(deviceSale.warrantyMonths > 0)) {
+    return [
+      'Este aparelho foi vendido sem garantia da loja, conforme combinado e aceito pelo cliente nesta venda.',
+      'A loja não se responsabiliza por defeitos que apareçam depois da entrega, nem por dados, contas, senhas ou acessórios do cliente.',
+    ];
+  }
+  const until = warrantyEndDate(deviceSale.createdAt, deviceSale.warrantyMonths);
+  const lines = [
+    `Garantia da loja de ${warrantyText(deviceSale.warrantyMonths)} a partir da data desta venda${until ? `, válida até ${fmtDate(until)}` : ''}, para defeitos de funcionamento do aparelho descrito neste documento (tela, bateria, conector de carga, câmeras, áudio, botões e placa), desde que o defeito não tenha sido causado pelo uso.`,
+  ];
+  if (deviceSale.condition === 'seminovo') {
+    lines.push(
+      'Aparelho seminovo: a garantia cobre defeitos de funcionamento. Marcas de uso, riscos e desgaste estético já existentes na compra não são defeito e não entram na garantia.',
+    );
+  }
+  lines.push(
+    'Perde a garantia em caso de queda ou dano físico, tela trincada ou quebrada, líquido ou oxidação (mesmo em aparelho resistente à água), mau uso, abertura ou reparo do aparelho por terceiros, troca de peças fora da loja ou adulteração do IMEI.',
+    'Bateria: perde a garantia se molhar ou inchar.',
+    'A garantia não cobre perda de dados, aplicativos, contas ou senhas do cliente, nem acessórios que não constam neste documento.',
+    'Para usar a garantia, traga o aparelho e este documento à loja dentro do prazo. Constatado defeito coberto pela garantia, a loja fará o reparo; se o reparo não for possível, será oferecida a solução prevista em lei.',
+  );
+  return lines;
+}
+
+/**
+ * Documento da venda de aparelho em folha A4, no mesmo formulário com
+ * caixas da OS: cabeçalho com logo e número da venda, cliente (CPF se
+ * houver; sem CPF, campo em branco para preencher à mão), aparelho
+ * com IMEI e condição, valor/pagamento/garantia, termo completo e
+ * assinaturas do cliente e da loja. Datas sempre com ano.
+ */
+function DeviceSaleA4({
+  settings,
+  deviceSale,
+  printedBy,
+  via,
+}: {
+  settings: Settings;
+  deviceSale: DeviceSale;
+  printedBy?: string;
+  /** Rótulo da via impressa ("Via do cliente" / "Via da loja"). */
+  via: string;
+}) {
+  const until = deviceSale.warrantyMonths > 0
+    ? warrantyEndDate(deviceSale.createdAt, deviceSale.warrantyMonths)
+    : '';
+  const termLines = deviceWarrantyTermLines(deviceSale);
+  return (
+    <>
+      <div className="os-form">
+        <div className="os-head">
+          <img src={LOGO_DATA_URI} alt={settings.shopName} />
+          <div className="os-head-info">
+            <div className="os-shop">{settings.shopName}</div>
+            <div>{settings.address}</div>
+            <div>WhatsApp: {settings.phone}</div>
+            {settings.cnpj && <div>CNPJ {settings.cnpj}</div>}
+          </div>
+          <div className="os-number">
+            <div className="os-number-label">Venda de aparelho</div>
+            <div className="os-number-value">#{deviceSale.number}</div>
+            <div className="os-via-label">{via}</div>
+          </div>
+        </div>
+
+        <div className="os-box">
+          <div className="os-label">Cliente</div>
+          <div className="os-client-name">{deviceSale.customerName || '—'}</div>
+          <div className="os-grid">
+            <div className="os-field">
+              <div className="os-label">Telefone</div>
+              <div className="os-value">{deviceSale.customerPhone || '—'}</div>
+            </div>
+            <div className="os-field">
+              <div className="os-label">CPF/CNPJ</div>
+              <div className={`os-value${deviceSale.customerCpf ? '' : ' os-blank'}`}>
+                {deviceSale.customerCpf || ''}
+              </div>
+            </div>
+            <div className="os-field">
+              <div className="os-label">Data da venda</div>
+              <div className="os-value">{fmtDateTimeFull(deviceSale.createdAt)}</div>
+            </div>
+            <div className="os-field">
+              <div className="os-label">Atendente</div>
+              <div className="os-value">{deviceSale.cashier || '—'}</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="os-box">
+          <div className="os-grid">
+            <div className="os-field">
+              <div className="os-label">Marca</div>
+              <div className="os-value">{deviceSale.deviceBrand || '—'}</div>
+            </div>
+            <div className="os-field">
+              <div className="os-label">Modelo</div>
+              <div className="os-value">{deviceSale.deviceModel || '—'}</div>
+            </div>
+            <div className="os-field">
+              <div className="os-label">IMEI</div>
+              <div className="os-value">{deviceSale.imei}</div>
+            </div>
+            <div className="os-field">
+              <div className="os-label">Condição</div>
+              <div className="os-value">
+                {deviceSale.condition === 'novo' ? 'Novo' : 'Seminovo'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="os-box">
+          <div className="os-label">Pagamento e garantia</div>
+          <div className="os-grid">
+            <div className="os-field">
+              <div className="os-label">Forma de pagamento</div>
+              <div className="os-value">{deviceSale.paymentMethod || '—'}</div>
+            </div>
+            <div className="os-field">
+              <div className="os-label">Valor da venda</div>
+              <div className="os-value">{brl(deviceSale.price)}</div>
+            </div>
+            <div className="os-field">
+              <div className="os-label">Garantia da loja</div>
+              <div className="os-value">
+                {deviceSale.warrantyMonths > 0
+                  ? `${warrantyText(deviceSale.warrantyMonths)}${until ? ` — válida até ${fmtDate(until)}` : ''}`
+                  : 'Sem garantia'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="os-box">
+          <div className="os-label">Termo de garantia</div>
+          {termLines.map((line, i) => (
+            <div key={i} style={i > 0 ? { marginTop: 4 } : undefined}>{line}</div>
+          ))}
+          <div style={{ marginTop: 8 }}>
+            Declaro que recebi o aparelho descrito neste documento, conferi marca, modelo
+            e IMEI, e estou ciente do prazo e das condições de garantia acima.
+          </div>
+          <div className="os-sig">
+            <div>
+              Assinatura do cliente
+              <br />
+              {(deviceSale.customerName || '').toUpperCase()}
+            </div>
+            <div>{settings.shopName}</div>
+          </div>
+        </div>
+      </div>
+      <div className="os-foot">
+        <span>{printedBy ? `Usuário: ${printedBy}` : ''}</span>
+        <span>Impresso em {fmtDateTimeFull(new Date().toISOString())}</span>
+      </div>
+    </>
+  );
+}
+
+/**
  * Modal de imprimir. Com impressora designada pelo Dono e o automático
  * ligado neste PC, imprime sozinho na certa ao abrir (faixa verde, sem
  * escolher impressora) — desenho aprovado em 29/12/2026. Sem designação,
@@ -451,7 +636,7 @@ export function PrintPreview({
         )}
         {!auto && printerName && (
           <p className="muted small" style={{ margin: '0 0 10px' }}>
-            Impressora designada para {kind === 'os' ? 'a OS' : 'o cupom'}: <strong>{printerName}</strong>.
+            Impressora designada para {kind === 'os' ? 'a folha A4' : 'o cupom'}: <strong>{printerName}</strong>.
             O automático está desligado neste aparelho, então escolha ela na janela de impressão.
           </p>
         )}
