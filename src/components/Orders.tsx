@@ -335,6 +335,7 @@ function OrderForm({
   const [expected, setExpected] = useState(todayISO());
   const [serviceName, setServiceName] = useState('');
   const [servicePrice, setServicePrice] = useState(0);
+  const [serviceCost, setServiceCost] = useState(0);
   const [error, setError] = useState('');
   const [photos, setPhotos] = useState<OrderPhoto[]>([]);
   // Trava contra duplo envio enquanto o número da OS é reservado na nuvem.
@@ -399,7 +400,7 @@ function OrderForm({
       laborCost: 0,
       discount: 0,
       parts: serviceName.trim() && servicePrice > 0
-        ? [{ productId: `avulso-${uid()}`, name: serviceName.trim(), price: servicePrice, qty: 1 }]
+        ? [{ productId: `avulso-${uid()}`, name: serviceName.trim(), price: servicePrice, qty: 1, cost: user.role === 'admin' && serviceCost > 0 ? serviceCost : null }]
         : [],
       paid: false,
       paymentMethod: '',
@@ -511,6 +512,9 @@ function OrderForm({
             <div className="field"><label>Serviço/peça e valor fechado (opcional)</label><input value={serviceName} onChange={(e) => setServiceName(e.target.value)} placeholder="Ex.: Troca de tela — valor já com mão de obra" /></div>
             <div className="field"><label>Valor (R$)</label><input type="number" min={0} step="0.01" value={servicePrice || ''} onChange={(e) => setServicePrice(Number(e.target.value))} /></div>
           </div>
+          {user.role === 'admin' && (
+            <div className="field"><label>Custo da peça (R$, opcional — só para o relatório do dono)</label><input type="number" min={0} step="0.01" value={serviceCost || ''} onChange={(e) => setServiceCost(Number(e.target.value))} placeholder="Sem custo, o lucro fica como desconhecido" /></div>
+          )}
           <OrderPhotos photos={photos} onChange={setPhotos} />
           {error && <p className="error">{error}</p>}
           <div className="actions">
@@ -551,6 +555,7 @@ function OrderDetail({
   const [partId, setPartId] = useState('');
   const [customName, setCustomName] = useState('');
   const [customPrice, setCustomPrice] = useState(0);
+  const [customCost, setCustomCost] = useState(0);
   const [partQty, setPartQty] = useState(1);
   // Status é local até salvar: trocar o status não gera o aviso na hora.
   // Antes, trocar o status avisava na hora com a OS como estava ao abrir o
@@ -638,11 +643,11 @@ function OrderDetail({
       prod.stock -= partQty;
       const existing = o.parts.find((x) => x.productId === p.id);
       if (existing) existing.qty += partQty;
-      else o.parts.push({ productId: p.id, name: p.name, price: p.price, qty: partQty });
+      else o.parts.push({ productId: p.id, name: p.name, price: p.price, qty: partQty, cost: p.cost > 0 ? p.cost : null });
     });
     const next = { ...live, parts: [...live.parts] };
     const ex = next.parts.find((x) => x.productId === p.id);
-    if (ex) ex.qty += partQty; else next.parts.push({ productId: p.id, name: p.name, price: p.price, qty: partQty });
+    if (ex) ex.qty += partQty; else next.parts.push({ productId: p.id, name: p.name, price: p.price, qty: partQty, cost: p.cost > 0 ? p.cost : null });
     onChanged(next);
   }
 
@@ -651,7 +656,7 @@ function OrderDetail({
    * baixa de estoque e sem campo de mão de obra separado. */
   function addCustomService() {
     if (!customName.trim() || customPrice <= 0) return;
-    const item = { productId: `avulso-${uid()}`, name: customName.trim(), price: customPrice, qty: 1 };
+    const item = { productId: `avulso-${uid()}`, name: customName.trim(), price: customPrice, qty: 1, cost: user.role === 'admin' && customCost > 0 ? customCost : null };
     update((d) => {
       const o = d.orders.find((x) => x.id === order.id);
       if (o) o.parts.push(item);
@@ -659,6 +664,7 @@ function OrderDetail({
     onChanged({ ...live, parts: [...live.parts, item] });
     setCustomName('');
     setCustomPrice(0);
+    setCustomCost(0);
   }
 
   async function removePart(productId: string) {
@@ -726,12 +732,22 @@ function OrderDetail({
         </div>
         <h3>Peças e serviços da OS</h3>
         <table className="data">
-          <thead><tr><th>Peça</th><th className="num">Qtd.</th><th className="num">Preço</th><th className="num">Subtotal</th><th></th></tr></thead>
+          <thead><tr><th>Peça</th><th className="num">Qtd.</th><th className="num">Preço</th>{user.role === 'admin' && <th className="num">Custo</th>}<th className="num">Subtotal</th><th></th></tr></thead>
           <tbody>
             {live.parts.map((p) => (
-              <tr key={p.productId}><td data-label="Peça">{p.name}</td><td data-label="Qtd." className="num">{p.qty}</td><td data-label="Preço" className="num">{brl(p.price)}</td><td data-label="Subtotal" className="num">{brl(p.price * p.qty)}</td><td><button className="link-btn" onClick={() => void removePart(p.productId)}>Remover</button></td></tr>
+              <tr key={p.productId}><td data-label="Peça">{p.name}</td><td data-label="Qtd." className="num">{p.qty}</td><td data-label="Preço" className="num">{brl(p.price)}</td>{user.role === 'admin' && (
+                <td data-label="Custo" className="num">
+                  <input type="number" min={0} step="0.01" value={p.cost ?? ''} placeholder="—" style={{ width: 92 }}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      const cost = v > 0 ? v : null;
+                      update((d) => { const o = d.orders.find((x) => x.id === order.id); const part = o?.parts.find((x) => x.productId === p.productId); if (part) part.cost = cost; });
+                      onChanged({ ...live, parts: live.parts.map((x) => x.productId === p.productId ? { ...x, cost } : x) });
+                    }} />
+                </td>
+              )}<td data-label="Subtotal" className="num">{brl(p.price * p.qty)}</td><td><button className="link-btn" onClick={() => void removePart(p.productId)}>Remover</button></td></tr>
             ))}
-            {live.parts.length === 0 && <tr><td colSpan={5}><div className="empty">Nenhuma peça lançada.</div></td></tr>}
+            {live.parts.length === 0 && <tr><td colSpan={user.role === 'admin' ? 6 : 5}><div className="empty">Nenhuma peça lançada.</div></td></tr>}
           </tbody>
         </table>
         <div className="toolbar" style={{ marginTop: 10 }}>
@@ -745,6 +761,9 @@ function OrderDetail({
         <div className="toolbar" style={{ marginTop: 10 }}>
           <input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder="Serviço/peça fora do estoque (ex.: Formatação, Troca de bateria)" style={{ flex: 1 }} />
           <input type="number" min={0} step="0.01" placeholder="Valor (R$)" value={customPrice || ''} onChange={(e) => setCustomPrice(Number(e.target.value))} style={{ width: 130 }} />
+          {user.role === 'admin' && (
+            <input type="number" min={0} step="0.01" placeholder="Custo (opcional)" value={customCost || ''} onChange={(e) => setCustomCost(Number(e.target.value))} style={{ width: 150 }} />
+          )}
           <button className="btn secondary" onClick={addCustomService}>Adicionar serviço</button>
         </div>
         <p className="muted small">O valor da peça/serviço já inclui a mão de obra — não há valor separado.</p>

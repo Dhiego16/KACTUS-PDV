@@ -1,5 +1,6 @@
 import type { DB, DeviceSale, OrderStatus, Product, Settings, User } from './types';
 import { normalizePhotos } from './photo';
+import { normalizeSavedShoppingList } from './shopping';
 import { scheduleLocalSnapshotSave, snapshotRecordCount } from './localSnapshot';
 
 const KEY = 'kactus-pdv-db-v1';
@@ -167,6 +168,7 @@ export function normalizeDB(parsed: unknown): DB {
     ({ pin: _pin, ...rest }) => rest as User,
   );
   merged.settings = { ...base.settings, ...(p.settings || {}) };
+  merged.settings.shoppingList = normalizeSavedShoppingList((p.settings || {}).shoppingList);
   merged.settings.templates = { ...base.settings.templates, ...((p.settings || {}).templates || {}) };
   // Migração Fase 3 (3c): o modelo de "Entregue" guardado trazia "3 meses"
   // fixo; o novo usa {garantia} (warrantyMonths). Só migra quando o texto
@@ -184,6 +186,8 @@ export function normalizeDB(parsed: unknown): DB {
   merged.products = (p.products || []).map((prod) => ({
     ...prod,
     barcode: prod.barcode || '',
+    targetStock: typeof prod.targetStock === 'number' && prod.targetStock > 0 ? Math.trunc(prod.targetStock) : undefined,
+    supplier: typeof prod.supplier === 'string' ? prod.supplier : '',
   }));
   merged.orders = (p.orders || []).map((o) => ({
     ...o,
@@ -193,6 +197,10 @@ export function normalizeDB(parsed: unknown): DB {
     // valor positivo de OS antiga é preservado para o total não mudar;
     // ausente/inválido vira 0.
     laborCost: typeof o.laborCost === 'number' && o.laborCost > 0 ? o.laborCost : 0,
+    parts: (Array.isArray(o.parts) ? o.parts : []).map((part) => ({
+      ...part,
+      cost: typeof part.cost === 'number' && part.cost > 0 ? part.cost : null,
+    })),
     photos: normalizePhotos((o as { photos?: unknown }).photos),
   }));
   merged.sales = (p.sales || []).map((s) => {

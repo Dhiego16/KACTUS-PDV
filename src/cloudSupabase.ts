@@ -160,6 +160,8 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('price', 'price', num(doc.price));
       put('stock', 'stock', int(doc.stock));
       put('min_stock', 'minStock', int(doc.minStock));
+      put('target_stock', 'targetStock', doc.targetStock == null ? null : int(doc.targetStock));
+      put('supplier', 'supplier', strOrNull(doc.supplier));
       put('barcode', 'barcode', strOrNull(doc.barcode));
       put('legacy_id', 'legacyId', strOrNull(doc.legacyId));
       break;
@@ -313,6 +315,8 @@ export function rowToDoc(collection: string, row: Row): Doc {
         category: row.category === 'acessorio' ? 'acessorio' : 'peca',
         cost: num(row.cost), price: num(row.price),
         stock: int(row.stock), minStock: int(row.min_stock),
+        ...(row.target_stock != null ? { targetStock: int(row.target_stock) } : {}),
+        ...(row.supplier ? { supplier: str(row.supplier) } : {}),
         barcode: str(row.barcode),
         ...(row.legacy_id ? { legacyId: str(row.legacy_id) } : {}),
       };
@@ -444,6 +448,7 @@ export function settingsToRow(doc: Doc): Row {
     whatsapp_enviador_nome: strOrNull(doc.whatsappEnviadorNome),
     whatsapp_enviador_desde: isoOrNull(doc.whatsappEnviadorDesde),
     templates: doc.templates && typeof doc.templates === 'object' ? doc.templates : {},
+    shopping_list: doc.shoppingList && typeof doc.shoppingList === 'object' ? doc.shoppingList : null,
   };
 }
 export function rowToSettings(row: Row): Doc {
@@ -459,6 +464,7 @@ export function rowToSettings(row: Row): Doc {
     ...(row.whatsapp_enviador_nome ? { whatsappEnviadorNome: str(row.whatsapp_enviador_nome) } : {}),
     ...(row.whatsapp_enviador_desde ? { whatsappEnviadorDesde: iso(row.whatsapp_enviador_desde) } : {}),
     templates: row.templates && typeof row.templates === 'object' ? row.templates : {},
+    ...(row.shopping_list && typeof row.shopping_list === 'object' ? { shoppingList: row.shopping_list } : {}),
   };
 }
 export function rowToCounters(row: Row): Doc {

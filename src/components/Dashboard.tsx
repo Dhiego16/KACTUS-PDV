@@ -3,6 +3,7 @@ import type { DB } from '../types';
 import { brl, dayISO, dayReportCsv, daysSince, fmtDateTime, monthProfit, orderCommission, saleOrderNumbers, todayISO, topDefects, topProductsByMargin, uid } from '../store';
 import { PrintDoc, PrintPreview } from './PrintDoc';
 import { SALE_PRINT_FORMATS, type PrintFormat } from '../printFormat';
+import FinancialReport from './FinancialReport';
 
 export default function Dashboard({
   db,
@@ -131,6 +132,7 @@ export default function Dashboard({
         <span className="spacer" />
         <button className="btn secondary" onClick={exportDayCsv}>Exportar relatório do dia (CSV)</button>
       </div>
+      <FinancialReport db={db} />
 
       <div className="grid-2">
         <div className="panel">

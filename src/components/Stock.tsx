@@ -2,6 +2,8 @@ import { useState } from 'react';
 import type { DB, Product, User } from '../types';
 import { brl, canSeeProduct, findProductByBarcode, lockedCategory, uid } from '../store';
 import { alertPopup, confirmPopup } from '../popupQueue';
+import ShoppingList from './ShoppingList';
+import { defaultTarget } from '../shopping';
 
 export default function Stock({
   db,
@@ -24,6 +26,8 @@ export default function Stock({
   const [price, setPrice] = useState(0);
   const [stock, setStock] = useState(0);
   const [minStock, setMinStock] = useState(2);
+  const [targetStock, setTargetStock] = useState(0);
+  const [supplier, setSupplier] = useState('');
   const [adjustId, setAdjustId] = useState('');
   const [adjustQty, setAdjustQty] = useState(0);
 
@@ -51,10 +55,10 @@ export default function Stock({
       await alertPopup(`O código ${code} já está cadastrado em "${dup.name}". Confira se não é o mesmo produto.`);
       return;
     }
-    const product: Product = { id: uid(), name: name.trim(), category, cost, price, stock, minStock, barcode: code };
+    const product: Product = { id: uid(), name: name.trim(), category, cost, price, stock, minStock, targetStock: targetStock > 0 ? targetStock : undefined, supplier: supplier.trim(), barcode: code };
     update((d) => { d.products.push(product); });
     setShowForm(false);
-    setName(''); setBarcode(''); setCost(0); setPrice(0); setStock(0); setMinStock(2);
+    setName(''); setBarcode(''); setCost(0); setPrice(0); setStock(0); setMinStock(2); setTargetStock(0); setSupplier('');
   }
 
   function adjust() {
@@ -90,7 +94,7 @@ export default function Stock({
       <div className="panel" style={{ padding: 0 }}>
         <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>Produto</th><th>Tipo</th><th className="num">Custo</th><th className="num">Preço</th><th className="num">Margem</th><th className="num">Estoque</th><th className="num">Mín.</th><th></th></tr></thead>
+          <thead><tr><th>Produto</th><th>Tipo</th><th className="num">Custo</th><th className="num">Preço</th><th className="num">Margem</th><th className="num">Estoque</th><th className="num">Mín. / Alvo</th><th></th></tr></thead>
           <tbody>
             {filtered.map((p) => (
               <tr key={p.id}>
@@ -100,7 +104,14 @@ export default function Stock({
                 <td data-label="Preço" className="num">{brl(p.price)}</td>
                 <td data-label="Margem" className="num">{brl(p.price - p.cost)}</td>
                 <td data-label="Estoque" className="num">{p.stock <= p.minStock ? <span className="pill red">{p.stock} — baixo</span> : p.stock}</td>
-                <td data-label="Mínimo" className="num">{p.minStock}</td>
+                <td data-label="Mínimo / Alvo" className="num">
+                  <input type="number" min={0} value={p.minStock} style={{ width: 58 }} title="Estoque mínimo"
+                    onChange={(e) => update((d) => { const x = d.products.find((y) => y.id === p.id); if (x) x.minStock = Math.max(0, Number(e.target.value) || 0); })} />
+                  {' / '}
+                  <input type="number" min={0} value={p.targetStock ?? ''} placeholder={String(defaultTarget(p))} style={{ width: 58 }} title="Estoque alvo de reposição"
+                    onChange={(e) => update((d) => { const x = d.products.find((y) => y.id === p.id); if (x) x.targetStock = Number(e.target.value) > 0 ? Number(e.target.value) : undefined; })} />
+                  {p.supplier && <div className="muted small">{p.supplier}</div>}
+                </td>
                 <td><button className="link-btn" onClick={async () => {
                   const inUse = db.orders.some((o) => o.parts.some((x) => x.productId === p.id));
                   if (inUse) { await alertPopup(`Não dá para excluir ${p.name}: ela já foi usada numa OS. Zere o estoque se não quiser mais vender.`); return; }
@@ -113,6 +124,7 @@ export default function Stock({
         </table>
         </div>
       </div>
+      <ShoppingList db={db} update={update} user={user} products={visibleProducts} />
       <div className="panel">
         <h2>Entrada / saída manual</h2>
         <div className="toolbar">
@@ -147,6 +159,10 @@ export default function Stock({
                   <div className="field"><label>Tipo</label><select value={category} onChange={(e) => setCategory(e.target.value as 'peca' | 'acessorio')}><option value="peca">Peça</option><option value="acessorio">Acessório</option></select></div>
                 )}
                 <div className="field"><label>Estoque mínimo (alerta)</label><input type="number" min={0} value={minStock} onChange={(e) => setMinStock(Number(e.target.value))} /></div>
+              </div>
+              <div className="grid-2">
+                <div className="field"><label>Estoque alvo de reposição (lista de compras)</label><input type="number" min={0} value={targetStock || ''} onChange={(e) => setTargetStock(Number(e.target.value))} placeholder="Vazio = dobro do mínimo" /></div>
+                <div className="field"><label>Fornecedor (opcional)</label><input value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="Ex.: nome do fornecedor" /></div>
               </div>
               <div className="grid-3">
                 <div className="field"><label>Custo (R$)</label><input type="number" min={0} step="0.01" value={cost || ''} onChange={(e) => setCost(Number(e.target.value))} /></div>

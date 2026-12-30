@@ -36,6 +36,11 @@ export interface OrderPart {
   name: string;
   price: number;
   qty: number;
+  /** Custo da peça na época (30/12/2026, relatório do Dono): lançado
+   * ao adicionar (produto do estoque grava o custo dele; serviço avulso
+   * só o Dono lança). Ausente/null = custo desconhecido — o relatório
+   * mostra cobertura, nunca inventa lucro. Não sai na impressão. */
+  cost?: number | null;
 }
 
 /** Foto do aparelho na entrada da OS, comprimida no aparelho e
@@ -110,6 +115,11 @@ export interface Product {
   price: number;
   stock: number;
   minStock: number;
+  /** Estoque alvo de reposição (lista de compras, 30/12/2026).
+   * Ausente = padrão (dobro do mínimo). */
+  targetStock?: number;
+  /** Fornecedor (lista de compras agrupa por ele). Ausente = ''. */
+  supplier?: string;
   /** Código de barras (EAN) para o bipador. '' quando não cadastrado.
    * O leitor USB/Bluetooth funciona como teclado: digita o código e
    * aperta Enter — o PDV usa isso para jogar o produto no carrinho. */
@@ -245,6 +255,8 @@ export interface Settings {
   whatsappEnviadorId?: string;
   whatsappEnviadorNome?: string;
   whatsappEnviadorDesde?: string;
+  /** Lista de compras salva do estoque (30/12/2026). Ver shopping.ts. */
+  shoppingList?: import('./shopping').SavedShoppingList;
   templates: Record<string, string>;
 }
 
