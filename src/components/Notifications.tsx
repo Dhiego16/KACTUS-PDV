@@ -12,6 +12,9 @@ import {
 } from '../whatsappLocal';
 import { mergeShofImport, parseShofPacote, type ShofPacote } from '../shoficina';
 import {
+  shofSyncResolverConflito, shofSyncStatus, type ShofSyncStatus,
+} from '../shoficinaSync';
+import {
   listPrinters, loadPrintAuto, printTestPage, savePrintAuto,
   type InstalledPrinter, type PrinterKind,
 } from '../printers';
@@ -66,6 +69,11 @@ export default function Notifications({
     () => (shofPacote ? mergeShofImport(db, shofPacote, { zerarEstoqueSuspeito: shofZerarSuspeito }) : null),
     [db, shofPacote, shofZerarSuspeito],
   );
+  // Sincronização automática do SHOficina (só Dono): estado vindo do
+  // programinha local deste PC, com os conflitos para resolver.
+  const [shofSync, setShofSync] = useState<ShofSyncStatus | null>(null);
+  const [shofSyncErro, setShofSyncErro] = useState('');
+  const [shofResolvendo, setShofResolvendo] = useState('');
 
   const pending = db.notifications.filter((n) => n.status === 'pendente');
   // WhatsApp automático pelo PC da loja: configuração só deste aparelho.
@@ -313,6 +321,47 @@ export default function Notifications({
       );
     } finally {
       setShofImportando(false);
+    }
+  }
+
+  const shofSyncConfigurado = waCfg.ativo && !!waCfg.chave;
+
+  async function carregarShofSync() {
+    const cfg = loadWhatsappConfig();
+    if (!cfg.ativo || !cfg.chave) { setShofSync(null); setShofSyncErro(''); return; }
+    try {
+      setShofSync(await shofSyncStatus(cfg));
+      setShofSyncErro('');
+    } catch {
+      setShofSync(null);
+      setShofSyncErro('Não achei o programa neste PC. Confira se ele está aberto (janela preta) e se a chave está certa.');
+    }
+  }
+
+  // Estado da sincronização automática: carrega ao abrir Dados da loja
+  // e atualiza de minuto em minuto enquanto o Dono estiver na tela.
+  useEffect(() => {
+    if (tab !== 'loja' || !isAdmin) return;
+    void carregarShofSync();
+    const timer = setInterval(() => void carregarShofSync(), 60000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, isAdmin, waCfg.ativo, waCfg.chave, waCfg.endereco]);
+
+  async function resolverConflitoShof(chave: string, rotulo: string, decisao: 'pdv' | 'shoficina') {
+    if (!isAdmin || shofResolvendo) return;
+    if (decisao === 'shoficina' && !await confirmPopup(
+      `Usar o do SHOficina em "${rotulo}"? Na próxima sincronização, o registro do sistema antigo substitui o que está no PDV.`,
+      'Usar o do SHOficina',
+    )) return;
+    setShofResolvendo(chave);
+    try {
+      await shofSyncResolverConflito(loadWhatsappConfig(), chave, decisao);
+      await carregarShofSync();
+    } catch {
+      setShofSyncErro('Não consegui resolver agora. Confira se o programa está aberto neste PC e tente de novo.');
+    } finally {
+      setShofResolvendo('');
     }
   }
 
@@ -672,6 +721,97 @@ export default function Notifications({
                   {shofImportando ? 'Importando…' : 'Baixar backup e importar'}
                 </button>
                 <button className="btn ghost" onClick={() => setShofPacote(null)} disabled={shofImportando}>Cancelar</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'loja' && isAdmin && (
+        <div className="panel">
+          <h2>Sincronização automática do SHOficina</h2>
+          {!shofSyncConfigurado ? (
+            <p className="muted">
+              Roda no PC da loja, com o programinha ligado (o mesmo do WhatsApp automático):
+              ele vigia os backups do SHOficina e o PDV traz sozinho só o que é novo ou mudou
+              no sistema antigo, sem apagar nem sobrescrever lançamento feito aqui.
+              Neste aparelho o programinha não está configurado — configure o endereço e a
+              chave na aba Avisos, no PC da loja.
+            </p>
+          ) : (
+            <div>
+              <p className="muted">
+                O programinha deste PC vigia os backups do SHOficina e o PDV traz sozinho só o
+                que é novo ou mudou no sistema antigo, sem apagar nem sobrescrever lançamento
+                feito aqui. OS sincronizada é histórico e não mexe no caixa; estoque de produto
+                que já existe também não é mexido.
+              </p>
+              {shofSyncErro && <p className="small" style={{ color: 'var(--danger, #b42318)' }}>{shofSyncErro}</p>}
+              {shofSync && (
+                <div>
+                  <p className="small" style={{ margin: '8px 0' }}>
+                    Pasta vigiada: <strong>{shofSync.pasta}</strong>
+                    {shofSync.arquivo ? <> • backup atual: <strong>{shofSync.arquivo}</strong></> : null}
+                    <br />
+                    Último backup: {shofSync.ultimoBackupEm ? fmtDateTime(shofSync.ultimoBackupEm) : 'nenhum lido ainda'}
+                    {' • '}Última sincronização: {shofSync.ultimaSincronizacaoEm ? fmtDateTime(shofSync.ultimaSincronizacaoEm) : 'nenhuma ainda'}
+                    {shofSync.pendente ? ' • há backup novo aguardando a próxima sincronização' : ''}
+                  </p>
+                  {shofSync.ultimoResumo && (
+                    <p className="small" style={{ margin: '8px 0' }}>
+                      Na última: {shofSync.ultimoResumo.clientesNovos} cliente(s) novo(s) e{' '}
+                      {shofSync.ultimoResumo.clientesAtualizados} atualizado(s);{' '}
+                      {shofSync.ultimoResumo.produtosNovos} produto(s) novo(s) e{' '}
+                      {shofSync.ultimoResumo.produtosAtualizados} atualizado(s);{' '}
+                      {shofSync.ultimoResumo.osNovas} OS nova(s) e{' '}
+                      {shofSync.ultimoResumo.osAtualizadas} atualizada(s);{' '}
+                      {shofSync.ultimoResumo.conflitos} conflito(s).
+                    </p>
+                  )}
+                  {shofSync.erro && (
+                    <p className="small" style={{ color: 'var(--danger, #b42318)' }}>
+                      O programa avisou um problema: {shofSync.erro}
+                    </p>
+                  )}
+                  {shofSync.conflitos.length > 0 && (
+                    <div style={{ marginTop: 12 }}>
+                      <strong>Conflitos para resolver ({shofSync.conflitos.length})</strong>
+                      <p className="small" style={{ margin: '8px 0' }}>
+                        Estes registros mudaram dos dois lados (ou já estavam diferentes no PDV).
+                        O PDV foi mantido. Escolha registro a registro qual vale.
+                      </p>
+                      {shofSync.conflitos.map((c) => (
+                        <div key={c.chave} style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
+                          <strong>
+                            {c.tipo === 'cliente' ? 'Cliente' : c.tipo === 'produto' ? 'Produto' : 'OS'}: {c.rotulo}
+                          </strong>
+                          <p className="small" style={{ margin: '8px 0' }}>{c.detalhe}</p>
+                          <div className="toolbar" style={{ marginBottom: 0 }}>
+                            <button
+                              className="btn secondary"
+                              disabled={shofResolvendo !== ''}
+                              onClick={() => void resolverConflitoShof(c.chave, c.rotulo, 'pdv')}
+                            >
+                              Manter o do PDV
+                            </button>
+                            <button
+                              className="btn secondary"
+                              disabled={shofResolvendo !== ''}
+                              onClick={() => void resolverConflitoShof(c.chave, c.rotulo, 'shoficina')}
+                            >
+                              Usar o do SHOficina
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="toolbar" style={{ marginTop: 10 }}>
+                <button className="btn secondary" onClick={() => void carregarShofSync()}>
+                  Atualizar estado
+                </button>
               </div>
             </div>
           )}
