@@ -38,9 +38,11 @@ const AI_CONFIDENCE_LABEL: Record<AiCandidate['confidence'], string> = {
 /** Pesquisa com Gemini pelo servidor do PDV (chave só no servidor).
  * Devolve null quando a IA não está disponível (sem chave, cota, erro
  * ou demora) — aí a tela cai para a pesquisa pública atual. */
-async function researchWithAi(model: string): Promise<AiCandidate[] | null> {
+async function researchWithAi(
+  model: string,
+): Promise<{ candidates: AiCandidate[]; reason?: string } | null> {
   const idToken = await getIdToken().catch(() => null);
-  if (!idToken) return null;
+  if (!idToken) return { candidates: [], reason: 'sessao' };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
@@ -50,17 +52,22 @@ async function researchWithAi(model: string): Promise<AiCandidate[] | null> {
       body: JSON.stringify({ model, kind: 'ambos' }),
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { candidates: [], reason: res.status === 401 ? 'sessao' : 'erro' };
     const data = (await res.json().catch(() => null)) as {
       available?: boolean;
       candidates?: AiCandidate[];
+      reason?: string;
     } | null;
-    if (!data?.available || !Array.isArray(data.candidates)) return null;
-    return data.candidates.filter(
-      (c) => c && typeof c.model === 'string' && (c.kind === 'capa' || c.kind === 'pelicula'),
-    );
+    if (!data?.available || !Array.isArray(data.candidates)) {
+      return { candidates: [], reason: data?.reason || 'erro' };
+    }
+    return {
+      candidates: data.candidates.filter(
+        (c) => c && typeof c.model === 'string' && (c.kind === 'capa' || c.kind === 'pelicula'),
+      ),
+    };
   } catch {
-    return null;
+    return { candidates: [], reason: 'erro' };
   } finally {
     clearTimeout(timer);
   }
@@ -135,6 +142,7 @@ export default function Compatibility({
   const [aiCandidates, setAiCandidates] = useState<AiCandidate[] | null>(null);
   const [researching, setResearching] = useState(false);
   const [researchError, setResearchError] = useState('');
+  const [aiNotice, setAiNotice] = useState('');
   const researchSeq = useRef(0);
 
   const suggestions = suggestModels(entries, query).filter(
@@ -152,6 +160,7 @@ export default function Compatibility({
     setCandidates(null);
     setAiCandidates(null);
     setResearchError('');
+    setAiNotice('');
   }
 
   async function research() {
@@ -160,6 +169,7 @@ export default function Compatibility({
     const seq = ++researchSeq.current;
     setResearching(true);
     setResearchError('');
+    setAiNotice('');
     setCandidates(null);
     setAiCandidates(null);
     try {
@@ -167,11 +177,20 @@ export default function Compatibility({
       // cai automaticamente para a pesquisa pública atual.
       const ai = await researchWithAi(model);
       if (researchSeq.current !== seq) return;
-      if (ai && ai.length > 0) {
-        setAiCandidates(ai);
+      if (ai && ai.candidates.length > 0) {
+        setAiCandidates(ai.candidates);
         setCandidates([]);
         return;
       }
+      // IA fora/vazia: avisa honesto na tela (antes caía em silêncio
+      // na fonte pública e parecia que a IA "não achou nada").
+      setAiNotice(
+        ai?.reason === 'cota' || ai?.reason === 'limite'
+          ? 'A IA atingiu o limite gratuito de pesquisas por agora. A base conhecida acima continua valendo; tente de novo mais tarde e confirme na loja.'
+          : ai?.reason === 'sessao'
+            ? 'A IA não reconheceu seu login. Saia e entre de novo no PDV e rode a pesquisa outra vez.'
+            : 'A IA não respondeu agora. A base conhecida acima continua valendo; abaixo vai a fonte pública, para confirmar na loja.',
+      );
       const found = await researchCandidates(model);
       if (researchSeq.current === seq) setCandidates(found);
     } catch {
@@ -257,7 +276,7 @@ export default function Compatibility({
             type="search"
             placeholder="Modelo do cliente… ex.: Galaxy A15, Moto G84, iPhone 13"
             value={query}
-            onChange={(e) => { setQuery(e.target.value); setSelected(''); setCandidates(null); setAiCandidates(null); setResearchError(''); researchSeq.current += 1; setResearching(false); }}
+            onChange={(e) => { setQuery(e.target.value); setSelected(''); setCandidates(null); setAiCandidates(null); setResearchError(''); setAiNotice(''); researchSeq.current += 1; setResearching(false); }}
             style={{ flex: 1, minWidth: 240 }}
             autoFocus
           />
@@ -350,7 +369,7 @@ export default function Compatibility({
         </div>
       )}
 
-      {(candidates !== null || aiCandidates !== null || researchError) && (
+      {(candidates !== null || aiCandidates !== null || researchError || aiNotice) && (
         <div className="panel">
           <h2>Pesquisa automática — {searchModel}</h2>
           {aiCandidates !== null && aiCandidates.length > 0 ? (
@@ -391,6 +410,7 @@ export default function Compatibility({
               Nada aqui é compatibilidade garantida: teste no aparelho e, se servir, salve na base.
             </p>
           )}
+          {aiNotice && <p className="notice">{aiNotice}</p>}
           {researchError && <p className="error">{researchError}</p>}
           {candidates !== null && candidates.length === 0 && !researchError && !(aiCandidates && aiCandidates.length > 0) && (
             <p className="muted">A fonte pública não trouxe versão equivalente deste modelo. Use as buscas prontas abaixo.</p>
