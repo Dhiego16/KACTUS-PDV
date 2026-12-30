@@ -568,6 +568,7 @@ function OrderDetail({
   const [discount, setDiscount] = useState(order.discount);
   const [notes, setNotes] = useState(order.internalNotes);
   const [technicianId, setTechnicianId] = useState(order.technicianId || '');
+  const [warrantyOf, setWarrantyOf] = useState(order.warrantyOfOrderId || '');
   const [partId, setPartId] = useState('');
   const [customName, setCustomName] = useState('');
   const [customPrice, setCustomPrice] = useState(0);
@@ -615,7 +616,7 @@ function OrderDetail({
   }, [order.id]);
 
   const customer = db.customers.find((c) => c.id === order.customerId);
-  const live: ServiceOrder = { ...order, status, diagnosis, serviceDone, devicePassword, discount, internalNotes: notes, technicianId };
+  const live: ServiceOrder = { ...order, status, diagnosis, serviceDone, devicePassword, discount, internalNotes: notes, technicianId, warrantyOfOrderId: warrantyOf || undefined };
 
   async function save() {
     // Fase 3 (3b): entregar sem pagamento tira a OS da lista "Cobrar OS"
@@ -632,7 +633,7 @@ function OrderDetail({
     const pwdToSave = canSeeDevicePassword(user.role) ? devicePassword : order.devicePassword;
     update((d) => {
       const o = d.orders.find((x) => x.id === order.id);
-      if (o) { o.diagnosis = diagToSave; o.devicePassword = pwdToSave; o.serviceDone = serviceDone; o.discount = discount; o.internalNotes = notes; o.technicianId = technicianId; }
+      if (o) { o.diagnosis = diagToSave; o.devicePassword = pwdToSave; o.serviceDone = serviceDone; o.discount = discount; o.internalNotes = notes; o.technicianId = technicianId; o.warrantyOfOrderId = warrantyOf || undefined; }
     });
     onChanged({ ...live, diagnosis: diagToSave, devicePassword: pwdToSave });
     // Se o status mudou, o aviso sai agora, com a OS já editada (valor final).
@@ -714,6 +715,15 @@ function OrderDetail({
             <select value={technicianId} onChange={(e) => setTechnicianId(e.target.value)}>
               <option value="">Não atribuído</option>
               {db.users.filter((u) => u.role === 'tecnico' || u.role === 'admin').map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label>Retorno em garantia da OS</label>
+            <select value={warrantyOf} onChange={(e) => setWarrantyOf(e.target.value)}>
+              <option value="">Não é retorno em garantia</option>
+              {db.orders.filter((o) => o.id !== order.id && o.customerId === order.customerId)
+                .sort((a, b) => b.number - a.number).slice(0, 50)
+                .map((o) => <option key={o.id} value={o.id}>OS #{o.number} — {o.deviceBrand} {o.deviceModel}</option>)}
             </select>
           </div>
           <div className="field">

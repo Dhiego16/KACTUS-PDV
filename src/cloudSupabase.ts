@@ -90,6 +90,7 @@ export const TABLE_BY_COLLECTION: Record<string, string> = {
   subscriptions: 'subscriptions',
   deviceSales: 'device_sales',
   receivables: 'receivables',
+  commissionRules: 'commission_rules',
 };
 export const COLLECTION_BY_TABLE: Record<string, string> = Object.fromEntries(
   Object.entries(TABLE_BY_COLLECTION).map(([c, t]) => [t, c]),
@@ -99,7 +100,7 @@ export const COLLECTION_BY_TABLE: Record<string, string> = Object.fromEntries(
  * delete vai na ordem inversa. */
 export const WRITE_ORDER = [
   'users', 'customers', 'products', 'subscriptions', 'compatibilities',
-  'orders', 'sales', 'deviceSales', 'receivables', 'expenses', 'cashSessions', 'notifications',
+  'orders', 'sales', 'deviceSales', 'receivables', 'commissionRules', 'expenses', 'cashSessions', 'notifications',
 ] as const;
 
 type Doc = Record<string, unknown>;
@@ -306,6 +307,14 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('created_by', 'createdBy', str(doc.createdBy));
       put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
       break;
+    case 'commissionRules':
+      put('technician_id', 'technicianId', str(doc.technicianId));
+      put('technician_name', 'technicianName', str(doc.technicianName));
+      put('service_percent', 'servicePercent', num(doc.servicePercent));
+      put('part_percent', 'partPercent', num(doc.partPercent));
+      put('effective_from', 'effectiveFrom', str(doc.effectiveFrom).slice(0, 10) || null);
+      put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
+      break;
     default:
       break;
   }
@@ -460,6 +469,12 @@ export function rowToDoc(collection: string, row: Row): Doc {
         installments: Array.isArray(row.installments) ? row.installments : [],
         status: str(row.status) || 'aberta', createdBy: str(row.created_by),
         createdAt: iso(row.created_at),
+      };
+    case 'commissionRules':
+      return {
+        id, technicianId: str(row.technician_id), technicianName: str(row.technician_name),
+        servicePercent: num(row.service_percent), partPercent: num(row.part_percent),
+        effectiveFrom: str(row.effective_from).slice(0, 10), createdAt: iso(row.created_at),
       };
     default:
       return { id };

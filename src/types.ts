@@ -376,6 +376,12 @@ export interface Receivable {
   createdAt: string; createdBy: string;
 }
 
+export interface CommissionRule {
+  id: string; technicianId: string; technicianName: string;
+  servicePercent: number; partPercent: number;
+  effectiveFrom: string; createdAt: string;
+}
+
 export interface DB {
   users: User[];
   /** Assinaturas UniTV da loja (coleção `subscriptions`). */
@@ -383,6 +389,7 @@ export interface DB {
   /** Vendas de aparelhos (coleção `deviceSales`). */
   deviceSales: DeviceSale[];
   receivables: Receivable[];
+  commissionRules: CommissionRule[];
   /** Créditos restantes no painel de revenda, lançados manualmente
    * (meta/panelCredits). O PDV avisa quando baixa de 5. */
   panelCredits: number;

@@ -4,6 +4,7 @@ import { brl, dayISO, dayReportCsv, daysSince, fmtDateTime, monthProfit, orderCo
 import { PrintDoc, PrintPreview } from './PrintDoc';
 import { SALE_PRINT_FORMATS, type PrintFormat } from '../printFormat';
 import FinancialReport from './FinancialReport';
+import CommissionReport from './CommissionReport';
 import PendingOrders from './PendingOrders';
 
 export default function Dashboard({
@@ -139,6 +140,7 @@ export default function Dashboard({
       </div>
       <PendingOrders db={db} update={update} user={user} onOpen={onOpenOrder} compact />
       <FinancialReport db={db} />
+      <CommissionReport db={db} update={update} />
 
       <div className="grid-2">
         <div className="panel">

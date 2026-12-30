@@ -138,6 +138,7 @@ export function seedDB(): DB {
     subscriptions: [],
     deviceSales: [],
     receivables: [],
+    commissionRules: [],
     panelCredits: 0,
     customers: [],
     products: [],
@@ -343,6 +344,16 @@ export function normalizeDB(parsed: unknown): DB {
       status: ['aberta','parcial','paga','cancelada'].includes(r.status) ? r.status : 'aberta',
       createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
       createdBy: typeof r.createdBy === 'string' ? r.createdBy : '',
+    }));
+  merged.commissionRules = (p.commissionRules || [])
+    .filter((r) => r && typeof r.id === 'string' && r.id && typeof r.technicianId === 'string')
+    .map((r) => ({
+      id: r.id, technicianId: r.technicianId,
+      technicianName: typeof r.technicianName === 'string' ? r.technicianName : '',
+      servicePercent: typeof r.servicePercent === 'number' ? Math.min(100, Math.max(0, r.servicePercent)) : 0,
+      partPercent: typeof r.partPercent === 'number' ? Math.min(100, Math.max(0, r.partPercent)) : 0,
+      effectiveFrom: typeof r.effectiveFrom === 'string' ? r.effectiveFrom.slice(0, 10) : '',
+      createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
     }));
   merged.panelCredits =
     typeof p.panelCredits === 'number' && Number.isFinite(p.panelCredits)
