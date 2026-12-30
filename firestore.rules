@@ -15,6 +15,7 @@
 // - credentials: leitura e escrita negadas para qualquer cliente.
 // - customers/products/orders/sales/expenses/cashSessions/notifications/
 //   compatibilities/subscriptions (+ meta/panelCredits):
+// - deviceSales: leitura da equipe; escrita/exclusão só admin/caixa.
 //   leitura/escrita para autenticado com role admin, caixa ou tecnico.
 // - meta/settings: leitura autenticado; escrita só admin (a aba "Dados da
 //   loja" só deixa o admin salvar — ver Notifications.tsx).
@@ -41,6 +42,11 @@ service cloud.firestore {
     }
     function isStaff() {
       return isAuthed() && role() in ['admin', 'caixa', 'tecnico'];
+    }
+    // Venda de aparelho: quem vende é dono/atendente; técnico só lê
+    // (mesma régua da RLS do Supabase, 30/12/2026).
+    function isAdminOrCaixa() {
+      return isAuthed() && role() in ['admin', 'caixa'];
     }
     function currentEpoch() {
       // get() devolve null quando o documento não existe e o recurso
@@ -115,6 +121,14 @@ service cloud.firestore {
       allow read, delete: if isStaff();
       allow create, update: if isStaff() && epochOk();
     }
+    // Vendas de aparelhos (30/12/2026): equipe lê; só admin/caixa
+    // escreve/apaga. IMEI único é conferência da tela + índice do
+    // Supabase (Firestore não tem índice único).
+    match /deviceSales/{id} {
+      allow read: if isStaff();
+      allow create, update: if isAdminOrCaixa() && epochOk();
+      allow delete: if isAdminOrCaixa();
+    }
     // Créditos do painel de revenda, lançamento manual da equipe.
     match /meta/panelCredits {
       allow read: if isStaff();
@@ -147,9 +161,17 @@ service cloud.firestore {
         )
         && (
           (request.resource.data.nextOrderNumber > resource.data.nextOrderNumber
-            && request.resource.data.nextSaleNumber == resource.data.nextSaleNumber)
+            && request.resource.data.nextSaleNumber == resource.data.nextSaleNumber
+            && request.resource.data.get('nextDeviceSaleNumber', 1)
+               == resource.data.get('nextDeviceSaleNumber', 1))
           || (request.resource.data.nextSaleNumber > resource.data.nextSaleNumber
-            && request.resource.data.nextOrderNumber == resource.data.nextOrderNumber)
+            && request.resource.data.nextOrderNumber == resource.data.nextOrderNumber
+            && request.resource.data.get('nextDeviceSaleNumber', 1)
+               == resource.data.get('nextDeviceSaleNumber', 1))
+          || (request.resource.data.get('nextDeviceSaleNumber', 1)
+               > resource.data.get('nextDeviceSaleNumber', 1)
+            && request.resource.data.nextOrderNumber == resource.data.nextOrderNumber
+            && request.resource.data.nextSaleNumber == resource.data.nextSaleNumber)
         );
       allow delete: if false;
     }
