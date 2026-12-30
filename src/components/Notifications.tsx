@@ -324,7 +324,7 @@ export default function Notifications({
     if (!isAdmin || !shofPacote || !shofPreview || shofImportando) return;
     const st = shofPreview.stats;
     const ok = await confirmPopup(
-      `Importar do SHOficina? Entram só clientes e OS de 01/01/2026 em diante: ${st.clientesNovos} cliente(s) novo(s) e ${st.osNovas} OS como histórico (sem vendas, sem estoque/produtos e sem mexer no caixa). Um backup do PDV atual baixa antes de gravar. Reimportar depois não duplica.`,
+      `Importar do SHOficina? Entram só clientes, OS e vendas de aparelho de 01/01/2026 em diante: ${st.clientesNovos} cliente(s) novo(s), ${st.osNovas} OS e ${st.aparelhosNovos} venda(s) de aparelho como histórico (sem venda comum, sem estoque/produtos e sem mexer no caixa). Um backup do PDV atual baixa antes de gravar. Reimportar depois não duplica.`,
       'Importar do SHOficina',
     );
     if (!ok) return;
@@ -336,10 +336,12 @@ export default function Notifications({
         d.customers = result.customers;
         d.products = result.products;
         d.orders = result.orders;
+        d.deviceSales = result.deviceSales;
+        d.nextDeviceSaleNumber = Math.max(d.nextDeviceSaleNumber || 1, result.nextDeviceSaleNumber);
       });
       setShofPacote(null);
       await alertPopup(
-        `Importação gravada neste aparelho: ${result.stats.clientesNovos} cliente(s) e ${result.stats.osNovas} OS de 2026 em diante. AGUARDE o selo da nuvem voltar para \"sincronizado\" antes de fechar esta aba — enquanto ele mostrar \"enviando\", os dados ainda estão subindo. Depois confira uma OS recente na tela de Ordens de Serviço.`,
+        `Importação gravada neste aparelho: ${result.stats.clientesNovos} cliente(s), ${result.stats.osNovas} OS e ${result.stats.aparelhosNovos} venda(s) de aparelho de 2026 em diante. AGUARDE o selo da nuvem voltar para \"sincronizado\" antes de fechar esta aba — enquanto ele mostrar \"enviando\", os dados ainda estão subindo. Depois confira uma OS recente na tela de Ordens de Serviço.`,
       );
     } finally {
       setShofImportando(false);
@@ -726,9 +728,10 @@ export default function Notifications({
         <div className="panel">
           <h2>Importar do SHOficina</h2>
           <p className="muted">
-            Traz só clientes e OS de 01/01/2026 em diante do sistema antigo, como histórico,
-            sem vendas, sem estoque/produtos e sem mexer no caixa. Cliente antigo só entra se
-            tiver OS de 2026 em diante no pacote; cliente novo entra mesmo sem OS. Escolha o
+            Traz só clientes, OS e vendas de aparelho de 01/01/2026 em diante do sistema
+            antigo, como histórico, sem venda comum, sem estoque/produtos e sem mexer no
+            caixa. Cliente antigo só entra se tiver OS ou aparelho de 2026 em diante no
+            pacote; cliente novo entra mesmo sem OS. Escolha o
             pacote de importação, confira a prévia e só então grave. Reimportar o mesmo pacote
             atualiza sem duplicar.
           </p>
@@ -766,9 +769,10 @@ export default function Notifications({
           {!shofSyncConfigurado ? (
             <p className="muted">
               Roda no PC da loja, com o programinha ligado (o mesmo do WhatsApp automático):
-              ele vigia os backups do SHOficina e o PDV traz sozinho só clientes e OS de
-              01/01/2026 em diante que são novos ou mudaram no sistema antigo (sem vendas e
-              sem estoque/produtos), sem apagar nem sobrescrever lançamento feito aqui.
+              ele vigia os backups do SHOficina e o PDV traz sozinho só clientes, OS e
+              vendas de aparelho de 01/01/2026 em diante que são novos ou mudaram no
+              sistema antigo (sem venda comum e sem estoque/produtos), sem apagar nem
+              sobrescrever lançamento feito aqui.
               Neste aparelho o programinha não está configurado — configure o endereço e a
               chave na aba Avisos, no PC da loja.
             </p>
@@ -776,9 +780,10 @@ export default function Notifications({
             <div>
               <p className="muted">
                 O programinha deste PC vigia os backups do SHOficina e o PDV traz sozinho só
-                clientes e OS de 01/01/2026 em diante que são novos ou mudaram no sistema
-                antigo, sem apagar nem sobrescrever lançamento feito aqui. Sem vendas e sem
-                estoque/produtos: OS sincronizada é histórico e não mexe no caixa.
+                clientes, OS e vendas de aparelho de 01/01/2026 em diante que são novos ou
+                mudaram no sistema antigo, sem apagar nem sobrescrever lançamento feito
+                aqui. Sem venda comum e sem estoque/produtos: OS e aparelho sincronizados
+                são histórico e não mexem no caixa.
               </p>
               {shofSyncErro && <p className="small" style={{ color: 'var(--danger, #b42318)' }}>{shofSyncErro}</p>}
               {shofSync && (
@@ -797,6 +802,11 @@ export default function Notifications({
                       {shofSync.ultimoResumo.clientesAtualizados} atualizado(s);{' '}
                       {shofSync.ultimoResumo.osNovas} OS nova(s) e{' '}
                       {shofSync.ultimoResumo.osAtualizadas} atualizada(s);{' '}
+                      {shofSync.ultimoResumo.aparelhosNovos ?? 0} aparelho(s) novo(s) e{' '}
+                      {shofSync.ultimoResumo.aparelhosAtualizados ?? 0} atualizado(s)
+                      {(shofSync.ultimoResumo.aparelhosConferir ?? 0) > 0
+                        ? ` (${shofSync.ultimoResumo.aparelhosConferir} para conferir na aba Aparelhos, busca “conferir”)`
+                        : ''};{' '}
                       {shofSync.ultimoResumo.conflitos} conflito(s).
                     </p>
                   )}
