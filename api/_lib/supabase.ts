@@ -206,33 +206,64 @@ export function refreshExpiresAt(nowMs: number = Date.now()): string {
   return new Date(nowMs + REFRESH_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
 }
 
-export function setRefreshCookie(res: ApiResponse, token: string): void {
-  res.setHeader?.(
-    'Set-Cookie',
-    `${REFRESH_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/api; Max-Age=${
-      REFRESH_TTL_DAYS * 24 * 60 * 60
-    }`,
-  );
+// Vários Set-Cookie na mesma resposta (sessão + aparelho confiável):
+// acumula por resposta, senão o segundo apaga o primeiro.
+const cookiesByRes = new WeakMap<object, string[]>();
+function appendCookie(res: ApiResponse, cookie: string): void {
+  const list = cookiesByRes.get(res) ?? [];
+  list.push(cookie);
+  cookiesByRes.set(res, list);
+  res.setHeader?.('Set-Cookie', list.length === 1 ? list[0] : [...list]);
 }
-
-export function clearRefreshCookie(res: ApiResponse): void {
-  res.setHeader?.(
-    'Set-Cookie',
-    `${REFRESH_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/api; Max-Age=0`,
-  );
+function cookieValue(name: string, token: string, maxAge: number): string {
+  return `${name}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/api; Max-Age=${maxAge}`;
 }
-
-export function readRefreshCookie(req: ApiRequest): string | null {
+function readCookie(req: ApiRequest, wanted: string): string | null {
   const raw = req.headers.cookie;
   const value = Array.isArray(raw) ? raw.join('; ') : raw || '';
   for (const part of value.split(';')) {
     const [name, ...rest] = part.trim().split('=');
-    if (name === REFRESH_COOKIE && rest.length) {
+    if (name === wanted && rest.length) {
       const token = rest.join('=').trim();
       return token || null;
     }
   }
   return null;
+}
+
+export function setRefreshCookie(res: ApiResponse, token: string): void {
+  appendCookie(res, cookieValue(REFRESH_COOKIE, token, REFRESH_TTL_DAYS * 24 * 60 * 60));
+}
+
+export function clearRefreshCookie(res: ApiResponse): void {
+  appendCookie(res, cookieValue(REFRESH_COOKIE, '', 0));
+}
+
+export function readRefreshCookie(req: ApiRequest): string | null {
+  return readCookie(req, REFRESH_COOKIE);
+}
+
+// Aparelho confiável do Dono (Face ID confirmado uma vez): cookie
+// próprio de 30 dias, separado da sessão — sair ou trocar de usuário
+// neste PC não apaga a lembrança. Só o sha256 fica no banco.
+export const TRUSTED_COOKIE = 'pdv_trusted';
+export const TRUSTED_TTL_DAYS = 30;
+
+export function newTrustedToken(): { token: string; hash: string } {
+  const token = randomBytes(32).toString('base64url');
+  return { token, hash: sha256Hex(token) };
+}
+
+export function trustedExpiresAt(nowMs: number = Date.now()): string {
+  return new Date(nowMs + TRUSTED_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+}
+
+export function setTrustedCookie(res: ApiResponse, token: string): void {
+  appendCookie(res, cookieValue(TRUSTED_COOKIE, token, TRUSTED_TTL_DAYS * 24 * 60 * 60));
+}
+
+export function readTrustedCookie(req: ApiRequest): string | null {
+  return readCookie(req, TRUSTED_COOKIE);
 }
 
 /** Usuário + credencial como as RPCs auth_lookup_* devolvem. */
