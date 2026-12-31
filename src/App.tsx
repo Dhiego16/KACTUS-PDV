@@ -55,7 +55,7 @@ import {
 import { pendingReminderSendable } from './pendingOrders';
 import { receivableReminderSendable } from './receivables';
 import {
-  nfseDraftFromOrder, nfseEligibleAuto, nfseInvoiceFor, nfseList,
+  nfseDraftDiscarded, nfseDraftFromOrder, nfseEligibleAuto, nfseInvoiceFor, nfseList,
   nfsePendingCount, nfseSaveDraft, normalizeFiscalConfig, type NfseInvoice,
 } from './nfse';
 
@@ -621,6 +621,7 @@ export default function App() {
         setNfseInvoices(state.invoices);
         const elegiveis = db.orders.filter((o) => nfseEligibleAuto(o)
           && !nfseInvoiceFor(state.invoices, o.id, cfg.environment)
+          && !nfseDraftDiscarded(state.invoices, o.id, cfg.environment)
           && !nfseAutoTriedRef.current.has(o.id)).slice(0, 20);
         for (const order of elegiveis) {
           nfseAutoTriedRef.current.add(order.id);
