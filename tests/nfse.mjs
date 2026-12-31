@@ -833,4 +833,80 @@ await t('auditoria duplicadas: OS, cliente+valor+data e histórico fora', () => 
   assert.equal(suspects.has('n6'), false);
 });
 
+await t('descartar rascunho: só rascunho não emitido, OS volta sem nota e automático não recria', async () => {
+  const users = {
+    'u-admin': { id: 'u-admin', authUuid: '00000000-0000-4000-8000-000000000001', name: 'Dono', role: 'admin', active: true },
+  };
+  const mkRow = (id, orderId, status, extra = {}) => ({
+    id, order_id: orderId, environment: 'homologacao', status,
+    taker_name: 'Cliente', taker_doc: '', description: 'Conserto', service_amount: 200,
+    parts_amount: 0, discount: 0, dps_series: 900, dps_number: null, dps_id: '',
+    access_key: '', nfse_number: '', dps_xml: '', nfse_xml: '',
+    rejection: '', cancel_reason: '',
+    created_at: '2026-12-31T16:00:00.000Z', updated_at: '2026-12-31T16:00:00.000Z', authorized_at: null,
+    ...extra,
+  });
+  const rows = [
+    mkRow('d1', 'o1', 'rascunho'),
+    mkRow('a1', 'o2', 'autorizada', { access_key: 'chave', nfse_number: '10' }),
+    mkRow('r1', 'o3', 'rejeitada', { rejection: 'E0237' }),
+  ];
+  const deps = {
+    jwtSecret: 'segredo-teste',
+    async rpc(name, args) {
+      if (name === 'auth_lookup_user_by_id') {
+        const user = users[args.p_user_id];
+        return user ? { user, credential: { tokenVersion: 1, hash: 'h', salt: 's', mustChangePin: false } } : null;
+      }
+      throw new Error(name);
+    },
+    async rest(path, init = {}) {
+      if (path.startsWith('settings?')) return [{ cnpj: settings.cnpj, fiscal_config: settings.fiscal }];
+      if (path.startsWith('nfse_certificate?')) return [];
+      const idMatch = path.match(/^nfse_invoices\?id=eq\.([^&]+)/);
+      if (idMatch && init.method === 'PATCH') {
+        // Filtro atômico por status, igual ao PostgREST real.
+        const row = rows.find((r) => r.id === idMatch[1]
+          && (!path.includes('status=eq.rascunho') || r.status === 'rascunho'));
+        if (!row) return [];
+        Object.assign(row, init.body);
+        return [row];
+      }
+      if (idMatch) return rows.filter((r) => r.id === idMatch[1]);
+      throw new Error(path);
+    },
+  };
+  const handler = handlerMod.createNfseHandler(deps, {});
+  const { token } = supabaseMod.signStaffJwt(deps, users['u-admin'], 1);
+  const call = async (body) => {
+    let status = 0; let payload = null;
+    await handler(
+      { method: 'POST', headers: { authorization: `Bearer ${token}` }, body },
+      { status(c) { status = c; return this; }, json(b) { payload = b; } },
+    );
+    return { status, payload };
+  };
+  // Sem confirmação não descarta.
+  assert.equal((await call({ action: 'discardDraft', invoiceId: 'd1' })).status, 400);
+  assert.equal(rows[0].status, 'rascunho');
+  // Autorizada e rejeitada nunca descartam por aqui.
+  assert.equal((await call({ action: 'discardDraft', invoiceId: 'a1', confirm: true })).status, 400);
+  assert.equal((await call({ action: 'discardDraft', invoiceId: 'r1', confirm: true })).status, 400);
+  assert.equal(rows[1].status, 'autorizada');
+  assert.equal(rows[2].status, 'rejeitada');
+  // Rascunho descarta e some do operacional/pendentes.
+  const ok = await call({ action: 'discardDraft', invoiceId: 'd1', confirm: true });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.payload.invoice.status, 'descartado');
+  const frontRows = rows.map((r) => ({
+    id: r.id, orderId: r.order_id, environment: r.environment, status: r.status,
+    serviceAmount: 200, discount: 0, createdAt: r.created_at, updatedAt: r.updated_at,
+  }));
+  assert.equal(front.nfseInvoiceFor(frontRows, 'o1', 'homologacao'), undefined); // OS volta sem nota
+  assert.equal(front.nfseDraftDiscarded(frontRows, 'o1', 'homologacao'), true); // automático não recria
+  assert.equal(front.nfseOperationalInvoices(frontRows).some((i) => i.id === 'd1'), false);
+  // Descartar de novo recusa (não é mais rascunho).
+  assert.equal((await call({ action: 'discardDraft', invoiceId: 'd1', confirm: true })).status, 400);
+});
+
 console.log(`nfse: ${n} testes ok`);
