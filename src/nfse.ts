@@ -57,6 +57,8 @@ export interface NfseDraftInput {
   takerCityCode: string;
   /** 1 = ISS não retido; 2 = retido pelo tomador (alíquota vai na DPS). */
   issRetention: number;
+  /** Data da prestação/conclusão do serviço (YYYY-MM-DD): vai no dCompet. */
+  competenceDate: string;
   description: string;
   serviceAmount: number;
   partsAmount: number;
@@ -77,6 +79,7 @@ export interface NfseInvoice {
   takerCep: string;
   takerCityCode: string;
   issRetention: number;
+  competenceDate: string;
   description: string;
   serviceAmount: number;
   partsAmount: number;
@@ -95,6 +98,35 @@ export interface NfseInvoice {
 }
 
 const money = (v: number) => Math.round((Number(v) || 0) * 100) / 100;
+
+/** Hoje no fuso da loja (YYYY-MM-DD), teto da competência (E0015). */
+export function nfseToday(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+}
+
+/**
+ * Competência inicial da nota: data em que o serviço foi concluído/
+ * entregue (saída da OS), não o dia em que a nota é lançada. OS do
+ * SHOficina grava a saída em deliveredAt; sem saída, vale a data do
+ * status (pronto/fechada) e, por último, a entrada. Nunca futura.
+ */
+export function nfseCompetenceFromOrder(order: ServiceOrder): string {
+  const raw = order.deliveredAt || order.statusChangedAt || order.createdAt || '';
+  const day = raw.slice(0, 10);
+  const today = nfseToday();
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= today ? day : today;
+}
+
+/** Aviso (não trava) quando a competência cai em mês anterior/antigo. */
+export function nfseCompetenceWarning(competenceDate: string): string | null {
+  const today = nfseToday();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(competenceDate)) return null;
+  if (competenceDate.slice(0, 7) === today.slice(0, 7)) return null;
+  const dias = Math.round((Date.parse(today) - Date.parse(competenceDate)) / 86400000);
+  return `Competência de mês anterior (${competenceDate.split('-').reverse().join('/')}, há ${dias} dias): a receita entra no DAS daquele mês, não no mês da emissão. Se o mês já foi declarado, avise o contador para retificar. Confira se a data do serviço está certa antes de emitir.`;
+}
 
 /**
  * Separação inicial peça x serviço da OS. Peça do estoque NÃO entra
@@ -143,6 +175,7 @@ export function nfseDraftFromOrder(
     // parametrizada além da LC). CNPJ nasce com retenção (igual à
     // manual); CPF ou sem documento nasce sem retenção, sem travar.
     issRetention: (customer?.cpf || '').replace(/\D/g, '').length === 14 ? 2 : 1,
+    competenceDate: nfseCompetenceFromOrder(order),
     description,
     serviceAmount: service,
     partsAmount: parts,
@@ -152,6 +185,13 @@ export function nfseDraftFromOrder(
 }
 
 export function nfseDraftError(draft: NfseDraftInput): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.competenceDate || '')
+    || Number.isNaN(Date.parse(draft.competenceDate))) {
+    return 'Informe a data do serviço (competência): o dia em que o conserto foi concluído/entregue.';
+  }
+  if (draft.competenceDate > nfseToday()) {
+    return 'A data do serviço (competência) não pode ser futura: o sistema nacional rejeita competência depois da emissão (E0015).';
+  }
   if (!draft.description.trim()) return 'Descreva o serviço da nota.';
   if (!(draft.serviceAmount > 0)) {
     return 'Informe o valor do serviço (mão de obra). Peça do estoque não entra na nota de serviço — se o preço da OS já inclui a mão de obra na peça, separe o valor do serviço antes de emitir.';
@@ -602,7 +642,7 @@ export function nfseQueueNav(queueOrderIds: string[], currentOrderId: string): N
 }
 
 export function nfseCompetence(invoice: NfseInvoice): string {
-  return (invoice.authorizedAt || invoice.createdAt || '').slice(0, 7);
+  return (invoice.competenceDate || invoice.authorizedAt || invoice.createdAt || '').slice(0, 7);
 }
 
 /** Dia da nota no fuso da loja, para o total de hoje/mês da aba. */

@@ -73,6 +73,7 @@ await t('peça do estoque fica fora; avulso e mão de obra são serviço', () =>
   const order = {
     id: 'o1', number: 1001, customerId: 'c1', deviceBrand: 'Samsung', deviceModel: 'A54',
     serviceDone: 'Troca de tela', defect: 'Tela quebrada', laborCost: 50, discount: 10,
+    createdAt: '2026-12-01T12:00:00Z', deliveredAt: '2026-12-10T12:00:00Z',
     parts: [
       { productId: 'p1', name: 'Tela A54', price: 300, qty: 1 },
       { productId: 'avulso-1', name: 'Formatação', price: 80, qty: 1 },
@@ -97,6 +98,11 @@ await t('peça do estoque fica fora; avulso e mão de obra são serviço', () =>
   }), null);
   assert.match(front.nfseDraftError({ ...draft, serviceAmount: 0 }), /valor do serviço/);
   assert.match(front.nfseDraftError({ ...draft, takerDoc: '11111111111' }), /inválido/);
+  // Competência = saída/entrega da OS, não o dia de lançar a nota.
+  assert.equal(draft.competenceDate, '2026-12-10');
+  assert.equal(front.nfseCompetenceFromOrder({ ...order, deliveredAt: '', statusChangedAt: '2026-12-09T12:00:00Z' }), '2026-12-09');
+  assert.match(front.nfseDraftError({ ...draft, takerName: '', competenceDate: '2999-01-01' }), /E0015|futura/);
+  assert.match(front.nfseCompetenceWarning('2020-01-15') || '', /mês anterior.*DAS/);
 });
 
 function testCertificate() {
@@ -224,7 +230,7 @@ await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não 
     return { status, payload };
   };
   const draft = {
-    takerName: '', takerDoc: '', description: 'Conserto de celular',
+    takerName: '', takerDoc: '', competenceDate: '2026-12-10', description: 'Conserto de celular',
     serviceAmount: 130, partsAmount: 300, discount: 0,
   };
   assert.equal((await call(users['u-tecnico'], { action: 'state', orderId: 'o1' })).status, 403);
@@ -232,6 +238,7 @@ await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não 
   const second = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft });
   assert.equal(first.status, 200);
   assert.equal(first.payload.invoice.issRetention, 1); // sem documento: sem retenção
+  assert.equal(first.payload.invoice.competenceDate, '2026-12-10'); // guardada no rascunho
   assert.equal(second.payload.invoice.id, first.payload.invoice.id);
   // Sem retenção: sem confirmação barra; atendente não libera nem
   // confirmando; Dono confirmando passa (exceção registrada na chamada).

@@ -68,6 +68,7 @@ function publicInvoice(row: Row): Row {
     takerCep: str(row.taker_cep),
     takerCityCode: str(row.taker_city_code) || '5220454',
     issRetention: num(row.iss_retention) === 2 ? 2 : 1,
+    competenceDate: str(row.competence_date).slice(0, 10),
     description: str(row.description),
     serviceAmount: num(row.service_amount),
     partsAmount: num(row.parts_amount),
@@ -86,10 +87,17 @@ function publicInvoice(row: Row): Row {
   };
 }
 
-function saoPauloNow(now = new Date()): { issuedAt: string; competence: string } {
+function saoPauloNow(now = new Date()): { issuedAt: string; today: string } {
   const sp = new Date(now.getTime() - 3 * 60 * 60 * 1000);
   const iso = sp.toISOString().slice(0, 19);
-  return { issuedAt: `${iso}-03:00`, competence: iso.slice(0, 10) };
+  return { issuedAt: `${iso}-03:00`, today: iso.slice(0, 10) };
+}
+
+/** Data válida YYYY-MM-DD de verdade (sem 31/02). */
+function validDay(v: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
 }
 
 interface Draft {
@@ -102,6 +110,7 @@ interface Draft {
   takerCep: string;
   takerCityCode: string;
   issRetention: number;
+  competenceDate: string;
   description: string;
   serviceAmount: number;
   partsAmount: number;
@@ -124,12 +133,18 @@ function parseDraft(raw: unknown, strict = true): Draft | null {
     issRetention: d.issRetention === undefined
       ? (str(d.takerDoc).replace(/\D/g, '').length === 14 ? 2 : 1)
       : (num(d.issRetention) === 1 ? 1 : 2),
+    competenceDate: str(d.competenceDate).slice(0, 10),
     description: str(d.description).trim().slice(0, 2000),
     serviceAmount: Math.round(num(d.serviceAmount) * 100) / 100,
     partsAmount: Math.round(num(d.partsAmount) * 100) / 100,
     discount: Math.round(num(d.discount) * 100) / 100,
   };
   if (draft.discount < 0 || draft.partsAmount < 0 || draft.serviceAmount < 0) return null;
+  // Competência = data da prestação/conclusão, nunca futura (E0015).
+  // Rascunho automático antigo pode vir sem o campo: o servidor
+  // completa pela data da OS antes de emitir.
+  if (draft.competenceDate && (!validDay(draft.competenceDate)
+    || draft.competenceDate > saoPauloNow().today)) return null;
   if (!strict) return draft; // rascunho automático pode nascer incompleto
   if (!draft.description || !(draft.serviceAmount > 0)) return null;
   if (draft.discount > draft.serviceAmount) return null;
@@ -452,10 +467,19 @@ export function createNfseHandler(
           });
         }
         const orderRows = (await deps.rest(
-          `orders?id=eq.${encodeURIComponent(orderId)}&select=id,number`,
+          `orders?id=eq.${encodeURIComponent(orderId)}&select=id,number,created_at,status_changed_at,delivered_at`,
         )) as Row[];
         if (!Array.isArray(orderRows) || !orderRows[0]) {
           return send(res, 404, { error: 'OS não encontrada.' });
+        }
+        // Sem competência na prévia (rascunho antigo/automático):
+        // vale a saída/entrega da OS, depois a data do status e a
+        // entrada — nunca simplesmente o dia de lançar a nota.
+        if (!draft.competenceDate) {
+          const ordem = orderRows[0];
+          const dia = [ordem.delivered_at, ordem.status_changed_at, ordem.created_at]
+            .map((v) => str(v).slice(0, 10)).find((v) => validDay(v)) || '';
+          draft.competenceDate = dia && dia <= saoPauloNow().today ? dia : saoPauloNow().today;
         }
 
         // Rascunho idempotente: reusa a nota viva da OS neste ambiente.
@@ -480,6 +504,7 @@ export function createNfseHandler(
               taker_cep: draft.takerCep,
               taker_city_code: draft.takerCityCode,
               iss_retention: draft.issRetention,
+              competence_date: draft.competenceDate,
               description: draft.description,
               service_amount: draft.serviceAmount,
               parts_amount: draft.partsAmount,
@@ -509,6 +534,7 @@ export function createNfseHandler(
                 taker_cep: draft.takerCep,
                 taker_city_code: draft.takerCityCode,
                 iss_retention: draft.issRetention,
+                competence_date: draft.competenceDate,
                 description: draft.description,
                 service_amount: draft.serviceAmount,
                 parts_amount: draft.partsAmount,
@@ -573,7 +599,9 @@ export function createNfseHandler(
         const series = num(invoice.dps_series) || cfg.series;
         const number = num(invoice.dps_number);
         const id = dpsId(cnpj, series, number);
-        const { issuedAt, competence } = saoPauloNow();
+        const { issuedAt, today } = saoPauloNow();
+        const competence = validDay(str(invoice.competence_date).slice(0, 10))
+          ? str(invoice.competence_date).slice(0, 10) : draft.competenceDate || today;
         const inf = buildInfDps({
           environment: cfg.environment,
           cnpj,

@@ -6,8 +6,10 @@ import {
   fiscalConfigMissing,
   nfseCancel,
   nfseDownloadXml,
+  nfseCompetenceWarning,
   nfseDraftError,
   nfseDraftFromOrder,
+  nfseToday,
   nfseEmit,
   nfseOrderState,
   nfseSaveDraft,
@@ -71,6 +73,7 @@ export default function NfsePanel({ db, order, user, onEmitted }: {
           takerCep: live.takerCep || '',
           takerCityCode: live.takerCityCode || '5220454',
           issRetention: live.issRetention === 2 ? 2 : 1,
+          competenceDate: live.competenceDate || initial.competenceDate,
           description: live.description,
           serviceAmount: live.serviceAmount,
           partsAmount: live.partsAmount,
@@ -147,7 +150,7 @@ export default function NfsePanel({ db, order, user, onEmitted }: {
     const total = Math.max(0, draft.serviceAmount - draft.discount);
     const ok = await confirmPopup(
       cfg.environment === 'producao'
-        ? `Emitir NFS-e de PRODUÇÃO (vale como nota) de ${brl(total)} para ${draft.takerName || 'cliente não identificado'}?`
+        ? `Emitir NFS-e de PRODUÇÃO (vale como nota) de ${brl(total)} para ${draft.takerName || 'cliente não identificado'}, competência ${draft.competenceDate.split('-').reverse().join('/')}?`
         : `Emitir NFS-e de HOMOLOGAÇÃO (teste, sem validade fiscal) de ${brl(total)}?`,
       'Emitir NFS-e',
     );
@@ -243,6 +246,19 @@ export default function NfsePanel({ db, order, user, onEmitted }: {
         <p className="muted small">Com retenção (cliente CNPJ responsável), o endereço completo do cliente (rua/número, bairro e CEP) é obrigatório na nota. A alíquota efetiva do Simples ({String(cfg.issRate).replace('.', ',')}%) vai na nota, a base e o ISS apurado aparecem no DANFSe e o cliente desconta o ISS do pagamento.</p>
       ) : (
         <p className="muted small">Cliente CPF ou sem documento não retém o ISS: base, alíquota e ISS apurado não aparecem na nota e o ISS vai no DAS da loja. Para cliente CNPJ sem retenção, só o Dono confirma.</p>
+      )}
+      <div className="grid-2">
+        <div className="field"><label>Data do serviço (competência)</label>
+          <input type="date" max={nfseToday()} value={draft.competenceDate} disabled={locked}
+            onChange={(e) => setDraft({ ...draft, competenceDate: e.target.value })} />
+        </div>
+        <p className="muted small" style={{ alignSelf: 'end' }}>
+          É o dia em que o conserto foi concluído/entregue, não o dia de lançar a nota.
+          Nota lançada depois sai com emissão de hoje e competência dessa data.
+        </p>
+      </div>
+      {nfseCompetenceWarning(draft.competenceDate) && (
+        <p className="error">{nfseCompetenceWarning(draft.competenceDate)}</p>
       )}
       <div className="field"><label>Descrição do serviço</label>
         <textarea rows={2} value={draft.description} disabled={locked} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
