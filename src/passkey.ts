@@ -33,7 +33,7 @@ export async function loginWithPasskey(): Promise<PasskeyLoginResult> {
   try {
     response = await startAuthentication({ optionsJSON: opt.data.options });
   } catch {
-    throw new Error('Confirmação cancelada ou não concluída. Entre com o PIN se preferir.');
+    throw new Error('PIN certo, mas a confirmação no aparelho não concluiu. No PC, escaneie o QR com o iPhone quando a janela da chave aparecer; se ela não aparecer no programa instalado, abra o PDV no Chrome/Edge deste PC, entre como Dono e cadastre o Windows Hello em Dados da loja > Face ID do Dono.');
   }
   const ver = await call({ action: 'loginVerify', response, challengeId: opt.data.challengeId });
   if (!ver.ok || !ver.data.token) throw new Error(String(ver.data.error || 'Não foi possível entrar com Face ID. Entre com o PIN.'));
