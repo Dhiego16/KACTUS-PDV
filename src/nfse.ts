@@ -575,7 +575,9 @@ export function downloadDanfsePdf(settings: Settings, order: ServiceOrder, invoi
 
 // ---------------------------------------------------------------------
 // Semiautomático + aba Notas fiscais (31/12/2026): OS entregue e paga
-// a partir da ativação gera rascunho sozinha; emitir continua sendo
+// NO CARTÃO a partir da ativação gera rascunho sozinha (regra do
+// Dhiego em 31/12/2026: dinheiro/Pix não geram automático, só manual
+// em "OS sem nota"); emitir continua sendo
 // toque humano. OS do SHOficina fechada a partir do dia da ativação
 // também entra; histórico antigo continua só manual.
 // ---------------------------------------------------------------------
@@ -583,8 +585,19 @@ export function downloadDanfsePdf(settings: Settings, order: ServiceOrder, invoi
 /** Ativação do semiautomático: 31/12/2026 13:33 (America/Sao_Paulo). */
 export const NFSE_SEMIAUTO_SINCE = '2026-12-31T16:33:00.000Z';
 
+/**
+ * Paga no cartão (crédito, débito, "Cartão" ou dividido contendo
+ * cartão, ex. "Pix + Cartão de crédito"): só essas geram rascunho
+ * automático. Dinheiro/Pix/sem forma ficam para gerar manual.
+ */
+export function nfsePaidByCard(order: ServiceOrder): boolean {
+  const method = (order.paymentMethod || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return method.includes('cartao');
+}
+
 export function nfseEligibleAuto(order: ServiceOrder): boolean {
-  if (order.status !== 'Entregue' || !order.paid) return false;
+  if (order.status !== 'Entregue' || !order.paid || !nfsePaidByCard(order)) return false;
   if (order.legacyId) {
     // SHOficina grava a saída só pelo dia (meio-dia), sem a hora em
     // que fechou. Comparar o instante da ativação escondia OS
@@ -602,7 +615,9 @@ export function nfseEligibleAuto(order: ServiceOrder): boolean {
 
 /** OS fechada recente do SHOficina, para destaque em "OS sem nota". */
 export function nfseRecentShofClosed(order: ServiceOrder): boolean {
-  return !!order.legacyId && nfseEligibleAuto(order);
+  if (!order.legacyId || order.status !== 'Entregue' || !order.paid) return false;
+  const day = (order.deliveredAt || order.statusChangedAt || order.createdAt || '').slice(0, 10);
+  return day >= NFSE_SEMIAUTO_SINCE.slice(0, 10);
 }
 
 /** OS pronta/paga que pode gerar rascunho manual (inclusive antiga). */
