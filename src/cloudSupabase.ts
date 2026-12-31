@@ -506,6 +506,7 @@ export function settingsToRow(doc: Doc): Row {
     templates: doc.templates && typeof doc.templates === 'object' ? doc.templates : {},
     shopping_list: doc.shoppingList && typeof doc.shoppingList === 'object' ? doc.shoppingList : null,
     margin_target_percent: typeof doc.marginTargetPercent === 'number' ? doc.marginTargetPercent : 30,
+    fiscal_config: doc.fiscal && typeof doc.fiscal === 'object' ? doc.fiscal : null,
   };
 }
 export function rowToSettings(row: Row): Doc {
@@ -523,6 +524,7 @@ export function rowToSettings(row: Row): Doc {
     templates: row.templates && typeof row.templates === 'object' ? row.templates : {},
     ...(row.shopping_list && typeof row.shopping_list === 'object' ? { shoppingList: row.shopping_list } : {}),
     marginTargetPercent: row.margin_target_percent == null ? 30 : num(row.margin_target_percent),
+    ...(row.fiscal_config && typeof row.fiscal_config === 'object' ? { fiscal: row.fiscal_config } : {}),
   };
 }
 export function rowToCounters(row: Row): Doc {

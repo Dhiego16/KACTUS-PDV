@@ -10,6 +10,7 @@ import OrderPhotos from './OrderPhotos';
 import { assistanceCustomers, hasExactCustomer, searchCustomers } from '../customerSearch';
 import { LIST_PAGE_SIZE, nextShown, pageOf } from '../pagination';
 import PendingOrders from './PendingOrders';
+import NfsePanel from './NfsePanel';
 
 function statusPill(s: OrderStatus): string {
   if (s === 'Pronto') return 'pill green';
@@ -847,6 +848,7 @@ function OrderDetail({
         {customer?.phone && (
           <p className="small"><a href={whatsappLink(customer.phone, buildNotificationMessage(db.settings, live, customer.name, live.status))} target="_blank" rel="noreferrer">Abrir WhatsApp do cliente com a mensagem do status atual</a></p>
         )}
+        <NfsePanel db={db} order={live} user={user} />
         <div className="actions">
           <button className="btn ghost" onClick={onClose}>Fechar sem salvar</button>
           <button className="btn secondary" onClick={onPrint}>Imprimir OS</button>

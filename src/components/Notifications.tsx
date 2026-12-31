@@ -16,6 +16,7 @@ import {
   shofSyncResolverConflito, shofSyncStatus, type ShofSyncStatus,
 } from '../shoficinaSync';
 import { unitvStatus, type UnitvStatus } from '../unitvSync';
+import { normalizeFiscalConfig, type FiscalConfig } from '../fiscalConfig';
 import {
   listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, verificarAtualizacaoPrograma, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
   type InstalledPrinter, type PrinterKind,
@@ -57,6 +58,7 @@ export default function Notifications({
   const [warranty, setWarranty] = useState(db.settings.warrantyMonths);
   const [commission, setCommission] = useState(db.settings.commissionPercent ?? 20);
   const [templates, setTemplates] = useState<Record<string, string>>(db.settings.templates);
+  const [fiscal, setFiscal] = useState<FiscalConfig>(() => normalizeFiscalConfig(db.settings.fiscal));
   const [newUserName, setNewUserName] = useState('');
   const [newUserRole, setNewUserRole] = useState<'admin' | 'caixa' | 'tecnico'>('caixa');
   const [newUserPin, setNewUserPin] = useState('');
@@ -256,6 +258,7 @@ export default function Notifications({
       d.settings.warrantyMonths = warranty;
       d.settings.commissionPercent = commission;
       d.settings.templates = templates;
+      d.settings.fiscal = normalizeFiscalConfig(fiscal);
     });
     alertPopup('Dados da loja e modelos salvos.');
   }
@@ -632,6 +635,88 @@ export default function Notifications({
           <div className="field"><label>Comissão do técnico (% do serviço já lançado nas OS pagas e entregues)</label><input type="number" min={0} max={100} value={commission} onChange={(e) => setCommission(Number(e.target.value))} /></div>
           <button className="btn" onClick={saveSettings} disabled={!isAdmin}>Salvar dados da loja</button>
           {!isAdmin && <p className="muted small">Somente o dono (admin) pode alterar os dados da loja.</p>}
+        </div>
+      )}
+
+
+      {tab === 'loja' && isAdmin && (
+        <div className="panel">
+          <h2>Nota fiscal de serviço (NFS-e nacional)</h2>
+          <p className="muted">
+            Emissão direto no padrão nacional, sem mensalidade. Comece em <strong>homologação</strong>
+            (teste, sem validade fiscal). O certificado A1 e a senha nunca são digitados aqui nem no chat:
+            ficam só nas variáveis sensíveis do servidor. Sem certificado instalado e sem a confirmação
+            do contador, o botão na OS explica o que falta e não emite.
+          </p>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+            <input type="checkbox" checked={fiscal.enabled} onChange={(e) => setFiscal({ ...fiscal, enabled: e.target.checked })} />
+            Ligar a emissão de NFS-e na OS
+          </label>
+          <div className="grid-2">
+            <div className="field"><label>Ambiente</label>
+              <select value={fiscal.environment} onChange={(e) => setFiscal({ ...fiscal, environment: e.target.value as FiscalConfig['environment'] })}>
+                <option value="homologacao">Homologação (teste)</option>
+                <option value="producao">Produção (vale como nota)</option>
+              </select>
+            </div>
+            <div className="field"><label>Regime tributário</label>
+              <select value={fiscal.regime} onChange={(e) => setFiscal({ ...fiscal, regime: e.target.value as FiscalConfig['regime'], crt: e.target.value === 'simples' ? '1' : e.target.value === 'mei' ? '4' : e.target.value === 'normal' ? '3' : '' })}>
+                <option value="">— conferir com o contador —</option>
+                <option value="simples">Simples Nacional (ME/EPP)</option>
+                <option value="mei">MEI</option>
+                <option value="normal">Regime normal</option>
+              </select>
+            </div>
+            <div className="field"><label>Inscrição municipal</label>
+              <input value={fiscal.municipalRegistration} onChange={(e) => setFiscal({ ...fiscal, municipalRegistration: e.target.value })} placeholder="Se a prefeitura tiver fornecido" />
+            </div>
+            <div className="field"><label>Código de tributação nacional</label>
+              <input value={fiscal.nationalCode} onChange={(e) => setFiscal({ ...fiscal, nationalCode: e.target.value })} placeholder="140101 = conserto/manutenção (14.01.01)" />
+            </div>
+            <div className="field"><label>Código municipal (se exigido)</label>
+              <input value={fiscal.municipalCode} onChange={(e) => setFiscal({ ...fiscal, municipalCode: e.target.value })} placeholder="Senador Canedo: em branco, só o nacional" />
+            </div>
+            <div className="field"><label>Alíquota ISS (%)</label>
+              <input type="number" min={0} max={100} step="0.01" value={fiscal.issRate} onChange={(e) => setFiscal({ ...fiscal, issRate: Number(e.target.value) })} />
+            </div>
+            <div className="field"><label>% aproximado total de tributos (Simples)</label>
+              <input type="number" min={0} max={100} step="0.01" value={fiscal.totalTaxPercent || ''} onChange={(e) => setFiscal({ ...fiscal, totalTaxPercent: Number(e.target.value) })} placeholder="Contador informa (pTotTribSN)" />
+            </div>
+            <div className="field"><label>Apuração do Simples</label>
+              <select value={fiscal.simplesApuracao} onChange={(e) => setFiscal({ ...fiscal, simplesApuracao: Number(e.target.value) })}>
+                <option value={1}>Federais e ISS pelo Simples (comum)</option>
+                <option value={2}>Federais pelo Simples, ISS fora</option>
+                <option value={3}>Federais e ISS fora do Simples</option>
+              </select>
+            </div>
+            <div className="field"><label>Série da DPS no PDV</label>
+              <input type="number" min={1} max={49999} value={fiscal.series} onChange={(e) => setFiscal({ ...fiscal, series: Number(e.target.value) })} />
+            </div>
+            <div className="field"><label>Primeiro número da DPS nesta série</label>
+              <input type="number" min={1} value={fiscal.firstDpsNumber} onChange={(e) => setFiscal({ ...fiscal, firstDpsNumber: Number(e.target.value) })} />
+            </div>
+            <div className="field"><label>NBS (opcional)</label>
+              <input value={fiscal.nbs} onChange={(e) => setFiscal({ ...fiscal, nbs: e.target.value })} placeholder="Só com o contador" />
+            </div>
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+            <input type="checkbox" checked={fiscal.sendIssRate} onChange={(e) => setFiscal({ ...fiscal, sendIssRate: e.target.checked })} />
+            Enviar a alíquota do ISS dentro da DPS (normalmente desligado: o município parametrizado já fornece; só ligar se o contador/Sefin pedir)
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+            <input type="checkbox" checked={fiscal.accountantConfirmed} onChange={(e) => setFiscal({ ...fiscal, accountantConfirmed: e.target.checked })} />
+            O contador confirmou código, regime e alíquotas
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+            <input type="checkbox" checked={fiscal.productionUnlocked} onChange={(e) => setFiscal({ ...fiscal, productionUnlocked: e.target.checked })} />
+            Liberar produção (além disso, a trava do servidor precisa ser ligada)
+          </label>
+          <button className="btn" onClick={saveSettings}>Salvar nota fiscal</button>
+          <p className="muted small">
+            Sugestão fundamentada para conserto/manutenção de celular: código nacional 140101
+            (subitem 14.01 da LC 116, peças fora), ISS de Senador Canedo parametrizado em 3% para esse
+            código e código municipal em branco. Regime se confere na Consulta Optantes do Simples Nacional.
+          </p>
         </div>
       )}
 

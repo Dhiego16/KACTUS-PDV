@@ -281,6 +281,9 @@ export interface Settings {
   shoppingList?: import('./shopping').SavedShoppingList;
   /** Margem alvo (%) do relatório de margem baixa. Ausente = 30. */
   marginTargetPercent?: number;
+  /** Configuração da NFS-e nacional (31/12/2026), sem segredo:
+   * certificado/senha nunca moram aqui. Ver src/nfse.ts. */
+  fiscal?: import('./fiscalConfig').FiscalConfig;
   templates: Record<string, string>;
 }
 

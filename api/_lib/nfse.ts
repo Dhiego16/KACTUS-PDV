@@ -1,0 +1,387 @@
+// NFS-e padrão nacional — núcleo do servidor (31/12/2026).
+//
+// Direto na Sefin Nacional, sem gateway/mensalidade: monta a DPS
+// (leiaute 1.02), assina com o certificado A1 (XMLDSig envelopado,
+// RSA-SHA1, C14N inclusiva — padrão do manual/Anexo I), compacta
+// GZip+Base64 e envia por mTLS com o mesmo certificado.
+//
+// SEGREDO: o .pfx e a senha só existem nas variáveis sensíveis do
+// servidor (NFSE_CERT_PFX_BASE64 / NFSE_CERT_PASSWORD no Vercel).
+// Nunca vão para repo, banco, tela ou log. Sem elas, nada emite.
+//
+// Ambientes (documentação atual do Portal NFS-e):
+//   homologação: https://sefin.producaorestrita.nfse.gov.br/SefinNacional (tpAmb=2)
+//   produção:    https://sefin.nfse.gov.br/v2 (tpAmb=1, leiaute 1.02)
+import { createHash, createSign } from 'node:crypto';
+import { request as httpsRequest } from 'node:https';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import forge from 'node-forge';
+
+export const NFSE_NS = 'http://www.sped.fazenda.gov.br/nfse';
+export const SENADOR_CANEDO_IBGE = '5220454';
+
+export type NfseEnvName = 'homologacao' | 'producao';
+
+export function nfseBaseUrl(env: NfseEnvName): string {
+  return env === 'producao'
+    ? 'https://sefin.nfse.gov.br/v2'
+    : 'https://sefin.producaorestrita.nfse.gov.br/SefinNacional';
+}
+
+export interface FiscalServerConfig {
+  environment: NfseEnvName;
+  productionUnlocked: boolean;
+  municipalRegistration: string;
+  regime: string;
+  simplesApuracao: number;
+  specialRegime: number;
+  nationalCode: string;
+  municipalCode: string;
+  issRate: number;
+  sendIssRate: boolean;
+  totalTaxPercent: number;
+  series: number;
+  firstDpsNumber: number;
+  nbs: string;
+  ibsCbsIndOp: string;
+  ibsCbsCst: string;
+  ibsCbsClassTrib: string;
+  accountantConfirmed: boolean;
+  enabled: boolean;
+}
+
+export function parseFiscalConfig(raw: unknown): FiscalServerConfig {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const num = (v: unknown, fb: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  return {
+    enabled: r.enabled === true,
+    environment: r.environment === 'producao' ? 'producao' : 'homologacao',
+    productionUnlocked: r.productionUnlocked === true,
+    municipalRegistration: str(r.municipalRegistration),
+    regime: ['mei', 'simples', 'normal'].includes(str(r.regime)) ? str(r.regime) : '',
+    simplesApuracao: [1, 2, 3].includes(num(r.simplesApuracao, 1)) ? num(r.simplesApuracao, 1) : 1,
+    specialRegime: Math.max(0, Math.min(9, Math.trunc(num(r.specialRegime, 0)))),
+    nationalCode: str(r.nationalCode).replace(/\D/g, ''),
+    municipalCode: str(r.municipalCode),
+    issRate: Math.max(0, Math.min(100, num(r.issRate, 3))),
+    sendIssRate: r.sendIssRate === true,
+    totalTaxPercent: Math.max(0, Math.min(100, num(r.totalTaxPercent, 0))),
+    series: Math.max(1, Math.min(49999, Math.trunc(num(r.series, 900)) || 900)),
+    firstDpsNumber: Math.max(1, Math.trunc(num(r.firstDpsNumber, 1)) || 1),
+    nbs: str(r.nbs).replace(/\D/g, ''),
+    ibsCbsIndOp: str(r.ibsCbsIndOp).replace(/\D/g, ''),
+    ibsCbsCst: str(r.ibsCbsCst).replace(/\D/g, ''),
+    ibsCbsClassTrib: str(r.ibsCbsClassTrib).replace(/\D/g, ''),
+    accountantConfirmed: r.accountantConfirmed === true,
+  };
+}
+
+/** Mesma régua da tela, conferida de novo no servidor (fail closed). */
+export function fiscalMissing(cfg: FiscalServerConfig, cnpjDigits: string): string[] {
+  const missing: string[] = [];
+  if (!cfg.enabled) missing.push('ligar a emissão de NFS-e em Dados da loja → Nota fiscal de serviço (só o Dono)');
+  if (cnpjDigits.length !== 14) missing.push('CNPJ válido da loja em Dados da loja');
+  if (!cfg.regime) missing.push('regime tributário (MEI, Simples Nacional ou regime normal)');
+  if (!/^\d{6}$/.test(cfg.nationalCode)) missing.push('código de tributação nacional de 6 dígitos');
+  if (cfg.regime !== 'mei' && !(cfg.totalTaxPercent > 0)) missing.push('percentual aproximado total de tributos do contador');
+  if ((cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) && !(cfg.issRate > 0)) missing.push('alíquota do ISS do município');
+  if (!cfg.accountantConfirmed) missing.push('confirmação do contador sobre código, regime e alíquotas');
+  if (cfg.environment === 'producao' && !cfg.productionUnlocked) missing.push('liberação de produção pelo Dono');
+  return missing;
+}
+
+export function opSimpNacServer(regime: string): number {
+  if (regime === 'mei') return 2;
+  if (regime === 'simples') return 3;
+  return 1;
+}
+
+// ---------------------------------------------------------------------
+// Certificado A1: só das variáveis sensíveis do servidor.
+// ---------------------------------------------------------------------
+
+export interface CertificateMaterial {
+  pfx: Buffer;
+  passphrase: string;
+  privateKeyPem: string;
+  certificatePem: string;
+}
+
+export function certificateFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): CertificateMaterial | null {
+  const b64 = (env.NFSE_CERT_PFX_BASE64 || '').replace(/\s/g, '');
+  const passphrase = env.NFSE_CERT_PASSWORD || '';
+  if (!b64 || !passphrase) return null;
+  try {
+    const pfx = Buffer.from(b64, 'base64');
+    if (pfx.length < 100) return null;
+    const asn1 = forge.asn1.fromDer(forge.util.createBuffer(pfx.toString('binary')));
+    const pkcs12 = forge.pkcs12.pkcs12FromAsn1(asn1, passphrase);
+    const keyBags = pkcs12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[forge.pki.oids.pkcs8ShroudedKeyBag] || [];
+    const certBags = pkcs12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] || [];
+    const key = keyBags.find((b) => b.key)?.key;
+    const cert = certBags.find((b) => b.cert)?.cert;
+    if (!key || !cert) return null;
+    return {
+      pfx,
+      passphrase,
+      privateKeyPem: forge.pki.privateKeyToPem(key),
+      certificatePem: forge.pki.certificateToPem(cert),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function certificateInstalled(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean((env.NFSE_CERT_PFX_BASE64 || '').trim() && (env.NFSE_CERT_PASSWORD || ''));
+}
+
+// ---------------------------------------------------------------------
+// XML: montagem canônica (sem espaços entre tags) + assinatura.
+// ---------------------------------------------------------------------
+
+export function escXml(v: string): string {
+  return String(v)
+    .replace(/\r/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+const tag = (name: string, value: string | number) => `<${name}>${escXml(String(value))}</${name}>`;
+const money2 = (v: number) => (Math.round(v * 100) / 100).toFixed(2);
+
+/** Id da DPS: "DPS" + IBGE(7) + tipo inscrição(1) + CNPJ(14) + série(5) + número(15). */
+export function dpsId(cnpjDigits: string, series: number, number: number): string {
+  return [
+    'DPS',
+    SENADOR_CANEDO_IBGE,
+    '2',
+    cnpjDigits.padStart(14, '0'),
+    String(series).padStart(5, '0'),
+    String(number).padStart(15, '0'),
+  ].join('');
+}
+
+export interface DpsInput {
+  environment: NfseEnvName;
+  cnpj: string;
+  series: number;
+  number: number;
+  issuedAt: string; // ISO com fuso -03:00
+  competence: string; // YYYY-MM-DD
+  config: FiscalServerConfig;
+  takerName: string;
+  takerDoc: string;
+  description: string;
+  serviceAmount: number;
+  discount: number;
+}
+
+export function buildInfDps(input: DpsInput): { id: string; xml: string } {
+  const cfg = input.config;
+  const id = dpsId(input.cnpj, input.series, input.number);
+  const op = opSimpNacServer(cfg.regime);
+  const regTrib = [
+    tag('opSimpNac', op),
+    ...(op === 3 ? [tag('regApTribSN', cfg.simplesApuracao)] : []),
+    tag('regEspTrib', cfg.specialRegime),
+  ].join('');
+  const prest = `<prest>${tag('CNPJ', input.cnpj)}${cfg.municipalRegistration ? tag('IM', cfg.municipalRegistration) : ''}<regTrib>${regTrib}</regTrib></prest>`;
+
+  const doc = input.takerDoc.replace(/\D/g, '');
+  let toma = '';
+  if (doc.length === 11 || doc.length === 14) {
+    toma = `<toma>${tag(doc.length === 11 ? 'CPF' : 'CNPJ', doc)}${input.takerName ? tag('xNome', input.takerName.slice(0, 150)) : ''}</toma>`;
+  }
+  // Sem CPF/CNPJ, o grupo toma é omitido inteiro: o leiaute nacional
+  // não aceita tomador só com nome (TCInfoPessoa exige documento).
+
+  const cServ = [
+    tag('cTribNac', cfg.nationalCode),
+    ...(cfg.municipalCode ? [tag('cTribMun', cfg.municipalCode)] : []),
+    ...(cfg.nbs ? [tag('cNBS', cfg.nbs)] : []),
+    tag('xDescServ', input.description.trim().slice(0, 2000)),
+  ].join('');
+  const serv = `<serv><locPrest>${tag('cLocPrestacao', SENADOR_CANEDO_IBGE)}</locPrest><cServ>${cServ}</cServ></serv>`;
+
+  const tribMun = [
+    tag('tribISSQN', 1),
+    // Município parametrizado fornece a alíquota: pAliq só quando o
+    // Dono/contador ligar sendIssRate, ou Simples com ISS fora do DAS.
+    // No Simples comum sem retenção, informar pAliq rejeita (E0625).
+    ...((cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) ? [tag('pAliq', money2(cfg.issRate))] : []),
+    tag('tpRetISSQN', 1),
+  ].join('');
+  const totTrib = cfg.regime === 'mei'
+    ? `<totTrib>${tag('indTotTrib', 0)}</totTrib>`
+    : cfg.regime === 'simples'
+      ? `<totTrib>${tag('pTotTribSN', money2(cfg.totalTaxPercent))}</totTrib>`
+      : `<totTrib><pTotTrib>${tag('pTotTribFed', money2(cfg.totalTaxPercent))}${tag('pTotTribEst', '0.00')}${tag('pTotTribMun', money2(cfg.issRate))}</pTotTrib></totTrib>`;
+  const valores = `<valores><vServPrest>${tag('vServ', money2(input.serviceAmount))}</vServPrest>${
+    input.discount > 0 ? `<vDescCondIncond>${tag('vDescIncond', money2(input.discount))}</vDescCondIncond>` : ''
+  }<trib><tribMun>${tribMun}</tribMun>${totTrib}</trib></valores>`;
+
+  // IBS/CBS: grupo opcional no esquema; só entra com os três códigos
+  // configurados pelo contador (obrigatoriedade por data/regime).
+  const ibsCbs = cfg.ibsCbsCst && cfg.ibsCbsClassTrib
+    ? `<IBSCBS>${tag('indFinal', 0)}${cfg.ibsCbsIndOp ? tag('cIndOp', cfg.ibsCbsIndOp) : ''}<valores><trib>${tag('CST', cfg.ibsCbsCst)}${tag('cClassTrib', cfg.ibsCbsClassTrib)}</trib></valores></IBSCBS>`
+    : '';
+
+  const xml = `<infDPS xmlns="${NFSE_NS}" Id="${id}">` + [
+    tag('tpAmb', input.environment === 'producao' ? 1 : 2),
+    tag('dhEmi', input.issuedAt),
+    tag('verAplic', 'KactusPDV-1.0'),
+    tag('serie', input.series),
+    tag('nDPS', input.number),
+    tag('dCompet', input.competence),
+    tag('tpEmit', 1),
+    tag('finNFSe', 0),
+    tag('cLocEmi', SENADOR_CANEDO_IBGE),
+    prest,
+    toma,
+    tag('indDest', 0),
+    serv,
+    valores,
+    ibsCbs,
+  ].join('') + '</infDPS>';
+  return { id, xml };
+}
+
+export function buildCancelInf(input: {
+  environment: NfseEnvName;
+  cnpj: string;
+  accessKey: string;
+  reasonCode: number;
+  reason: string;
+  eventAt: string;
+}): { id: string; xml: string } {
+  const id = `PRE${input.accessKey}101101`;
+  const xml = `<infPedReg xmlns="${NFSE_NS}" Id="${id}">` + [
+    tag('tpAmb', input.environment === 'producao' ? 1 : 2),
+    tag('verAplic', 'KactusPDV-1.0'),
+    tag('dhEvento', input.eventAt),
+    tag('CNPJAutor', input.cnpj),
+    tag('chNFSe', input.accessKey),
+    `<e101101>${tag('xDesc', 'Cancelamento de NFS-e')}${tag('cMotivo', input.reasonCode)}${tag('xMotivo', input.reason.trim().slice(0, 255))}</e101101>`,
+  ].join('') + '</infPedReg>';
+  return { id, xml };
+}
+
+/**
+ * Assinatura envelopada XMLDSig (RSA-SHA1, C14N inclusiva, sem prefixo).
+ * O inf* já nasce canônico (sem espaços, xmlns próprio): o hash é do
+ * trecho isolado com xmlns; no documento final o xmlns é herdado da
+ * raiz e sai do inf*.
+ */
+export function signEnveloped(
+  rootName: string,
+  inf: { id: string; xml: string },
+  cert: Pick<CertificateMaterial, 'privateKeyPem' | 'certificatePem'>,
+): string {
+  const DS = 'http://www.w3.org/2000/09/xmldsig#';
+  const digest = createHash('sha1').update(inf.xml, 'utf8').digest('base64');
+  const signedInfo = `<SignedInfo xmlns="${DS}">`
+    + '<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"></CanonicalizationMethod>'
+    + '<SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"></SignatureMethod>'
+    + `<Reference URI="#${inf.id}">`
+    + '<Transforms>'
+    + '<Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"></Transform>'
+    + '<Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"></Transform>'
+    + '</Transforms>'
+    + '<DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"></DigestMethod>'
+    + `<DigestValue>${digest}</DigestValue></Reference></SignedInfo>`;
+  const signature = createSign('RSA-SHA1').update(signedInfo, 'utf8').sign(cert.privateKeyPem, 'base64');
+  const certB64 = cert.certificatePem.replace(/-----[^-]+-----|\s/g, '');
+  const signatureXml = `<Signature xmlns="${DS}">`
+    + signedInfo.replace(` xmlns="${DS}"`, '')
+    + `<SignatureValue>${signature}</SignatureValue>`
+    + `<KeyInfo><X509Data><X509Certificate>${certB64}</X509Certificate></X509Data></KeyInfo>`
+    + '</Signature>';
+  const infFinal = inf.xml.replace(` xmlns="${NFSE_NS}"`, '');
+  return `<?xml version="1.0" encoding="UTF-8"?><${rootName} xmlns="${NFSE_NS}" versao="1.02">${infFinal}${signatureXml}</${rootName}>`;
+}
+
+export function gzipB64(xml: string): string {
+  return gzipSync(Buffer.from(xml, 'utf8')).toString('base64');
+}
+
+export function gunzipB64(b64: string): string {
+  return gunzipSync(Buffer.from(b64, 'base64')).toString('utf8');
+}
+
+/** Número humano da NFS-e dentro do XML autorizado (nNFSe/nDFSe). */
+export function nfseNumberFromXml(xml: string): string {
+  const m = xml.match(/<nNFSe>(\d+)<\/nNFSe>/) || xml.match(/<nDFSe>(\d+)<\/nDFSe>/);
+  return m ? m[1] : '';
+}
+
+export interface SefinResult {
+  status: number;
+  json: Record<string, unknown> | null;
+  networkError: boolean;
+}
+
+/** POST/GET na Sefin Nacional com mTLS do A1. Nunca loga corpo/XML. */
+export function sefinRequest(
+  env: NfseEnvName,
+  method: 'POST' | 'GET' | 'HEAD',
+  path: string,
+  cert: CertificateMaterial,
+  body?: Record<string, unknown>,
+): Promise<SefinResult> {
+  const url = new URL(nfseBaseUrl(env) + path);
+  const payload = body ? JSON.stringify(body) : '';
+  return new Promise((resolve) => {
+    const req = httpsRequest(
+      {
+        hostname: url.hostname,
+        path: url.pathname + url.search,
+        method,
+        pfx: cert.pfx,
+        passphrase: cert.passphrase,
+        timeout: 60_000,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(payload ? { 'Content-Length': Buffer.byteLength(payload) } : {}),
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json: Record<string, unknown> | null = null;
+          try { json = text ? (JSON.parse(text) as Record<string, unknown>) : null; } catch { json = null; }
+          resolve({ status: res.statusCode || 0, json, networkError: false });
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', () => resolve({ status: 0, json: null, networkError: true }));
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+/** Erros da Sefin em linguagem simples, sem perder código/motivo. */
+export function sefinErrorText(json: Record<string, unknown> | null, status: number): string {
+  const raw = json?.erros ?? json?.erro ?? json?.mensagens ?? json?.message ?? json?.error;
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const parts = list.map((e) => {
+    if (typeof e === 'string') return e;
+    if (e && typeof e === 'object') {
+      const o = e as Record<string, unknown>;
+      const code = String(o.codigo ?? o.code ?? o.Codigo ?? '').trim();
+      const msg = String(o.descricao ?? o.mensagem ?? o.message ?? o.Descricao ?? o.Mensagem ?? '').trim();
+      return [code, msg].filter(Boolean).join(': ');
+    }
+    return '';
+  }).filter(Boolean);
+  if (parts.length) return parts.join(' | ').slice(0, 1000);
+  return `A Sefin Nacional recusou sem detalhe (HTTP ${status}). Confira a configuração fiscal com o contador e tente de novo — o rascunho ficou guardado.`;
+}

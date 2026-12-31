@@ -22,6 +22,9 @@ export interface SupabaseDeps {
    * com `token` (JWT da equipe), a RPC roda como aquele usuário
    * (RLS/is_admin conferem a claim) — usado no reset-data. */
   rpc(name: string, args: Record<string, unknown>, token?: string): Promise<unknown>;
+  /** PostgREST direto com service_role (só servidor; usado pela NFS-e,
+   * cuja tabela não é exposta à equipe). Path começa depois de /rest/v1/. */
+  rest(path: string, init?: { method?: string; body?: unknown; prefer?: string }): Promise<unknown>;
   jwtSecret: string;
 }
 
@@ -68,6 +71,31 @@ export function getSupabaseDeps(
         return JSON.parse(text) as unknown;
       } catch {
         throw new SupabaseUnavailableError(`rpc ${name} invalid json`);
+      }
+    },
+    async rest(path, init = {}) {
+      let resp: Response;
+      try {
+        resp = await fetch(`${url}/rest/v1/${path}`, {
+          method: init.method || 'GET',
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            'Content-Type': 'application/json',
+            ...(init.prefer ? { Prefer: init.prefer } : {}),
+          },
+          body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        });
+      } catch {
+        throw new SupabaseUnavailableError('network');
+      }
+      const text = await resp.text().catch(() => '');
+      if (!resp.ok) throw new SupabaseUnavailableError(`rest http ${resp.status}`);
+      if (!text) return null;
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new SupabaseUnavailableError('rest invalid json');
       }
     },
   };
