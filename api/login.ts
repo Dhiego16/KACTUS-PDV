@@ -19,15 +19,17 @@
 //   não óbvia entra normal, sem troca forçada.
 import { hashPin, verifyPin } from './_lib/crypto.js';
 import { isWeakPin } from './_lib/pinPolicy.js';
-import { readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
+import { clientIp, readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
 import { dbErrorMessage } from './_lib/dbError.js';
 import { resolveBackend } from './_lib/backend.js';
 import {
   asAuthLookup,
   getSupabaseDeps,
   newRefreshToken,
+  readRefreshCookie,
   refreshExpiresAt,
   setRefreshCookie,
+  sha256Hex,
   signStaffJwt,
   SUPABASE_MISSING_ERROR,
   type SupabaseDeps,
@@ -103,8 +105,41 @@ export function createSupabaseLoginHandler(
       }
       if (!ok) {
         await deps.rpc('auth_record_login_failure', { p_user_id: user.id });
+        if (user.role === 'admin') {
+          if (typeof deps.rest === 'function') if (typeof deps.rest === 'function') await deps.rest('passkey_login_attempts', { method: 'POST', body: { user_id: user.id, kind: 'pin_errado', ip: clientIp(req) } }).catch(() => null);
+        }
         send(res, 401, { error: GENERIC_LOGIN_ERROR });
         return;
+      }
+      // Dono com Face ID cadastrado: PIN adivinhado NÃO abre sozinho
+      // em aparelho novo. Aparelho conhecido (cookie de renovação
+      // válido dele) entra; aparelho novo pede PIN + Face ID (a tela
+      // chama /api/passkey na sequência, inclusive QR do iPhone no PC).
+      if (user.role === 'admin' && !bootstrap) {
+        const creds = (typeof deps.rest === 'function'
+          ? await deps.rest(
+            `passkey_credentials?select=credential_id&user_id=eq.${encodeURIComponent(user.id)}&revoked_at=is.null&limit=1`,
+          ).catch(() => [])
+          : []) as unknown[];
+        if (Array.isArray(creds) && creds.length > 0) {
+          const cookie = readRefreshCookie(req);
+          const owner = cookie
+            ? await deps.rpc('auth_refresh_token_owner', { p_token_hash: sha256Hex(cookie) }).catch(() => null)
+            : null;
+          const knownDevice = owner === user.id;
+          if (typeof deps.rest === 'function') await deps.rest('passkey_login_attempts', {
+            method: 'POST',
+            body: { user_id: user.id, kind: knownDevice ? 'pin_aparelho_conhecido' : 'pin_ok_aguardando_faceid', ip: clientIp(req) },
+          }).catch(() => null);
+          if (!knownDevice) {
+            send(res, 200, {
+              requiresPasskey: true,
+              user: { id: user.id, name: user.name, role: user.role },
+              error: 'PIN certo. Agora confirme com Face ID para abrir o Dono neste aparelho.',
+            });
+            return;
+          }
+        }
       }
       // Troca obrigatória: bootstrap ou senha fraca/óbvia (inclui a
       // inicial antiga) ou marca já gravada no banco.

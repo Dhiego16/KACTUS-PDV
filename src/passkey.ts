@@ -65,6 +65,11 @@ export async function revokePasskey(id: string): Promise<void> {
   const r = await call({ action: 'revoke', credentialId: id }, true);
   if (!r.ok) throw new Error(String(r.data.error || 'Não foi possível revogar.'));
 }
+export interface PasskeyAttempt { kind: string; ip: string; created_at: string }
+export async function listPasskeyAttempts(): Promise<PasskeyAttempt[]> {
+  const r = await call({ action: 'attempts' }, true);
+  return r.ok ? ((r.data.attempts ?? []) as PasskeyAttempt[]) : [];
+}
 export async function revokeOwnerSessions(): Promise<void> {
   const r = await call({ action: 'revokeSessions' }, true);
   if (!r.ok) throw new Error(String(r.data.error || 'Não foi possível encerrar as sessões.'));

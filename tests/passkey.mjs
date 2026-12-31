@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-buildSync({ entryPoints: ['api/passkey.ts', 'api/_lib/supabase.ts'], bundle: true, format: 'esm', platform: 'node', outdir: tmpdir(), outExtension: { '.js': '.mjs' } });
+buildSync({ entryPoints: ['api/passkey.ts', 'api/_lib/supabase.ts', 'api/login.ts', 'api/_lib/crypto.ts'], bundle: true, format: 'esm', platform: 'node', outdir: tmpdir(), outExtension: { '.js': '.mjs' } });
 const api = await import(join(tmpdir(), 'passkey.mjs') + '?v=' + Date.now());
 const sb = await import(join(tmpdir(), '_lib/supabase.mjs') + '?v=' + Date.now());
 assert.equal(api.rpIdFromHost('kactus-pdv.vercel.app:443'), 'kactus-pdv.vercel.app');
@@ -64,4 +64,35 @@ const notif = readFileSync('src/components/Notifications.tsx', 'utf8');
 assert.match(notif, /PasskeyOwner/);
 const cert = readFileSync('src/components/NfseCertificate.tsx', 'utf8');
 assert.match(cert, /confirmOwnerPasskey/);
+// Trava PIN+Face ID: Dono com chave cadastrada, PIN certo em aparelho
+// novo NÃO recebe token; aparelho conhecido (cookie válido) entra.
+const loginApi = await import(join(tmpdir(), 'login.mjs') + '?v=' + Date.now());
+const cryptoLib = await import(join(tmpdir(), '_lib/crypto.mjs') + '?v=' + Date.now());
+const pinHash = cryptoLib.hashPin('7391');
+let knownOwner = null;
+const attempts = [];
+const loginDeps = {
+  jwtSecret: 'segredo-de-teste',
+  async rpc(name) {
+    if (name === 'auth_lookup_user') return { user: { id: 'u-admin', authUuid: 'uuid-1', name: 'Dono', role: 'admin' }, credential: { salt: pinHash.salt, hash: pinHash.hash, tokenVersion: 1, mustChangePin: false } };
+    if (name === 'auth_refresh_token_owner') return knownOwner;
+    if (name === 'auth_record_login_success') return { tokenVersion: 1 };
+    return null;
+  },
+  async rest(path, init = {}) {
+    if (path.startsWith('passkey_credentials?select')) return [{ credential_id: 'cred-1' }];
+    if (path === 'passkey_login_attempts') { attempts.push(init.body.kind); return null; }
+    return null;
+  },
+};
+const login = loginApi.createSupabaseLoginHandler(loginDeps);
+res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }), res);
+assert.equal(res.body.requiresPasskey, true, 'PIN sozinho em aparelho novo não abre');
+assert.equal(res.body.token, undefined);
+knownOwner = 'u-admin';
+res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }, { cookie: 'pdv_refresh=abc' }), res);
+assert.ok(res.body.token, 'aparelho conhecido entra');
+assert.deepEqual(attempts, ['pin_ok_aguardando_faceid', 'pin_aparelho_conhecido']);
+const mig2 = readFileSync('supabase/migrations/20261231000019_passkey_pin_seguro.sql', 'utf8');
+assert.match(mig2, /passkey_login_attempts/); assert.match(mig2, /auth_refresh_token_owner/);
 console.log('passkey: ok');

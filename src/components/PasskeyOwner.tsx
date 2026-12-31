@@ -2,18 +2,20 @@ import { useEffect, useState } from 'react';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import { fmtDateTime } from '../store';
 import {
-  listPasskeys, passkeySupported, registerPasskey, revokeOwnerSessions, revokePasskey,
-  type PasskeyInfo,
+  listPasskeyAttempts, listPasskeys, passkeySupported, registerPasskey, revokeOwnerSessions, revokePasskey,
+  type PasskeyAttempt, type PasskeyInfo,
 } from '../passkey';
 
 export default function PasskeyOwner() {
   const [creds, setCreds] = useState<PasskeyInfo[] | null>(null);
+  const [attempts, setAttempts] = useState<PasskeyAttempt[]>([]);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const supported = passkeySupported();
 
   async function refresh() {
     try { setCreds(await listPasskeys()); } catch { setCreds([]); }
+    setAttempts(await listPasskeyAttempts().catch(() => []));
   }
   useEffect(() => { void refresh(); }, []);
 
@@ -34,9 +36,14 @@ export default function PasskeyOwner() {
       <h2>Face ID do Dono (chave de acesso)</h2>
       <p className="muted">
         Entre como Dono confirmando no aparelho, sem digitar o PIN: Face ID no iPhone,
-        QR do iPhone ou Windows Hello no PC da loja. O PIN continua como reserva e
-        atendente/técnico não mudam. Cadastre no seu iPhone primeiro; no PC, cadastre
-        de novo se quiser usar o Windows Hello dele.
+        QR do iPhone ou Windows Hello no PC da loja. Depois de cadastrar, <strong>PIN
+        sozinho em aparelho novo não abre o Dono</strong>: pede PIN + Face ID da chave
+        cadastrada. PC confirmado na primeira vez fica lembrado/confiável por 30 dias
+        neste navegador; depois disso pede Face ID de novo. Sem código autenticador:
+        é só Face ID/chave de acesso + PIN. Atendente/técnico não mudam.
+        Cadastre no seu iPhone primeiro; no PC, cadastre de novo se quiser usar o
+        Windows Hello dele. Perdeu todos os aparelhos cadastrados? Fala comigo no chat
+        que revogo as chaves depois de confirmar que é você — o PIN volta a abrir.
       </p>
       {!supported && <p className="notice">Este navegador não suporta chave de acesso. Abra o PDV no Safari do iPhone ou no Chrome/Edge do PC.</p>}
       <div className="toolbar">
@@ -69,6 +76,23 @@ export default function PasskeyOwner() {
         }}>Encerrar sessões do Dono em todos os aparelhos</button>
       </div>
       <p className="muted small">Perdeu o aparelho? Revogue a chave dele aqui e troque o PIN na aba Equipe.</p>
+      {attempts.length > 0 && (
+        <>
+          <h3>Tentativas recentes no acesso do Dono</h3>
+          {attempts.slice(0, 10).map((a, i) => (
+            <p key={i} className="small">
+              {fmtDateTime(a.created_at)} · {{
+                pin_errado: 'PIN errado',
+                pin_ok_aguardando_faceid: 'PIN certo em aparelho novo, aguardando Face ID',
+                pin_aparelho_conhecido: 'PIN em aparelho conhecido',
+                faceid_ok: 'Face ID confirmado',
+                faceid_falha: 'Face ID recusado/desconhecido',
+              }[a.kind] || a.kind}{a.ip ? ` · ${a.ip}` : ''}
+            </p>
+          ))}
+          <p className="muted small">Viu tentativa que não foi você? Troque o PIN na aba Equipe e encerre as sessões acima.</p>
+        </>
+      )}
     </div>
   );
 }

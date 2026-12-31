@@ -769,7 +769,24 @@ export default function App() {
         user?: User;
         error?: string;
         mustChangePin?: boolean;
+        requiresPasskey?: boolean;
       };
+      // Dono com Face ID cadastrado, aparelho novo: PIN certo não
+      // abre sozinho — confirma na chave cadastrada (Face ID aqui ou
+      // QR do iPhone no PC) e só então entra.
+      if (res.ok && data.requiresPasskey) {
+        try {
+          const { loginWithPasskey } = await import('./passkey');
+          const pk = await loginWithPasskey();
+          const { loginWithCustomToken } = await import('./cloud');
+          await loginWithCustomToken(pk.token);
+          setUsername(''); setPin('');
+          enterApp(pk.user as User, pk.mustChangePin === true);
+        } catch (err) {
+          setLoginError(err instanceof Error ? err.message : 'PIN certo, mas falta confirmar com Face ID para abrir o Dono neste aparelho.');
+        }
+        return;
+      }
       if (!res.ok || !data.token || !data.user) {
         // 503 = banco indisponível: mensagem honesta do servidor,
         // nunca culpa a senha (cota estourou em 29/12/2026).

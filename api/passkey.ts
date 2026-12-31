@@ -96,7 +96,10 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         if (!response?.id) return send(res, 400, { error: 'Resposta da chave de acesso inválida.' });
         const creds = await activeCreds(deps);
         const cred = creds.find((c) => c.credential_id === response.id);
-        if (!cred) return send(res, 401, { error: 'Chave de acesso não reconhecida ou revogada. Entre com o PIN.' });
+        if (!cred) {
+          await deps.rest('passkey_login_attempts', { method: 'POST', body: { kind: 'faceid_falha', ip: clientIp(req) } }).catch(() => null);
+          return send(res, 401, { error: 'Chave de acesso não reconhecida ou revogada. Entre com o PIN.' });
+        }
         const purpose = action === 'loginVerify' ? 'login' : 'stepup';
         const challenge = await consumeChallenge(deps, purpose, purpose === 'stepup' ? cred.user_id : null);
         if (!challenge) return send(res, 401, { error: 'Tempo esgotado. Toque de novo para confirmar com Face ID.' });
@@ -122,6 +125,7 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         if (!lookup || lookup.user.active === false || lookup.user.role !== 'admin') {
           return send(res, 401, { error: 'Chave de acesso não reconhecida ou revogada. Entre com o PIN.' });
         }
+        await deps.rest('passkey_login_attempts', { method: 'POST', body: { user_id: cred.user_id, kind: 'faceid_ok', ip: clientIp(req) } }).catch(() => null);
         if (purpose === 'stepup') return send(res, 200, { ok: true, confirmedAt: new Date().toISOString() });
         const mustChangePin = lookup.credential?.mustChangePin === true;
         const success = (await deps.rpc('auth_record_login_success', {
@@ -206,6 +210,10 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
           method: 'PATCH', body: { revoked_at: new Date().toISOString() },
         });
         return send(res, 200, { ok: true });
+      }
+      if (action === 'attempts') {
+        const rows = await deps.rest('passkey_login_attempts?select=kind,ip,created_at&order=created_at.desc&limit=20');
+        return send(res, 200, { attempts: Array.isArray(rows) ? rows : [] });
       }
       if (action === 'revokeSessions') {
         await deps.rpc('auth_revoke_refresh_tokens', { p_user_id: userId });
