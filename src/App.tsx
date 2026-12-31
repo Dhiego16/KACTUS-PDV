@@ -1020,7 +1020,7 @@ export default function App() {
         {tab === 'subscriptions' && <Subscriptions db={db} update={update} user={user} />}
         {tab === 'devices' && <DeviceSales db={db} update={update} user={user} />}
         {tab === 'receivables' && <Receivables db={db} update={update} user={user} />}
-        {tab === 'nfse' && <NfseTab db={db} user={user} />}
+        {tab === 'nfse' && <NfseTab db={db} user={user} onInvoicesChanged={setNfseInvoices} />}
         {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
         </Suspense>
       </main>

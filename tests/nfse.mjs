@@ -454,6 +454,22 @@ await t('semiautomático: entregue+paga recente e SHOficina fechada no dia entra
   assert.equal(front.nfsePendingCount([base], [], 'producao'), 1);
 });
 
+await t('fila de notas: emitir avança para a próxima pendente sem repetir', () => {
+  const fila = ['o1', 'o2', 'o3'];
+  assert.deepEqual(front.nfseQueueNav(fila, 'o1'),
+    { position: 1, total: 3, previousOrderId: null, nextOrderId: 'o2' });
+  assert.deepEqual(front.nfseQueueNav(fila, 'o2'),
+    { position: 2, total: 3, previousOrderId: 'o1', nextOrderId: 'o3' });
+  // Última da fila: sem próxima, a aba volta para a lista atualizada.
+  assert.deepEqual(front.nfseQueueNav(fila, 'o3'),
+    { position: 3, total: 3, previousOrderId: 'o2', nextOrderId: null });
+  // Duplicado na fila não reabre a mesma OS nem duplica emissão.
+  assert.deepEqual(front.nfseQueueNav(['o1', 'o1', 'o2'], 'o1'),
+    { position: 1, total: 2, previousOrderId: null, nextOrderId: 'o2' });
+  assert.deepEqual(front.nfseQueueNav([], 'o1'),
+    { position: 0, total: 0, previousOrderId: null, nextOrderId: null });
+});
+
 await t('exportação do mês: CSV e ZIP de XMLs', async () => {
   const invoices = [{
     id: 'i1', orderId: 'o9', environment: 'producao', status: 'autorizada',

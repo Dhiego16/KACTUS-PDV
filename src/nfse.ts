@@ -572,6 +572,35 @@ export function nfsePendingCount(
   return pendingInvoices + semNota;
 }
 
+export interface NfseQueueNav {
+  /** Posição 1-based na fila; 0 quando a OS não está na fila. */
+  position: number;
+  total: number;
+  previousOrderId: string | null;
+  nextOrderId: string | null;
+}
+
+/**
+ * Navegação da fila de notas pendentes (31/12/2026): depois de
+ * emitir uma, a aba abre a próxima aguardando confirmação em vez de
+ * ficar parada na nota já lançada. A fila é a lista de orderIds
+ * pendentes na ordem exibida; duplicados contam uma vez só, para
+ * avançar nunca reabrir a mesma OS nem duplicar emissão.
+ */
+export function nfseQueueNav(queueOrderIds: string[], currentOrderId: string): NfseQueueNav {
+  const queue = [...new Set(queueOrderIds)];
+  const index = queue.indexOf(currentOrderId);
+  if (index < 0) {
+    return { position: 0, total: queue.length, previousOrderId: null, nextOrderId: queue[0] ?? null };
+  }
+  return {
+    position: index + 1,
+    total: queue.length,
+    previousOrderId: index > 0 ? queue[index - 1] : null,
+    nextOrderId: index < queue.length - 1 ? queue[index + 1] : null,
+  };
+}
+
 export function nfseCompetence(invoice: NfseInvoice): string {
   return (invoice.authorizedAt || invoice.createdAt || '').slice(0, 7);
 }

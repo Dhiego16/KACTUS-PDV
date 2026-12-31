@@ -26,7 +26,13 @@ import {
  * com OK explícito (link do WhatsApp com texto pronto, sem anexo
  * automático — XML/PDF baixam aqui para anexar).
  */
-export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceOrder; user: User }) {
+export default function NfsePanel({ db, order, user, onEmitted }: {
+  db: DB;
+  order: ServiceOrder;
+  user: User;
+  /** Na aba Notas fiscais: autorizou, avança para a próxima pendente. */
+  onEmitted?: (invoice: NfseInvoice) => void;
+}) {
   const cfg = normalizeFiscalConfig(db.settings.fiscal);
   const customer = db.customers.find((c) => c.id === order.customerId);
   const initial = nfseDraftFromOrder(order, customer, db.products);
@@ -89,7 +95,11 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
     try {
       const result = await fn();
       await reload();
-      if (result.status === 'autorizada') {
+      if (result.status === 'autorizada' && label === 'emit' && onEmitted) {
+        // A aba mostra a confirmação e abre a próxima pendente;
+        // popup aqui travaria o fluxo de lançar uma atrás da outra.
+        onEmitted(result);
+      } else if (result.status === 'autorizada') {
         void alertPopup(`NFS-e autorizada${result.nfseNumber ? ` nº ${result.nfseNumber}` : ''}${result.environment === 'homologacao' ? ' em homologação (teste, sem validade fiscal)' : ''}.`);
       } else if (result.status === 'rejeitada') {
         setError(`Nota rejeitada: ${result.rejection || 'sem detalhe da Sefin.'} O rascunho ficou guardado para corrigir.`);

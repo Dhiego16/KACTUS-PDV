@@ -15,6 +15,7 @@ import {
   nfseList,
   nfseMonthCsv,
   nfseMonthXmls,
+  nfseQueueNav,
   nfseSaveDraft,
   nfseTotals,
   nfseSyncCancellations,
@@ -33,7 +34,12 @@ type Filter = 'pendentes' | 'autorizadas' | 'rejeitadas' | 'canceladas' | 'sem-n
  * sempre toque humano, conferindo no painel da OS. Configuração
  * fiscal continua em Dados da loja.
  */
-export default function NfseTab({ db, user }: { db: DB; user: User }) {
+export default function NfseTab({ db, user, onInvoicesChanged }: {
+  db: DB;
+  user: User;
+  /** Mantém o selo de pendentes do menu em dia após emitir. */
+  onInvoicesChanged?: (invoices: NfseInvoice[]) => void;
+}) {
   const cfg = normalizeFiscalConfig(db.settings.fiscal);
   const [state, setState] = useState<NfseServerState | null>(null);
   const [error, setError] = useState('');
@@ -43,6 +49,7 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
   const [env, setEnv] = useState<'producao' | 'homologacao'>(cfg.environment);
   const [openOrderId, setOpenOrderId] = useState<string | null>(null);
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [lastEmitted, setLastEmitted] = useState<{ orderNumber: number; nfseNumber: string; total: number; environment: string } | null>(null);
 
   const invoices = useMemo(() => state?.invoices || [], [state]);
   const orderById = useMemo(() => new Map(db.orders.map((o) => [o.id, o])), [db.orders]);
@@ -50,7 +57,9 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
 
   async function reload() {
     try {
-      setState(await nfseList());
+      const next = await nfseList();
+      setState(next);
+      onInvoicesChanged?.(next.invoices);
       setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não consegui carregar as notas.');
@@ -116,6 +125,40 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
   }).filter(matchInvoice);
   const visibleSemNota = semNota.filter((o) => !q
     || `${o.number} ${customerById.get(o.customerId)?.name || ''}`.toLowerCase().includes(q));
+
+  // Fila de trabalho: aguardando confirmação + rejeitadas para
+  // corrigir, na ordem exibida. Emitir uma abre a próxima sozinha.
+  const fila = envInvoices.filter((i) => ['rascunho', 'enviando', 'rejeitada'].includes(i.status));
+  const filaOrderIds = fila.map((i) => i.orderId);
+
+  function abrirNaFila(orderId: string | null) {
+    if (!orderId) { setOpenOrderId(null); return; }
+    const target = fila.find((i) => i.orderId === orderId);
+    if (target) setFilter(target.status === 'rejeitada' ? 'rejeitadas' : 'pendentes');
+    setOpenOrderId(orderId);
+    requestAnimationFrame(() => {
+      document.getElementById(`nfse-os-${orderId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
+  async function avancarAposEmitir(invoice: NfseInvoice) {
+    const nav = nfseQueueNav(filaOrderIds, invoice.orderId);
+    setLastEmitted({
+      orderNumber: orderById.get(invoice.orderId)?.number ?? 0,
+      nfseNumber: invoice.nfseNumber,
+      total: Math.max(0, invoice.serviceAmount - invoice.discount),
+      environment: invoice.environment,
+    });
+    await reload();
+    if (nav.nextOrderId) {
+      abrirNaFila(nav.nextOrderId);
+    } else {
+      // Acabou a fila: volta para a lista atualizada, sem ficar
+      // parado na nota que já foi lançada.
+      setOpenOrderId(null);
+      setFilter('pendentes');
+    }
+  }
 
   async function conferirCancelamentos() {
     setBusy('sync-cancel');
@@ -358,6 +401,17 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
           )}
           <button className="btn secondary" onClick={() => void reload()}>Atualizar</button>
         </div>
+        {lastEmitted && (
+          <div className="empty">
+            <strong>NFS-e{lastEmitted.nfseNumber ? ` nº ${lastEmitted.nfseNumber}` : ''} autorizada</strong>
+            {lastEmitted.orderNumber ? <> da OS #{lastEmitted.orderNumber}</> : null}
+            {' '}• {brl(lastEmitted.total)}
+            {lastEmitted.environment === 'homologacao' ? ' • homologação (teste, sem validade fiscal)' : ''}
+            {fila.length > 0
+              ? <> • próxima pendente já aberta abaixo ({fila.length} na fila).</>
+              : <> • fila zerada, nenhuma nota aguardando confirmação.</>}
+          </div>
+        )}
         {error && <p className="error">{error}</p>}
         {!state && !error && <p className="muted">Carregando notas…</p>}
       </div>
@@ -365,7 +419,7 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
       {filter !== 'sem-nota' && visibleInvoices.map((i) => {
         const order = orderById.get(i.orderId);
         return (
-          <div className="panel" key={i.id} style={{ marginTop: 12 }}>
+          <div className="panel" key={i.id} id={`nfse-os-${i.orderId}`} style={{ marginTop: 12 }}>
             <p className="small" style={{ margin: 0 }}>
               <strong>OS #{order?.number ?? '—'}</strong> • {i.takerName || 'Cliente não identificado'}
               {i.takerDoc && <> • {formatCpfCnpj(i.takerDoc)}</>}
@@ -385,8 +439,22 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
               <button className="btn secondary" onClick={() => setOpenOrderId(openOrderId === i.orderId ? null : i.orderId)}>
                 {openOrderId === i.orderId ? 'Fechar' : i.status === 'rascunho' || i.status === 'rejeitada' ? 'Conferir e emitir' : 'Abrir nota'}
               </button>
+              {openOrderId === i.orderId && ['rascunho', 'enviando', 'rejeitada'].includes(i.status) && (() => {
+                const nav = nfseQueueNav(filaOrderIds, i.orderId);
+                return (
+                  <>
+                    <span className="muted small">Pendente {nav.position} de {nav.total} na fila</span>
+                    <button className="btn secondary" disabled={!nav.previousOrderId}
+                      onClick={() => abrirNaFila(nav.previousOrderId)}>Anterior pendente</button>
+                    <button className="btn secondary" disabled={!nav.nextOrderId}
+                      onClick={() => abrirNaFila(nav.nextOrderId)}>Próxima pendente</button>
+                  </>
+                );
+              })()}
             </div>
-            {openOrderId === i.orderId && order && <NfsePanel db={db} order={order} user={user} />}
+            {openOrderId === i.orderId && order && (
+              <NfsePanel db={db} order={order} user={user} onEmitted={(invoice) => void avancarAposEmitir(invoice)} />
+            )}
           </div>
         );
       })}
