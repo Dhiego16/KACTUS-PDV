@@ -9,6 +9,7 @@ import {
 export default function PasskeyOwner() {
   const [creds, setCreds] = useState<PasskeyInfo[] | null>(null);
   const [attempts, setAttempts] = useState<PasskeyAttempt[]>([]);
+  const [showAllAttempts, setShowAllAttempts] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const supported = passkeySupported();
@@ -80,7 +81,7 @@ export default function PasskeyOwner() {
       {attempts.length > 0 && (
         <>
           <h3>Tentativas recentes no acesso do Dono</h3>
-          {attempts.slice(0, 10).map((a, i) => (
+          {(showAllAttempts ? attempts : attempts.slice(0, 3)).map((a, i) => (
             <p key={i} className="small">
               {fmtDateTime(a.created_at)} · {{
                 pin_errado: 'PIN errado',
@@ -91,6 +92,13 @@ export default function PasskeyOwner() {
               }[a.kind] || a.kind}{a.ip ? ` · ${a.ip}` : ''}
             </p>
           ))}
+          {attempts.length > 3 && (
+            <div className="toolbar">
+              <button className="btn ghost" onClick={() => setShowAllAttempts(!showAllAttempts)}>
+                {showAllAttempts ? 'Mostrar menos' : `Ver tudo (${attempts.length})`}
+              </button>
+            </div>
+          )}
           <p className="muted small">Viu tentativa que não foi você? Troque o PIN na aba Equipe e encerre as sessões acima.</p>
         </>
       )}
