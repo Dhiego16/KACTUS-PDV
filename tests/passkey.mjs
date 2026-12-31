@@ -74,9 +74,11 @@ const pinHash = cryptoLib.hashPin('7391');
 let knownOwner = null;
 let trustedOwner = null;
 const attempts = [];
+const pinCertoRpcs = [];
 const loginDeps = {
   jwtSecret: 'segredo-de-teste',
   async rpc(name) {
+    if (name === 'auth_reset_login_attempts' || name === 'refund_rate_limit') { pinCertoRpcs.push(name); return null; }
     if (name === 'auth_lookup_user') return { user: { id: 'u-admin', authUuid: 'uuid-1', name: 'Dono', role: 'admin' }, credential: { salt: pinHash.salt, hash: pinHash.hash, tokenVersion: 1, mustChangePin: false } };
     if (name === 'auth_refresh_token_owner') return knownOwner;
     if (name === 'auth_rotate_trusted_device') return trustedOwner;
@@ -110,6 +112,14 @@ trustedOwner = null;
 res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }, { cookie: 'pdv_trusted=velho' }), res);
 assert.equal(res.body.requiresPasskey, true, 'confiável inválido pede Face ID');
 assert.deepEqual(attempts, ['pin_ok_aguardando_faceid', 'pin_aparelho_conhecido', 'pin_aparelho_conhecido', 'pin_ok_aguardando_faceid']);
+// PIN certo (mesmo aguardando Face ID) não conta como falha:
+// zera a trava e devolve o crédito do rate limit a cada acerto.
+assert.equal(pinCertoRpcs.filter((n) => n === 'auth_reset_login_attempts').length, 4, 'PIN certo zera contador de falhas');
+assert.equal(pinCertoRpcs.filter((n) => n === 'refund_rate_limit').length, 4, 'PIN certo devolve crédito do rate limit');
+assert.match(app, /res\.status === 429/, 'tela mostra o limite de tentativas, não senha incorreta');
+const mig4 = readFileSync('supabase/migrations/20261231000024_login_pin_certo_nao_trava.sql', 'utf8');
+assert.match(mig4, /auth_reset_login_attempts/); assert.match(mig4, /refund_rate_limit/);
+assert.match(mig4, /service_role/);
 const mig2 = readFileSync('supabase/migrations/20261231000019_passkey_pin_seguro.sql', 'utf8');
 assert.match(mig2, /passkey_login_attempts/); assert.match(mig2, /auth_refresh_token_owner/);
 
