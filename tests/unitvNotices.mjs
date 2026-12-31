@@ -115,6 +115,20 @@ t('horário comercial seg–sáb 8h–19h em Brasília', () => {
   assert.equal(un.isUnitvSendTime(new Date('2027-01-02T15:00:00Z')), true); // sábado 12h
 });
 
+t('fechamento da loja: segura 31/12 17h até sábado 02/01 8h, sem perder', () => {
+  // 31/12/2026 16h59 Brasília ainda aberto; 17h fechou.
+  assert.equal(un.isStoreClosed(new Date('2026-12-31T19:59:00Z')), false);
+  assert.equal(un.isStoreClosed(new Date('2026-12-31T20:00:00Z')), true);
+  assert.equal(un.isUnitvSendTime(new Date('2026-12-31T20:30:00Z')), false); // 17h30, seria comercial
+  // 01/01/2027 feriado (sexta) 10h: segurado.
+  assert.equal(un.isStoreClosed(new Date('2027-01-01T13:00:00Z')), true);
+  assert.equal(un.isUnitvSendTime(new Date('2027-01-01T13:00:00Z')), false);
+  // Sábado 02/01 7h59 ainda segurado; 8h reabre e sai.
+  assert.equal(un.isStoreClosed(new Date('2027-01-02T10:59:00Z')), true);
+  assert.equal(un.isStoreClosed(new Date('2027-01-02T11:00:00Z')), false);
+  assert.equal(un.isUnitvSendTime(new Date('2027-01-02T11:00:00Z')), true);
+});
+
 t('feriado: aviso segurado sai na volta do PC, dentro da retenção', () => {
   // Nasce 31/12 (vence hoje), loja fechada 31/12 e 01/01, PC volta
   // sábado 02/01 de manhã: sai segurado, uma vez só.
@@ -148,7 +162,9 @@ t('etapa posterior assume e segura a anterior retida', () => {
   const ambos = db(d.subscriptions, [vencendo, hoje]);
   assert.deepEqual(un.staleUnitvNoticeIds(ambos, '2027-01-01'), [vencendo.id]);
   assert.equal(un.unitvNoticeSendable(vencendo, ambos, '2027-01-01', new Date('2027-01-01T13:00:00Z')), false);
-  assert.equal(un.unitvNoticeSendable(hoje, ambos, '2027-01-01', new Date('2027-01-01T13:00:00Z')), true);
+  // 01/01 feriado, loja fechada: segura; sábado 02/01 10h sai.
+  assert.equal(un.unitvNoticeSendable(hoje, ambos, '2027-01-01', new Date('2027-01-01T13:00:00Z')), false);
+  assert.equal(un.unitvNoticeSendable(hoje, ambos, '2027-01-02', new Date('2027-01-02T13:00:00Z')), true);
 });
 
 t('envio exige ciclo atual e retenção; aviso velho demais não sai', () => {

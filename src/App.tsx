@@ -45,7 +45,7 @@ import {
   claimNotification, getIdToken, heartbeatWhatsappSender, registrarBloqueioWhatsapp,
 } from './cloud';
 import {
-  planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
+  isStoreClosed, planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
 } from './unitvNotices';
 import {
   isShofNotice, planShofNotices, repararAvisosShof, shofNoticeSendable,
@@ -312,8 +312,10 @@ export default function App() {
         // Aviso de OS lançado no PDV sai a qualquer hora; o do UniTV
         // e o que nasceu da sincronização do SHOficina só em horário
         // comercial (seg–sáb 8h–19h), segurando fora dele, e só se o
-        // status/ciclo continuar valendo.
-        const pendentes = dbRef.current.notifications.filter(
+        // status/ciclo continuar valendo. Em fechamento da loja
+        // (feriado/recesso) nenhum aviso automático sai: fica
+        // segurado na fila e sai na reabertura, sem perder.
+        const pendentes = isStoreClosed() ? [] : dbRef.current.notifications.filter(
           (n) => deveEnviarAutomatico(n) &&
             (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)) &&
             (!isShofNotice(n) || shofNoticeSendable(n, dbRef.current)) &&

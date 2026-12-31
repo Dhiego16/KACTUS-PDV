@@ -177,8 +177,32 @@ export function staleUnitvNoticeIds(db: UnitvDb, today: string = todayISO()): st
     .map((n) => n.id);
 }
 
-/** Agora é horário comercial em Brasília? (seg–sáb, 8h–19h) */
+/** Fechamentos da loja (feriado/recesso) em horário de Brasília,
+ * formato 'AAAA-MM-DDTHH:MM'. Dentro do período nenhum aviso
+ * automático sai — fica segurado na fila, sem perder, e sai na
+ * reabertura. Aviso manual pelo botão não é afetado.
+ * 31/12/2026 fechou às 17h, 01/01/2027 feriado fechado, volta
+ * sábado 02/01/2027 às 8h (aviso do Dhiego em 31/12/2026). */
+export const STORE_CLOSED_PERIODS: Array<{ from: string; to: string }> = [
+  { from: '2026-12-31T17:00', to: '2027-01-02T08:00' },
+];
+
+/** Agora a loja está em fechamento (feriado/recesso)? */
+export function isStoreClosed(now: Date = new Date()): boolean {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || '';
+  const local = `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+  return STORE_CLOSED_PERIODS.some((p) => local >= p.from && local < p.to);
+}
+
+/** Agora é horário comercial em Brasília? (seg–sáb, 8h–19h,
+ * fora de fechamento da loja) */
 export function isUnitvSendTime(now: Date = new Date()): boolean {
+  if (isStoreClosed(now)) return false;
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Sao_Paulo',
     weekday: 'short',
