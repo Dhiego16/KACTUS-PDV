@@ -138,6 +138,8 @@ await t('DPS 1.02 monta na ordem, assina e compacta; cancelamento e101101', () =
     description: 'Conserto', serviceAmount: 900, discount: 0,
   });
   assert.match(retida.xml, /<pAliq>2\.09<\/pAliq>/);
+  // Ordem do XSD 1.02: tpRetISSQN antes de pAliq (invertida = E1235).
+  assert.match(retida.xml, /<tribMun><tribISSQN>1<\/tribISSQN><tpRetISSQN>2<\/tpRetISSQN><pAliq>2\.09<\/pAliq><\/tribMun>/);
   // Sem informar retenção, o padrão da loja é retido pelo tomador.
   const padrao = server.buildInfDps({
     environment: 'homologacao', cnpj: '11222333000181', series: 900, number: 10,

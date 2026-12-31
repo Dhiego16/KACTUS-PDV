@@ -257,8 +257,11 @@ export function buildInfDps(input: DpsInput): { id: string; xml: string } {
     // o DANFSe mostra "—", como na nota 15. Com retenção pelo
     // tomador (tpRetISSQN=2, como na nota manual 11) a alíquota
     // efetiva é obrigatória (E0621) e a Sefin calcula BC/ISSQN.
-    ...((issRetention === 2 || cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) ? [tag('pAliq', money2(cfg.issRate))] : []),
+    // Ordem do XSD 1.02: tpRetISSQN ANTES de pAliq. Invertida,
+    // a Sefin rejeita E1235 (falha no esquema) — foi o erro das
+    // primeiras notas com retenção em produção (31/12/2026).
     tag('tpRetISSQN', issRetention),
+    ...((issRetention === 2 || cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) ? [tag('pAliq', money2(cfg.issRate))] : []),
   ].join('');
   const totTrib = cfg.regime === 'mei'
     ? `<totTrib>${tag('indTotTrib', 0)}</totTrib>`
