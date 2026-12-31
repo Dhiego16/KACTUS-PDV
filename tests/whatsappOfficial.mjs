@@ -9,6 +9,8 @@ buildSync({entryPoints:['src/whatsappOfficial.ts','api/_lib/whatsappOfficial.ts'
 const cfg=await import(join(tmpdir(),'src/whatsappOfficial.mjs')+'?v='+Date.now());
 assert.equal(cfg.defaultWhatsappOfficialConfig().enabled,false);
 assert.equal(cfg.normalizeWhatsappOfficialConfig({enabled:true,mode:'desligado'}).enabled,false,'desligado nunca envia');
+assert.equal(cfg.WHATSAPP_OFFICIAL_ENABLED,false,'painel escondido por flag a pedido do Dono');
+assert.equal(cfg.normalizeWhatsappOfficialConfig({enabled:true,mode:'oficial'}).enabled,false,'flag desligada trava envio oficial');
 assert.equal(cfg.whatsappOfficialEstimate(211,2,0.035),14.77);
 const lib=await import(join(tmpdir(),'api/_lib/whatsappOfficial.mjs')+'?v='+Date.now());
 assert.equal(lib.buildWaPayload({phone:'62 99999-9999',message:'Oi\nOS pronta',within24h:false,templateName:'kactus_aviso_os',language:'pt_BR'}).type,'template');
@@ -29,10 +31,12 @@ const { signStaffJwt }=await import(join(tmpdir(),'api/_lib/supabase.mjs')+'?v='
 assert.ok(api.createWhatsappOfficialHandler);
 const notif=readFileSync('src/components/Notifications.tsx','utf8');
 assert.match(notif,/WhatsappOfficial/);
+assert.match(notif,/WHATSAPP_OFFICIAL_ENABLED && \(/,'painel só aparece com a flag ligada');
 const comp=readFileSync('src/components/WhatsappOfficial.tsx','utf8');
 assert.match(comp,/Está \{cfg\.mode/); assert.match(comp,/coexistência/); assert.match(comp,/Custo estimado/);
 const app=readFileSync('src/App.tsx','utf8');
 assert.match(app,/cfg\.mode !== 'oficial'/); assert.match(app,/officialError/);
+assert.match(app,/!WHATSAPP_OFFICIAL_ENABLED \|\| !user/,'envio oficial travado com a flag desligada');
 const mig=readFileSync('supabase/migrations/20261231000017_whatsapp_oficial.sql','utf8');
 assert.match(mig,/whatsapp_official_secrets/); assert.match(mig,/revoke all/);
 console.log('whatsappOfficial: ok');
