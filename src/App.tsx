@@ -37,7 +37,7 @@ import {
   gatewayStatus, loadWhatsappConfig,
 } from './whatsappLocal';
 import { senderGate } from './whatsappSender';
-import { normalizeWhatsappOfficialConfig } from './whatsappOfficial';
+import { normalizeWhatsappOfficialConfig, WHATSAPP_OFFICIAL_ENABLED } from './whatsappOfficial';
 import { mergeShofSync, parseShofPacote } from './shoficina';
 import { shofSyncAck, shofSyncPacote, shofSyncStatus } from './shoficinaSync';
 import { mergeUnitvAutoImport } from './subscriptions';
@@ -391,7 +391,7 @@ export default function App() {
   // e a reserva local só entra se a Meta falhar (filtro acima).
   const officialSendingRef = useRef(false);
   useEffect(() => {
-    if (!user || user.role === 'tecnico') return;
+    if (!WHATSAPP_OFFICIAL_ENABLED || !user || user.role === 'tecnico') return;
     let vivo = true;
     async function tentarOficial() {
       const cfg = normalizeWhatsappOfficialConfig(dbRef.current.settings.whatsappOfficial);
