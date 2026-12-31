@@ -52,13 +52,13 @@ export default function DayClose({ db }: { db: DB }) {
         <button className="btn secondary" onClick={print}>Imprimir resumo</button>
       </div>
       <div className="cards">
-        <div className="card"><div className="label">Vendas do dia</div><div className="value">{brl(close.salesTotal)}</div><div className="detail">{close.salesCount} venda(s)</div></div>
+        <div className="card"><div className="label">Vendas do dia</div><div className="value">{brl(close.salesTotal)}</div><div className="detail">{close.salesCount} venda(s){close.importedPaidCount ? ` + ${close.importedPaidCount} OS importada(s) paga(s)` : ''}</div></div>
         <div className="card"><div className="label">OS entregues</div><div className="value">{close.deliveredCount}</div><div className="detail">Recebido de OS: {brl(close.osReceived)} ({close.osReceivedCount} OS)</div></div>
         <div className="card"><div className="label">Despesas do dia</div><div className="value">{brl(close.expensesTotal)}</div><div className="detail">Sangrias {brl(close.sangriaTotal)} • Suprimentos {brl(close.suprimentoTotal)}</div></div>
         <div className="card"><div className="label">Dinheiro esperado na gaveta</div><div className="value">{brl(close.expectedCash)}</div><div className="detail">Fundo {brl(close.openingBalance)}{close.hasSession ? '' : ' (sem caixa aberto no dia)'} + dinheiro − despesas − sangrias</div></div>
       </div>
       {close.byMethod.length === 0 ? (
-        <p className="muted">Nenhuma venda neste dia. Os valores acima estão zerados porque não há registro, não por erro.</p>
+        <p className="muted">Nenhuma venda nem OS importada paga neste dia. Os valores acima estão zerados porque não há registro, não por erro.</p>
       ) : (
         <div className="table-wrap">
           <table className="data">
