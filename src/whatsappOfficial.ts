@@ -3,6 +3,13 @@
 // conta/número/modelos/token e ativar na tela. Token, segredo do
 // app e código de verificação do webhook nunca moram aqui: vão só
 // para o servidor, criptografados (api/whatsapp-official.ts).
+//
+// Painel escondido a pedido do Dono (31/12/2026): enquanto esta flag
+// for false, o painel "WhatsApp oficial direto na Meta" não aparece
+// em Dados da loja e nenhum envio oficial é tentado, mesmo se a
+// configuração salva estiver ativada. Código, configuração e
+// servidor ficam intactos: para religar, trocar para true e publicar.
+export const WHATSAPP_OFFICIAL_ENABLED = false;
 export interface WhatsappOfficialConfig {
   enabled: boolean;
   mode: 'desligado' | 'teste' | 'oficial';
@@ -26,7 +33,7 @@ export function normalizeWhatsappOfficialConfig(raw: unknown): WhatsappOfficialC
   if(!raw||typeof raw!=='object') return base;
   const r=raw as Partial<WhatsappOfficialConfig>;
   const mode=r.mode==='teste'||r.mode==='oficial'?r.mode:'desligado';
-  return { enabled:r.enabled===true&&mode!=='desligado', mode,
+  return { enabled:WHATSAPP_OFFICIAL_ENABLED&&r.enabled===true&&mode!=='desligado', mode,
     wabaId:String(r.wabaId||'').replace(/\D/g,'').slice(0,32),
     phoneNumberId:String(r.phoneNumberId||'').replace(/\D/g,'').slice(0,32),
     displayPhone:String(r.displayPhone||'').trim().slice(0,32),
