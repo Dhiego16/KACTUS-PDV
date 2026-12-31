@@ -45,6 +45,12 @@ export interface ShofOrdem {
   defeito: string;
   laudo: string;
   obsServico: string;
+  /** Forma de pagamento da OS encerrada no SHOficina (31/12/2026):
+   * "Pix", "Dinheiro", "Cartão de crédito/débito" ou composto no
+   * dividido ("Pix + Cartão de crédito"). '' = ainda não paga lá. */
+  pagamento?: string;
+  /** Dia do pagamento no SHOficina (YYYY-MM-DD). */
+  pagamentoData?: string;
   parts: { legacyProductId: string; name: string; price: number; qty: number }[];
   totalPecas: number;
   totalMao: number;
@@ -307,12 +313,12 @@ function buildShofOrder(
     laborCost: 0,
     discount: 0,
     parts,
-    paid: status === 'Entregue',
-    paymentMethod: '',
+    paid: status === 'Entregue' || !!(rec.pagamento || '').trim(),
+    paymentMethod: (rec.pagamento || '').trim(),
     internalNotes: notes,
     createdAt: noon(diaDoPacote(rec.entrada) || diaDoPacote(rec.saida) || diaDoPacote(rec.pronto)) || nowISO,
     statusChangedAt: noon(diaDoPacote(rec.pronto) || diaDoPacote(rec.saida) || diaDoPacote(rec.entrada)) || nowISO,
-    deliveredAt: status === 'Entregue' && diaDoPacote(rec.saida) ? noon(diaDoPacote(rec.saida)) : '',
+    deliveredAt: status === 'Entregue' && (diaDoPacote(rec.saida) || diaDoPacote(rec.pagamentoData)) ? noon(diaDoPacote(rec.saida) || diaDoPacote(rec.pagamentoData)) : '',
     legacyId: rec.legacyId,
     legacyNumber,
   };
@@ -507,6 +513,12 @@ export function mergeShofImport(
 
     const existing = orderByLegacy.get(rec.legacyId);
     if (existing) {
+      // Pagamento: forma já registrada no PDV nunca é sobrescrita;
+      // vazia/"Não informado" é preenchida pela do SHOficina
+      // (histórico, 31/12/2026). Pago também só sobe, nunca desce.
+      const formaAtual = (existing.paymentMethod || '').trim();
+      if (formaAtual && formaAtual !== 'Não informado') built.paymentMethod = existing.paymentMethod;
+      built.paid = existing.paid || built.paid;
       const before = JSON.stringify({ ...existing, photos: undefined });
       const after = JSON.stringify({ ...built, id: existing.id, photos: undefined });
       if (before !== after) {
@@ -729,6 +741,8 @@ function osCanonPacote(rec: ShofOrdem) {
     defeito: trimStr(rec.defeito),
     laudo: trimStr(rec.laudo),
     obsServico: trimStr(rec.obsServico),
+    pagamento: trimStr(rec.pagamento),
+    pagamentoData: diaCanon(rec.pagamentoData),
     parts: rec.parts.map((p) => ({
       legacyProductId: p.legacyProductId, name: trimStr(p.name), price: centavos(p.price), qty: Number(p.qty) || 0,
     })),
@@ -1012,6 +1026,16 @@ export function mergeShofSync(
       });
       continue;
     }
+    // Histórico: forma vazia é preenchida pela do SHOficina mesmo se
+    // o resto da OS estiver em conflito — preencher campo vazio não
+    // sobrescreve nada do PDV. Forma já registrada aqui manda sempre.
+    let preencheuPagamento = false;
+    const formaAtualSync = (existing.paymentMethod || '').trim();
+    if (built.paymentMethod && (!formaAtualSync || formaAtualSync === 'Não informado')) {
+      existing.paymentMethod = built.paymentMethod;
+      existing.paid = true;
+      preencheuPagamento = true;
+    }
     const pdvHash = hashEstavel(osCanonPdv(existing));
     const builtHash = hashEstavel(osCanonPdv(built));
     const baseline = novoEstado[chave];
@@ -1026,9 +1050,10 @@ export function mergeShofSync(
         detalhe: detalheConflito(!!baseline),
         shofHash, pdvHash,
       });
+      if (preencheuPagamento) stats.osAtualizadas += 1;
       continue;
     }
-    let mudou = false;
+    let mudou = preencheuPagamento;
     if (acao === 'aplicar') {
       const statusAntigo = existing.status;
       Object.assign(existing, built, {
@@ -1039,15 +1064,18 @@ export function mergeShofSync(
         serviceDone: existing.serviceDone,
         priority: existing.priority,
         discount: existing.discount,
-        paymentMethod: existing.paymentMethod,
+        // Forma registrada no PDV manda; vazia já foi preenchida
+        // acima pela do SHOficina.
+        paymentMethod: (existing.paymentMethod || '').trim() && existing.paymentMethod.trim() !== 'Não informado'
+          ? existing.paymentMethod : built.paymentMethod,
         // Pago só vira true sozinho quando a OS passa a Entregue agora;
         // nos outros casos o que está no PDV manda.
-        paid: built.status === 'Entregue' && statusAntigo !== 'Entregue' ? true : existing.paid,
+        paid: existing.paid || !!built.paymentMethod || (built.status === 'Entregue' && statusAntigo !== 'Entregue'),
         statusChangedAt: built.status !== statusAntigo ? built.statusChangedAt : existing.statusChangedAt,
         warrantyOfOrderId: existing.warrantyOfOrderId,
         hasChip: existing.hasChip ?? null,
       });
-      mudou = pdvHash !== builtHash;
+      mudou = mudou || pdvHash !== builtHash;
       if (mudou) {
         if (status === 'Aguard. aprovação') stats.osAbertasRecentes += 1;
         if (arquivada) stats.osArquivadas += 1;
