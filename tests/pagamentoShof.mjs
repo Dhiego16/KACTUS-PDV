@@ -56,6 +56,14 @@ t('histórico vazio é preenchido no sync; forma já lançada no PDV manda', () 
   assert.equal(r1.orders[0].paymentMethod, 'Cartão de débito');
   assert.equal(r1.orders[0].paid, true);
   assert.equal(r1.stats.osAtualizadas, 1);
+  assert.equal(r1.stats.conflitos, 0, 'preencher forma não gera conflito em massa');
+
+  // Forma já preenchida do backup atual antes do sync da loja:
+  // PDV igual ao pacote aceita baseline sem conflito nem sobrescrever.
+  const prePreenchido = clone(r1);
+  const rPre = shof.mergeShofSync(prePreenchido, p, estado, opts);
+  assert.equal(rPre.stats.conflitos, 0);
+  assert.equal(rPre.orders[0].paymentMethod, 'Cartão de débito');
 
   const cobrado = clone(base);
   cobrado.orders[0].paymentMethod = 'Dinheiro';
