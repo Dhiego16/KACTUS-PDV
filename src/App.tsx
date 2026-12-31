@@ -20,6 +20,7 @@ const Customers = lazy(() => import('./components/Customers'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const CashRegister = lazy(() => import('./components/CashRegister'));
 const Notifications = lazy(() => import('./components/Notifications'));
+const TechnicianSettings = lazy(() => import('./components/TechnicianSettings'));
 const Compatibility = lazy(() => import('./components/Compatibility'));
 const Subscriptions = lazy(() => import('./components/Subscriptions'));
 const DeviceSales = lazy(() => import('./components/DeviceSales'));
@@ -29,6 +30,7 @@ import StatusLookup from './components/StatusLookup';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
 import { initialTabForRole, type AppTab } from './initialTab';
+import { shortTabLabelForRole, tabAllowedForRole, tabLabelForRole } from './roleAccess';
 import {
   deveEnviarAutomatico, gatewayDefinirOficial, gatewayEnviar, gatewayEstadoEnvio,
   gatewayStatus, loadWhatsappConfig,
@@ -86,7 +88,7 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'cash', label: 'Caixa do dia', roles: ['admin', 'caixa'] },
   { id: 'devices', label: 'Aparelhos', roles: ['admin', 'caixa'] },
   { id: 'receivables', label: 'Contas a receber', roles: ['admin', 'caixa'] },
-  { id: 'stock', label: 'Estoque', roles: ['admin', 'caixa', 'tecnico'] },
+  { id: 'stock', label: 'Estoque', roles: ['admin', 'caixa'] },
   { id: 'customers', label: 'Clientes', roles: ['admin', 'caixa'] },
   { id: 'compat', label: 'Compatibilidade', roles: ['admin', 'caixa', 'tecnico'] },
   { id: 'subscriptions', label: 'Assinaturas', roles: ['admin', 'caixa'] },
@@ -995,6 +997,9 @@ export default function App() {
   }
 
   const visibleTabs = TABS.filter((t) => t.roles.includes(user.role));
+  // Técnico só OS/Compatibilidade/Configurações básicas: se a aba atual
+  // não é dele (ex.: sessão restaurada), volta para as OS.
+  if (!tabAllowedForRole(tab, user.role)) setTab('orders');
   // Barrinha inferior do celular: 4 abas principais + “Mais” com o
   // restante (nenhuma função escondida). No PC ela nem aparece.
   const bottomTabs = BOTTOM_PRIORITY
@@ -1016,7 +1021,7 @@ export default function App() {
       : id === 'subscriptions'
       ? subsBadge
       : id === 'notices'
-      ? db.notifications.filter((n) => n.status === 'pendente').length
+      ? (user.role === 'tecnico' ? 0 : db.notifications.filter((n) => n.status === 'pendente').length)
       : id === 'stock'
         ? db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length
         : 0;
@@ -1024,7 +1029,7 @@ export default function App() {
   return (
     <div className="shell">
       <PopupHost />
-      <StatusToasts db={db} user={user} onOpenNotices={() => setTab('notices')} />
+      {user.role !== 'tecnico' && <StatusToasts db={db} user={user} onOpenNotices={() => setTab('notices')} />}
       <aside className="sidebar">
         <div className="brand">
           <img src={LOGO_DATA_URI} alt="Kactu's Assistência Técnica" />
@@ -1036,8 +1041,8 @@ export default function App() {
         <nav>
           {visibleTabs.map((t) => (
             <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
-              {t.label}
-              {t.id === 'notices' && db.notifications.filter((n) => n.status === 'pendente').length > 0 && (
+              {tabLabelForRole(t.id, t.label, user.role)}
+              {t.id === 'notices' && user.role !== 'tecnico' && db.notifications.filter((n) => n.status === 'pendente').length > 0 && (
                 <span className="badge">{db.notifications.filter((n) => n.status === 'pendente').length}</span>
               )}
               {t.id === 'stock' && db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length > 0 && (
@@ -1086,7 +1091,7 @@ export default function App() {
         {tab === 'devices' && <DeviceSales db={db} update={update} user={user} />}
         {tab === 'receivables' && <Receivables db={db} update={update} user={user} />}
         {tab === 'nfse' && <NfseTab db={db} user={user} onInvoicesChanged={setNfseInvoices} />}
-        {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
+        {tab === 'notices' && (user.role === 'tecnico' ? <TechnicianSettings user={user} /> : <Notifications db={db} update={update} user={user} />)}
         </Suspense>
       </main>
       {/* Barrinha liquid glass do celular: uma cápsula só. Ao tocar em
@@ -1112,7 +1117,7 @@ export default function App() {
                 className={tab === t.id ? 'active' : ''}
                 onClick={() => { setTab(t.id); setShowMoreTabs(false); }}
               >
-                <span>{t.label}</span>
+                <span>{tabLabelForRole(t.id, t.label, user.role)}</span>
                 {badgeFor(t.id) > 0 && <span className="badge">{badgeFor(t.id)}</span>}
               </button>
             ))}
@@ -1149,7 +1154,7 @@ export default function App() {
               className={tab === t.id && !showMoreTabs ? 'active' : ''}
               onClick={() => { setTab(t.id); setShowMoreTabs(false); }}
             >
-              <span>{SHORT_LABELS[t.id] || t.label}</span>
+              <span>{shortTabLabelForRole(t.id, SHORT_LABELS[t.id] || t.label, user.role)}</span>
               {badgeFor(t.id) > 0 && <span className="badge">{badgeFor(t.id)}</span>}
             </button>
           ))}
