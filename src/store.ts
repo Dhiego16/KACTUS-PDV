@@ -1163,6 +1163,7 @@ export function dayReportCsv(
   dateISO: string,
   sales: { number: number; total: number; paymentMethod: string; createdAt: string; items: { name: string; qty: number }[] }[],
   expenses: { description: string; amount: number; kind: string; createdAt: string }[],
+  importedPaid: { number: number; total: number; paymentMethod: string }[] = [],
 ): string {
   const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines = [`Relatório do dia;${dateISO}`, '', 'Vendas', 'Venda;Itens;Pagamento;Total'];
@@ -1170,6 +1171,15 @@ export function dayReportCsv(
     lines.push([`#${s.number}`, s.items.map((i) => `${i.qty}x ${i.name}`).join(', '), s.paymentMethod, s.total.toFixed(2).replace('.', ',')].map(esc).join(';'));
   }
   lines.push(`Total de vendas;;;"${sales.reduce((a, s) => a + s.total, 0).toFixed(2).replace('.', ',')}"`);
+  if (importedPaid.length > 0) {
+    lines.push('', 'OS importadas já pagas (SHOficina)', 'OS;Pagamento;Total');
+    for (const o of importedPaid) {
+      lines.push([`OS #${o.number}`, o.paymentMethod, o.total.toFixed(2).replace('.', ',')].map(esc).join(';'));
+    }
+    const importedTotal = importedPaid.reduce((a, o) => a + o.total, 0);
+    lines.push(`Total OS importadas pagas;;"${importedTotal.toFixed(2).replace('.', ',')}"`);
+    lines.push(`Total recebido no dia;;"${(sales.reduce((a, s) => a + s.total, 0) + importedTotal).toFixed(2).replace('.', ',')}"`);
+  }
   lines.push('', 'Saídas', 'Descrição;Tipo;Valor');
   for (const e of expenses) {
     lines.push([e.description, e.kind, e.amount.toFixed(2).replace('.', ',')].map(esc).join(';'));
