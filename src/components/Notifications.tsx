@@ -643,6 +643,29 @@ export default function Notifications({
       )}
 
 
+      {tab === 'loja' && isAdmin && (
+        <div className="panel">
+          <h2>Programa do PC da loja (Windows)</h2>
+          <p className="muted">
+            Um programa só: abre a janela do PDV com WhatsApp, impressoras, SHOficina e UniTV
+            rodando escondidos dentro, sem janela preta e sem precisar do PWA no PC.
+            Ao instalar, ele migra a sessão e as configurações do programinha antigo.
+          </p>
+          <a
+            className="btn"
+            href="https://drive.google.com/file/d/1rHcZ5iwFvymhEq2zKF8Lnq0B6oP3RuA1/view?usp=drivesdk"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Baixar instalador para Windows
+          </a>
+          <p className="muted small">
+            No PC da loja, baixe e clique duas vezes. Se o Windows mostrar o aviso azul,
+            toque em “Mais informações” e depois em “Executar assim mesmo”.
+          </p>
+        </div>
+      )}
+
       {tab === 'loja' && isAdmin && <PasskeyOwner />}
 
       {tab === 'loja' && isAdmin && (
