@@ -84,10 +84,10 @@ await t('peça do estoque fica fora; avulso e mão de obra são serviço', () =>
   assert.equal(draft.partsAmount, 300);
   assert.equal(draft.hasStockParts, true);
   assert.match(front.nfseDraftError(draft), /nome.*CPF\/CNPJ|CPF\/CNPJ.*nome/);
-  // Todas com retenção (decisão do Dono 31/12/2026): rascunho nasce
-  // retido e retenção exige tomador identificado.
-  assert.equal(draft.issRetention, 1); // sem documento: sem retenção
-  assert.equal(front.nfseDraftFromOrder(order, { id: 'c1', name: 'Empresa', phone: '', cpf: '11222333000181' }, [{ id: 'p1' }]).issRetention, 2); // CNPJ: com retenção
+  // Padrão SEM retenção (decisão do Dono 31/12/2026): CPF, CNPJ e
+  // sem documento nascem não retidos; retenção só explícita na prévia.
+  assert.equal(draft.issRetention, 1);
+  assert.equal(front.nfseDraftFromOrder(order, { id: 'c1', name: 'Empresa', phone: '', cpf: '11222333000181' }, [{ id: 'p1' }]).issRetention, 1); // CNPJ: sem retenção
   assert.match(front.nfseDraftError({ ...draft, takerName: '', issRetention: 2 }), /Retenção do ISS pelo tomador exige/);
   assert.equal(front.nfseDraftError({ ...draft, takerName: '', issRetention: 1 }), null);
   // E0237: retenção exige endereço nacional completo do tomador.
@@ -154,15 +154,15 @@ await t('DPS 1.02 monta na ordem, assina e compacta; cancelamento e101101', () =
   assert.match(retida.xml, /<pAliq>2\.09<\/pAliq>/);
   // Ordem do XSD 1.02: tpRetISSQN antes de pAliq (invertida = E1235).
   assert.match(retida.xml, /<tribMun><tribISSQN>1<\/tribISSQN><tpRetISSQN>2<\/tpRetISSQN><pAliq>2\.09<\/pAliq><\/tribMun>/);
-  // Sem informar retenção, o padrão da loja é retido pelo tomador.
+  // Sem informar retenção, o padrão da loja é NÃO retido (sem pAliq).
   const padrao = server.buildInfDps({
     environment: 'homologacao', cnpj: '11222333000181', series: 900, number: 10,
     issuedAt: '2026-12-31T12:00:00-03:00', competence: '2026-12-31', config: cfg,
     takerName: 'Cliente Teste', takerDoc: '52998224725',
     description: 'Conserto', serviceAmount: 300, discount: 0,
   });
-  assert.match(padrao.xml, /<tpRetISSQN>2<\/tpRetISSQN>/);
-  assert.match(padrao.xml, /<pAliq>2\.09<\/pAliq>/);
+  assert.match(padrao.xml, /<tpRetISSQN>1<\/tpRetISSQN>/);
+  assert.doesNotMatch(padrao.xml, /<pAliq>/);
   assert.match(retida.xml, /<tpRetISSQN>2<\/tpRetISSQN>/);
   assert.match(retida.xml, /<end><endNac><cMun>5220454<\/cMun><CEP>75250335<\/CEP><\/endNac><xLgr>Rua JC 8<\/xLgr><nro>SN<\/nro><xBairro>Centro<\/xBairro><\/end>/);
   assert.match(retida.xml, /<fone>62999998888<\/fone><email>cliente@teste\.com<\/email>/);
@@ -241,18 +241,15 @@ await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não 
   assert.equal(first.payload.invoice.issRetention, 1); // sem documento: sem retenção
   assert.equal(first.payload.invoice.competenceDate, '2026-12-10'); // guardada no rascunho
   assert.equal(second.payload.invoice.id, first.payload.invoice.id);
-  // Sem retenção: sem confirmação barra; atendente não libera nem
-  // confirmando; Dono confirmando passa (exceção registrada na chamada).
+  // CNPJ sem retenção é o padrão: atendente salva sem confirmação.
   const semRet = { ...draft, takerName: 'Empresa Prova', takerDoc: '11222333000181', issRetention: 1 };
-  const barrado = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft: semRet });
-  assert.equal(barrado.status, 400);
-  assert.match(barrado.payload.error, /Cliente CNPJ/);
-  const caixa = await call(users['u-caixa'], { action: 'draft', orderId: 'o1', draft: semRet, confirmNoRetention: true });
-  assert.equal(caixa.status, 400);
-  const excecao = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft: semRet, confirmNoRetention: true });
-  assert.equal(excecao.status, 200);
-  assert.equal(excecao.payload.invoice.issRetention, 1);
-  // Volta ao padrão retido para o restante do teste.
+  const caixa = await call(users['u-caixa'], { action: 'draft', orderId: 'o1', draft: semRet });
+  assert.equal(caixa.status, 200);
+  assert.equal(caixa.payload.invoice.issRetention, 1);
+  // Sem o campo, servidor também nasce sem retenção.
+  const semCampo = { ...semRet }; delete semCampo.issRetention;
+  const padrao = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft: semCampo });
+  assert.equal(padrao.payload.invoice.issRetention, 1);
   await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft });
   assert.equal(invoices.length, 1);
   const emit = await call(users['u-admin'], {

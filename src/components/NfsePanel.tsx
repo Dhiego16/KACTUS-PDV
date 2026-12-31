@@ -46,7 +46,6 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
   const [error, setError] = useState('');
   const [cancelCode, setCancelCode] = useState(1);
   const [cancelReason, setCancelReason] = useState('');
-  const [noRetentionConfirmed, setNoRetentionConfirmed] = useState(false);
 
   const envInvoices = (state?.invoices || []).filter((i) => i.environment === cfg.environment);
   const invoice: NfseInvoice | undefined = envInvoices.find((i) => i.status === 'autorizada')
@@ -127,35 +126,15 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
     }
   }
 
-  // Retenção é do tomador CNPJ responsável; CPF/sem documento
-  // emite sem retenção normalmente. CNPJ sem retenção é exceção:
-  // só o Dono confirma, e a confirmação vai ao servidor.
-  async function ensureRetentionOk(): Promise<boolean> {
-    if (draft.issRetention === 2 || noRetentionConfirmed) return true;
-    if (draft.takerDoc.replace(/\D/g, '').length !== 14) return true;
-    if (user.role !== 'admin') {
-      setError('Cliente CNPJ: a nota é com retenção do ISS pelo tomador. Nota sem retenção para CNPJ só o Dono pode confirmar.');
-      return false;
-    }
-    const ok = await confirmPopup(
-      'Cliente CNPJ: emitir esta nota SEM retenção do ISS? O padrão para CNPJ é com retenção pelo tomador, igual à nota manual.',
-      'Confirmar sem retenção',
-    );
-    if (ok) setNoRetentionConfirmed(true);
-    return ok;
-  }
-
   async function saveDraft() {
     const draftError = nfseDraftError(draft);
     if (draftError) { setError(draftError); return; }
-    if (!(await ensureRetentionOk())) return;
-    await run('draft', () => nfseSaveDraft(order.id, draft, draft.issRetention === 1));
+    await run('draft', () => nfseSaveDraft(order.id, draft));
   }
 
   async function emit() {
     const draftError = nfseDraftError(draft);
     if (draftError) { setError(draftError); return; }
-    if (!(await ensureRetentionOk())) return;
     const total = Math.max(0, draft.serviceAmount - draft.discount);
     const ok = await confirmPopup(
       cfg.environment === 'producao'
@@ -164,7 +143,7 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
       'Emitir NFS-e',
     );
     if (!ok) return;
-    await run('emit', () => nfseEmit(order.id, draft, draft.issRetention === 1));
+    await run('emit', () => nfseEmit(order.id, draft));
   }
 
   async function cancel() {
@@ -230,13 +209,9 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
           <input value={draft.takerEmail} disabled={locked} onChange={(e) => setDraft({ ...draft, takerEmail: e.target.value })} />
         </div>
         <div className="field"><label>Retenção do ISS</label>
-          <select value={draft.issRetention} disabled={locked} onChange={(e) => {
-            const v = Number(e.target.value);
-            if (v === 2) setNoRetentionConfirmed(false);
-            setDraft({ ...draft, issRetention: v });
-          }}>
-            <option value={2}>Retido pelo tomador (CNPJ)</option>
-            <option value={1}>Não retido (CPF/sem documento)</option>
+          <select value={draft.issRetention} disabled={locked} onChange={(e) => setDraft({ ...draft, issRetention: Number(e.target.value) })}>
+            <option value={1}>Não retido (padrão — CPF e CNPJ)</option>
+            <option value={2}>Retido pelo tomador obrigado (prefeitura/órgão avisou)</option>
           </select>
         </div>
       </div>
@@ -252,9 +227,9 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
         </div>
       </div>
       {draft.issRetention === 2 ? (
-        <p className="muted small">Com retenção (cliente CNPJ responsável), o endereço completo do cliente (rua/número, bairro e CEP) é obrigatório na nota. A alíquota efetiva do Simples ({String(cfg.issRate).replace('.', ',')}%) vai na nota, a base e o ISS apurado aparecem no DANFSe e o cliente desconta o ISS do pagamento.</p>
+        <p className="muted small">Só marque retenção se o tomador obrigado (prefeitura/órgão) avisar que retém. Com retenção, o endereço completo do cliente (rua/número, bairro e CEP) é obrigatório na nota. A alíquota efetiva do Simples ({String(cfg.issRate).replace('.', ',')}%) vai na nota, a base e o ISS apurado aparecem no DANFSe e o cliente desconta o ISS do pagamento.</p>
       ) : (
-        <p className="muted small">Cliente CPF ou sem documento não retém o ISS: base, alíquota e ISS apurado não aparecem na nota e o ISS vai no DAS da loja. Para cliente CNPJ sem retenção, só o Dono confirma.</p>
+        <p className="muted small">Padrão sem retenção para CPF e CNPJ: base, alíquota e ISS apurado não aparecem na nota e o ISS vai no DAS da loja. Retenção só se o tomador obrigado (prefeitura/órgão) avisar.</p>
       )}
       <div className="grid-2">
         <div className="field"><label>Data do serviço (competência)</label>

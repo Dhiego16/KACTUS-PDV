@@ -39,7 +39,7 @@ assert.match(css, /\.main \{ padding: 16px 12px calc\(132px \+ env\(safe-area-in
 assert.match(css, /\.sidebar \.brand \.who \{[^}]*min-width: 0; overflow-wrap: break-word; \}/);
 
 // Rótulos curtos do select de retenção (não truncam no campo)
-assert.match(panel, /Retido pelo tomador \(CNPJ\)/);
-assert.match(panel, /Não retido \(CPF\/sem documento\)/);
+assert.match(panel, /Retido pelo tomador obrigado/);
+assert.match(panel, /Não retido \(padrão/);
 
 console.log('nfseResponsive: ok');

@@ -307,7 +307,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
         };
         const draftError = nfseDraftError(draft);
         if (draftError) throw new Error(`OS #${order.number}: ${draftError}`);
-        const invoice = await nfseEmit(order.id, draft, draft.issRetention === 1);
+        const invoice = await nfseEmit(order.id, draft);
         resultados.push(`OS #${order.number}: ${invoice.status}${invoice.nfseNumber ? ` nº ${invoice.nfseNumber}` : ''}${invoice.rejection ? ` (${invoice.rejection})` : ''}`);
       }
       setEnv('homologacao');

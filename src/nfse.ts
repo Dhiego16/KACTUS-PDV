@@ -180,12 +180,11 @@ export function nfseDraftFromOrder(
     takerDistrict: '',
     takerCep: '',
     takerCityCode: '5220454',
-    // Regra conferida 31/12/2026: retenção do ISS é do tomador
-    // pessoa jurídica responsável (LC 116 art. 6º; 14.02 não está
-    // na lista obrigatória e Senador Canedo não tem retenção
-    // parametrizada além da LC). CNPJ nasce com retenção (igual à
-    // manual); CPF ou sem documento nasce sem retenção, sem travar.
-    issRetention: (customer?.cpf || '').replace(/\D/g, '').length === 14 ? 2 : 1,
+    // Decisão do Dono 31/12/2026 (vídeo do Emissor Nacional):
+    // padrão SEM retenção para CPF e CNPJ. Retenção só quando o
+    // tomador obrigado avisar (prefeitura/órgão/substituto) —
+    // aí o Dono/atendente marca explicitamente na prévia.
+    issRetention: 1,
     competenceDate: nfseCompetenceFromOrder(order),
     description,
     serviceAmount: service,
@@ -280,16 +279,16 @@ export async function nfseOrderState(orderId: string): Promise<NfseServerState> 
 }
 
 export async function nfseSaveDraft(
-  orderId: string, draft: NfseDraftInput, confirmNoRetention = false,
+  orderId: string, draft: NfseDraftInput,
 ): Promise<NfseInvoice> {
-  const data = await nfseCall({ action: 'draft', orderId, draft, confirmNoRetention });
+  const data = await nfseCall({ action: 'draft', orderId, draft });
   return data.invoice as NfseInvoice;
 }
 
 export async function nfseEmit(
-  orderId: string, draft: NfseDraftInput, confirmNoRetention = false,
+  orderId: string, draft: NfseDraftInput,
 ): Promise<NfseInvoice> {
-  const data = await nfseCall({ action: 'emit', orderId, draft, confirmNoRetention });
+  const data = await nfseCall({ action: 'emit', orderId, draft });
   return data.invoice as NfseInvoice;
 }
 
