@@ -5,6 +5,8 @@ import { alertPopup, confirmPopup } from '../popupQueue';
 import NfsePanel from './NfsePanel';
 import {
   nfseCompetence,
+  nfseDiscardDraft,
+  nfseDraftDiscarded,
   nfseDraftError,
   nfseDraftFromOrder,
   nfseDuplicateSuspects,
@@ -77,7 +79,8 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
   useEffect(() => {
     if (!state || !cfg.enabled) return;
     const elegiveis = db.orders
-      .filter((o) => nfseEligibleAuto(o) && !nfseInvoiceFor(invoices, o.id, cfg.environment))
+      .filter((o) => nfseEligibleAuto(o) && !nfseInvoiceFor(invoices, o.id, cfg.environment)
+        && !nfseDraftDiscarded(invoices, o.id, cfg.environment))
       .slice(0, 20);
     if (!elegiveis.length) return;
     let cancelled = false;
@@ -176,7 +179,10 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
 
   async function atualizarAposTentativa(invoice: NfseInvoice) {
     await reload();
-    if (invoice.status === 'rejeitada') {
+    if (invoice.status === 'descartado') {
+      setOpenOrderId(null);
+      setFilter('pendentes');
+    } else if (invoice.status === 'rejeitada') {
       setFilter('rejeitadas');
       setOpenOrderId(invoice.orderId);
     } else if (invoice.status === 'rascunho' || invoice.status === 'enviando') {
@@ -213,6 +219,27 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
       setOpenOrderId(orderId);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não consegui gerar o rascunho.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function descartarRascunho(invoice: NfseInvoice) {
+    const order = orderById.get(invoice.orderId);
+    const ok = await confirmPopup(
+      `Descartar o rascunho da OS #${order?.number ?? '—'}? Ele sai de "Aguardando confirmação" e a OS volta para "OS sem nota". Nada foi emitido, então não tem efeito fiscal. Se precisar depois, é só gerar o rascunho de novo em "OS sem nota".`,
+      'Descartar rascunho',
+    );
+    if (!ok) return;
+    setBusy(`discard-${invoice.id}`);
+    setError('');
+    try {
+      await nfseDiscardDraft(invoice.id);
+      if (openOrderId === invoice.orderId) setOpenOrderId(null);
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não consegui descartar o rascunho.');
+      await reload().catch(() => undefined);
     } finally {
       setBusy('');
     }
@@ -473,6 +500,12 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
               <button className="btn secondary" onClick={() => setOpenOrderId(openOrderId === i.orderId ? null : i.orderId)}>
                 {openOrderId === i.orderId ? 'Fechar' : i.status === 'rascunho' || i.status === 'rejeitada' ? 'Conferir e emitir' : 'Abrir nota'}
               </button>
+              {i.status === 'rascunho' && (
+                <button className="btn secondary" disabled={busy === `discard-${i.id}`}
+                  onClick={() => void descartarRascunho(i)}>
+                  {busy === `discard-${i.id}` ? 'Descartando…' : 'Descartar rascunho'}
+                </button>
+              )}
               {openOrderId === i.orderId && ['rascunho', 'enviando', 'rejeitada'].includes(i.status) && (() => {
                 const nav = nfseQueueNav(filaOrderIds, i.orderId);
                 return (
