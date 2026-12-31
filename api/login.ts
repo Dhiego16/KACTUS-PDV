@@ -27,9 +27,13 @@ import {
   asAuthLookup,
   getSupabaseDeps,
   newRefreshToken,
+  newTrustedToken,
   readRefreshCookie,
+  readTrustedCookie,
   refreshExpiresAt,
   setRefreshCookie,
+  setTrustedCookie,
+  trustedExpiresAt,
   sha256Hex,
   signStaffJwt,
   SUPABASE_MISSING_ERROR,
@@ -128,9 +132,11 @@ export function createSupabaseLoginHandler(
         return;
       }
       // Dono com Face ID cadastrado: PIN adivinhado NÃO abre sozinho
-      // em aparelho novo. Aparelho conhecido (cookie de renovação
-      // válido dele) entra; aparelho novo pede PIN + Face ID (a tela
-      // chama /api/passkey na sequência, inclusive QR do iPhone no PC).
+      // em aparelho novo. Aparelho confiável (cookie pdv_trusted de
+      // 30 dias, emitido ao confirmar o Face ID — sobrevive a Sair e
+      // a trocar de usuário neste PC) entra direto e renova; sessão
+      // válida dele também conta. Aparelho novo pede PIN + Face ID
+      // (a tela chama /api/passkey na sequência, inclusive QR).
       if (user.role === 'admin') {
         const creds = (typeof deps.rest === 'function'
           ? await deps.rest(
@@ -138,11 +144,27 @@ export function createSupabaseLoginHandler(
           ).catch(() => [])
           : []) as unknown[];
         if (Array.isArray(creds) && creds.length > 0) {
-          const cookie = readRefreshCookie(req);
-          const owner = cookie
-            ? await deps.rpc('auth_refresh_token_owner', { p_token_hash: sha256Hex(cookie) }).catch(() => null)
-            : null;
-          const knownDevice = owner === user.id;
+          let knownDevice = false;
+          const trusted = readTrustedCookie(req);
+          if (trusted) {
+            const rotated = newTrustedToken();
+            const owner = await deps.rpc('auth_rotate_trusted_device', {
+              p_old_token_hash: sha256Hex(trusted),
+              p_new_token_hash: rotated.hash,
+              p_expires_at: trustedExpiresAt(),
+            }).catch(() => null);
+            if (owner === user.id) {
+              knownDevice = true;
+              setTrustedCookie(res, rotated.token);
+            }
+          }
+          if (!knownDevice) {
+            const cookie = readRefreshCookie(req);
+            const owner = cookie
+              ? await deps.rpc('auth_refresh_token_owner', { p_token_hash: sha256Hex(cookie) }).catch(() => null)
+              : null;
+            knownDevice = owner === user.id;
+          }
           if (typeof deps.rest === 'function') await deps.rest('passkey_login_attempts', {
             method: 'POST',
             body: { user_id: user.id, kind: knownDevice ? 'pin_aparelho_conhecido' : 'pin_ok_aguardando_faceid', ip: clientIp(req) },
