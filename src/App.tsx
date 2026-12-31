@@ -13,6 +13,7 @@ import {
 import type { CloudHandle, CloudStatus } from './cloud';
 import { gateCloudStatus, initialCloudStatusGate, type CloudStatusGate } from './cloudStatus';
 import { LOGO_DATA_URI } from './logo';
+import { qrSvg } from './qr';
 const Orders = lazy(() => import('./components/Orders'));
 const Pos = lazy(() => import('./components/Pos'));
 const Stock = lazy(() => import('./components/Stock'));
@@ -108,6 +109,13 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState('');
+  // Aprovação por QR: PIN certo no PC/programa instalado, Face ID no iPhone.
+  const [approvalQr, setApprovalQr] = useState<{ pendingToken: string; approvalId: string; qrUrl: string } | null>(null);
+  const [approveParam] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get('aprovar'); } catch { return null; }
+  });
+  const [approveState, setApproveState] = useState<'idle' | 'working' | 'done'>('idle');
+  const [approveError, setApproveError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
   // Cliente pré-selecionado para a próxima OS (botão "Nova OS" em Clientes)
   const [newOrderCustomerId, setNewOrderCustomerId] = useState<string | null>(null);
@@ -752,6 +760,55 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offlineEntry]);
 
+  // PC aguardando o iPhone aprovar pelo QR (poll de 2s, QR de 3 min).
+  useEffect(() => {
+    if (!approvalQr) return;
+    let vivo = true;
+    const timer = setInterval(async () => {
+      try {
+        const { pollApproval } = await import('./passkey');
+        const pk = await pollApproval(approvalQr.pendingToken, approvalQr.approvalId);
+        if (!vivo || !pk) return;
+        clearInterval(timer);
+        const { loginWithCustomToken } = await import('./cloud');
+        await loginWithCustomToken(pk.token);
+        if (!vivo) return;
+        setApprovalQr(null); setUsername(''); setPin(''); setLoginError('');
+        enterApp(pk.user as User, pk.mustChangePin === true);
+      } catch (err) {
+        if (!vivo) return;
+        clearInterval(timer);
+        setApprovalQr(null);
+        setLoginError(err instanceof Error ? err.message : 'Este QR expirou. Digite o PIN de novo.');
+      }
+    }, 2000);
+    return () => { vivo = false; clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [approvalQr]);
+
+  async function startApprovalQr(pendingToken: string) {
+    const { createApprovalQr } = await import('./passkey');
+    const qr = await createApprovalQr(pendingToken);
+    setApprovalQr({ pendingToken, approvalId: qr.approvalId, qrUrl: qr.qrUrl });
+    setLoginError('');
+  }
+
+  // iPhone abriu o QR (?aprovar=id.segredo): Face ID aprova o PC.
+  async function confirmApproval() {
+    if (!approveParam || approveState === 'working') return;
+    const dot = approveParam.indexOf('.');
+    if (dot < 1) { setApproveError('QR inválido. Gere um novo no computador.'); return; }
+    setApproveState('working'); setApproveError('');
+    try {
+      const { approveWithPasskey } = await import('./passkey');
+      await approveWithPasskey(approveParam.slice(0, dot), approveParam.slice(dot + 1));
+      setApproveState('done');
+    } catch (err) {
+      setApproveState('idle');
+      setApproveError(err instanceof Error ? err.message : 'Não foi possível aprovar.');
+    }
+  }
+
   // Login via servidor (POST /api/login): o PIN é verificado contra o
   // hash scrypt no servidor e o cliente entra com o JWT devolvido.
   // Sem fallback local: 503 mostra o erro honesto e NÃO entra.
@@ -778,13 +835,29 @@ export default function App() {
       // abre sozinho — confirma na chave cadastrada (Face ID aqui ou
       // QR do iPhone no PC) e só então entra.
       if (res.ok && data.requiresPasskey) {
+        const pendingToken = (data as { pendingToken?: string }).pendingToken || '';
         try {
-          const { loginWithPasskey } = await import('./passkey');
-          const pk = await loginWithPasskey();
-          const { loginWithCustomToken } = await import('./cloud');
-          await loginWithCustomToken(pk.token);
-          setUsername(''); setPin('');
-          enterApp(pk.user as User, pk.mustChangePin === true);
+          const { isInstalledShell, loginWithPasskey } = await import('./passkey');
+          // Programa instalado: a janela do Windows não alcança a
+          // chave do iPhone ("Algo deu errado") — vai direto pro QR.
+          if (isInstalledShell() && pendingToken) {
+            await startApprovalQr(pendingToken);
+            return;
+          }
+          try {
+            const pk = await loginWithPasskey();
+            const { loginWithCustomToken } = await import('./cloud');
+            await loginWithCustomToken(pk.token);
+            setUsername(''); setPin('');
+            enterApp(pk.user as User, pk.mustChangePin === true);
+          } catch (err) {
+            // Navegador também pode falhar (Bluetooth desligado etc.):
+            // cai para o QR próprio em vez de travar o Dono fora.
+            if (pendingToken) {
+              await startApprovalQr(pendingToken);
+              setLoginError('Confirme pelo QR com o iPhone do Dono:');
+            } else throw err;
+          }
         } catch (err) {
           setLoginError(err instanceof Error ? err.message : 'PIN certo, mas falta confirmar com Face ID para abrir o Dono neste aparelho.');
         }
@@ -900,6 +973,31 @@ export default function App() {
     setShowLookup(false);
   }
 
+  if (approveParam) {
+    return (
+      <>
+        <PopupHost />
+        <div className="center-wrap">
+          <div className="login-card">
+            <img className="logo" src={LOGO_DATA_URI} alt="Kactu's Assistência Técnica" />
+            <h1>Confirmar entrada</h1>
+            {approveState === 'done' ? (
+              <p className="muted">Pronto, paizão: entrada aprovada. O computador abre sozinho e fica lembrado por 30 dias. Pode fechar esta página.</p>
+            ) : (
+              <>
+                <p className="muted">Alguém digitou o PIN do Dono no computador e pediu confirmação. Só aprove se foi você, agora.</p>
+                {approveError && <p className="error">{approveError}</p>}
+                <button className="btn block" onClick={() => void confirmApproval()} disabled={approveState === 'working'}>
+                  {approveState === 'working' ? 'Confirmando…' : 'Confirmar com Face ID'}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  }
+
   if (showLookup) {
     return (
       <>
@@ -978,6 +1076,14 @@ export default function App() {
             {loginError && <p className="error">{loginError}</p>}
             <button className="btn block" type="submit" disabled={loggingIn || restoring}>{restoring ? 'Verificando sessão…' : loggingIn ? 'Entrando…' : 'Entrar'}</button>
           </form>
+          {approvalQr && (
+            <div style={{ textAlign: 'center', marginTop: 16 }}>
+              <p className="muted">PIN certo. Aponte a câmera do iPhone do Dono para este QR e confirme com Face ID. Vale por 3 minutos; depois este aparelho fica lembrado por 30 dias.</p>
+              <div dangerouslySetInnerHTML={{ __html: qrSvg(approvalQr.qrUrl, 52) }} />
+              <p className="muted">Aguardando confirmação no iPhone…</p>
+              <button className="link-btn" onClick={() => setApprovalQr(null)}>Cancelar</button>
+            </div>
+          )}
           <button className="link-btn" onClick={() => setShowLookup(true)}>Consultar o status do meu aparelho</button>
         </div>
         </div>
