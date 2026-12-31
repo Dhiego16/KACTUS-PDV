@@ -727,6 +727,57 @@ export function nfseTotals(invoices: NfseInvoice[], period: string): NfseTotals 
   };
 }
 
+/**
+ * Auditoria de possíveis duplicadas (31/12/2026): cruza as notas
+ * autorizadas do ambiente por OS, DPS, chave, número e
+ * cliente+valor+competência. Só aponta suspeita com o motivo —
+ * nunca cancela nem apaga nota autorizada; cancelar duplicada real
+ * é decisão expressa do Dono. Cancelada/rejeitada não entra: são
+ * histórico, não documento vivo.
+ */
+export function nfseDuplicateSuspects(invoices: NfseInvoice[]): Map<string, string[]> {
+  const auth = invoices.filter((i) => i.status === 'autorizada');
+  const reasons = new Map<string, string[]>();
+  const mark = (group: NfseInvoice[], reason: string) => {
+    if (group.length < 2) return;
+    for (const invoice of group) {
+      const list = reasons.get(invoice.id) || [];
+      if (!list.includes(reason)) list.push(reason);
+      reasons.set(invoice.id, list);
+    }
+  };
+  const groupBy = (key: (i: NfseInvoice) => string, reason: string, distinctOrders = false) => {
+    const groups = new Map<string, NfseInvoice[]>();
+    for (const invoice of auth) {
+      const k = key(invoice);
+      if (!k) continue;
+      groups.set(k, [...(groups.get(k) || []), invoice]);
+    }
+    for (const group of groups.values()) {
+      if (distinctOrders && new Set(group.map((i) => i.orderId)).size < 2) continue;
+      mark(group, reason);
+    }
+  };
+  const total = (i: NfseInvoice) => Math.max(0, i.serviceAmount - i.discount).toFixed(2);
+  const competence = (i: NfseInvoice) => (i.competenceDate || i.authorizedAt || i.createdAt || '').slice(0, 10);
+  groupBy((i) => `${i.environment}|${i.orderId}`, 'duas notas autorizadas na mesma OS');
+  groupBy((i) => (i.dpsNumber ? `${i.environment}|${i.dpsSeries}|${i.dpsNumber}` : ''),
+    'mesmo número de DPS');
+  groupBy((i) => i.accessKey, 'mesma chave de acesso');
+  groupBy((i) => (i.nfseNumber ? `${i.environment}|${i.nfseNumber}` : ''),
+    'mesmo número de NFS-e');
+  groupBy((i) => {
+    const doc = (i.takerDoc || '').replace(/\D/g, '');
+    return doc ? `${i.environment}|${doc}|${total(i)}|${competence(i)}` : '';
+  }, 'mesmo cliente, valor e data do serviço em OS diferentes — conferir se é serviço repetido ou duplicada', true);
+  groupBy((i) => {
+    if ((i.takerDoc || '').replace(/\D/g, '')) return '';
+    const name = (i.takerName || '').trim().toLowerCase();
+    return name ? `${i.environment}|${name}|${total(i)}|${competence(i)}|${(i.description || '').trim().toLowerCase()}` : '';
+  }, 'mesmo cliente sem documento, valor, data e descrição em OS diferentes — conferir se é duplicada', true);
+  return reasons;
+}
+
 export function nfseMonthCsv(invoices: NfseInvoice[], orders: ServiceOrder[], month: string): string {
   const byId = new Map(orders.map((o) => [o.id, o]));
   const head = 'OS;Cliente;CPF/CNPJ;Ambiente;Status;Numero NFS-e;Chave;Competencia;Servico;Desconto;Total;Pecas fora';

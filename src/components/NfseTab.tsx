@@ -7,6 +7,7 @@ import {
   nfseCompetence,
   nfseDraftError,
   nfseDraftFromOrder,
+  nfseDuplicateSuspects,
   nfseEmit,
   nfseEligibleAuto,
   nfseEligibleManual,
@@ -26,7 +27,7 @@ import {
   type NfseServerState,
 } from '../nfse';
 
-type Filter = 'pendentes' | 'autorizadas' | 'rejeitadas' | 'canceladas' | 'sem-nota' | 'todas';
+type Filter = 'pendentes' | 'autorizadas' | 'rejeitadas' | 'canceladas' | 'duplicadas' | 'sem-nota' | 'todas';
 
 /**
  * Aba Notas fiscais (31/12/2026): operação diária da NFS-e.
@@ -97,6 +98,8 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
   const envInvoices = nfseOperationalInvoices(invoices).filter((i) => i.environment === env);
   const pendentes = envInvoices.filter((i) => ['rascunho', 'enviando'].includes(i.status));
   const rejeitadas = envInvoices.filter((i) => i.status === 'rejeitada');
+  const autorizadas = envInvoices.filter((i) => i.status === 'autorizada');
+  const duplicadas = nfseDuplicateSuspects(envInvoices);
   const autorizadasMes = envInvoices.filter(
     (i) => i.status === 'autorizada' && nfseCompetence(i) === month,
   );
@@ -124,6 +127,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
     if (filter === 'autorizadas') return i.status === 'autorizada';
     if (filter === 'rejeitadas') return i.status === 'rejeitada';
     if (filter === 'canceladas') return i.status === 'cancelada';
+    if (filter === 'duplicadas') return duplicadas.has(i.id);
     return filter === 'todas';
   }).filter(matchInvoice);
   const visibleSemNota = semNota.filter((o) => !q
@@ -383,6 +387,13 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
             </div>
           </div>
         </div>
+        <div className="empty">
+          <strong>Conferência de duplicadas:</strong> {autorizadas.length} nota(s) autorizada(s) cruzada(s) por OS, DPS, chave, número e cliente+valor+data do serviço
+          {duplicadas.size === 0
+            ? ' — nenhuma possível duplicada encontrada.'
+            : ` — ${duplicadas.size} nota(s) para conferir no filtro “Possível duplicada”. Nada é cancelado automaticamente; duplicada real só cancela com sua confirmação.`}
+          {' '}Cancelamento feito só no portal entra pelo botão “Conferir cancelamentos no sistema nacional”.
+        </div>
         <div className="grid-3">
           <div className="field"><label>Ambiente</label>
             <select value={env} onChange={(e) => setEnv(e.target.value as 'producao' | 'homologacao')}>
@@ -403,6 +414,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
             ['autorizadas', 'Autorizadas'],
             ['rejeitadas', `Rejeitadas (${rejeitadas.length})`],
             ['canceladas', 'Canceladas'],
+            ['duplicadas', `Possível duplicada (${duplicadas.size})`],
             ['sem-nota', `OS sem nota (${semNota.length})`],
             ['todas', 'Todas'],
           ] as [Filter, string][]).map(([id, label]) => (
@@ -455,6 +467,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
               <br />{i.description}
               {i.rejection && i.status !== 'autorizada' && <><br />{i.rejection}</>}
               {i.status === 'cancelada' && i.cancelReason && <><br />Cancelamento: {i.cancelReason}</>}
+              {duplicadas.has(i.id) && <><br /><strong>Possível duplicada:</strong> {duplicadas.get(i.id)?.join('; ')}. Confira antes de cancelar qualquer uma.</>}
             </p>
             <div className="actions">
               <button className="btn secondary" onClick={() => setOpenOrderId(openOrderId === i.orderId ? null : i.orderId)}>

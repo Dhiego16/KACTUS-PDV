@@ -811,4 +811,29 @@ await t('totais hoje/mês: lançadas, autorizadas, canceladas e valor sem cancel
   });
 });
 
+
+await t('auditoria duplicadas: OS, cliente+valor+data e histórico fora', () => {
+  const mk = (id, orderId, extra = {}) => ({
+    id, orderId, environment: 'producao', status: 'autorizada',
+    takerName: 'Cliente', takerDoc: '12345678901', description: 'Troca de tela',
+    serviceAmount: 240, discount: 0, competenceDate: '2026-12-10',
+    dpsSeries: 900, dpsNumber: Number(id.replace(/\D/g, '')) || 1,
+    accessKey: `chave-${id}`, nfseNumber: id.replace(/\D/g, ''),
+    authorizedAt: '2026-12-31T18:00:00.000Z', createdAt: '2026-12-31T18:00:00.000Z',
+    ...extra,
+  });
+  const rows = [
+    mk('n1', 'os1'), mk('n2', 'os1', { takerDoc: '98765432100', serviceAmount: 300 }),
+    mk('n3', 'os2'), mk('n4', 'os3', { status: 'cancelada' }),
+    mk('n5', 'os4', { status: 'rejeitada' }),
+    mk('n6', 'os5', { takerDoc: '11122233344', serviceAmount: 180, competenceDate: '2026-12-11' }),
+  ];
+  const suspects = front.nfseDuplicateSuspects(rows);
+  assert.ok(suspects.get('n1').some((r) => r.includes('mesma OS')));
+  assert.ok(suspects.get('n3').some((r) => r.includes('mesmo cliente')));
+  assert.equal(suspects.has('n4'), false);
+  assert.equal(suspects.has('n5'), false);
+  assert.equal(suspects.has('n6'), false);
+});
+
 console.log(`nfse: ${n} testes ok`);
