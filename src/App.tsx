@@ -34,6 +34,7 @@ import {
   gatewayStatus, loadWhatsappConfig,
 } from './whatsappLocal';
 import { senderGate } from './whatsappSender';
+import { normalizeWhatsappOfficialConfig } from './whatsappOfficial';
 import { mergeShofSync, parseShofPacote } from './shoficina';
 import { shofSyncAck, shofSyncPacote, shofSyncStatus } from './shoficinaSync';
 import { mergeUnitvAutoImport } from './subscriptions';
@@ -315,8 +316,10 @@ export default function App() {
         // status/ciclo continuar valendo. Em fechamento da loja
         // (feriado/recesso) nenhum aviso automático sai: fica
         // segurado na fila e sai na reabertura, sem perder.
+        const officialCfg = normalizeWhatsappOfficialConfig(dbRef.current.settings.whatsappOfficial);
         const pendentes = isStoreClosed() ? [] : dbRef.current.notifications.filter(
           (n) => deveEnviarAutomatico(n) &&
+            (!(officialCfg.enabled && officialCfg.mode === 'oficial') || (officialCfg.fallbackLocal && Boolean(n.officialError))) &&
             (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)) &&
             (!isShofNotice(n) || shofNoticeSendable(n, dbRef.current)) &&
             (!n.reminderType || (n.reminderType === 'os-parada'
@@ -372,6 +375,35 @@ export default function App() {
     return () => { vivo = false; clearInterval(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, db.notifications]);
+
+  // WhatsApp oficial Meta: desligado por padrão. Só chama o servidor
+  // quando o Dono ativar modo oficial; servidor reivindica cada aviso
+  // e a reserva local só entra se a Meta falhar (filtro acima).
+  const officialSendingRef = useRef(false);
+  useEffect(() => {
+    if (!user || user.role === 'tecnico') return;
+    let vivo = true;
+    async function tentarOficial() {
+      const cfg = normalizeWhatsappOfficialConfig(dbRef.current.settings.whatsappOfficial);
+      if (!cfg.enabled || cfg.mode !== 'oficial' || officialSendingRef.current) return;
+      if (!dbRef.current.notifications.some((n) => n.status === 'pendente' && n.phone)) return;
+      officialSendingRef.current = true;
+      try {
+        const idToken = await getIdToken();
+        if (!idToken || !vivo) return;
+        await fetch('/api/whatsapp-official', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ action: 'sendPending' }),
+        });
+      } catch { /* reserva/manual continua valendo */ }
+      finally { officialSendingRef.current = false; }
+    }
+    void tentarOficial();
+    const timer = setInterval(() => void tentarOficial(), 20000);
+    return () => { vivo = false; clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, db.notifications, db.settings]);
 
   // Sincronização automática SHOficina → PDV (30/12/2026): o mesmo
   // programinha local do PC da loja vigia os backups do sistema antigo.

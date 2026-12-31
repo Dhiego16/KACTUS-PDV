@@ -247,6 +247,11 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('sent_via', 'sentVia', strOrNull(doc.sentVia));
       put('sent_at', 'sentAt', isoOrNull(doc.sentAt));
       put('auto_error', 'autoError', strOrNull(doc.autoError));
+      put('official_message_id', 'officialMessageId', strOrNull(doc.officialMessageId));
+      put('official_status', 'officialStatus', strOrNull(doc.officialStatus));
+      put('official_delivered_at', 'officialDeliveredAt', isoOrNull(doc.officialDeliveredAt));
+      put('official_read_at', 'officialReadAt', isoOrNull(doc.officialReadAt));
+      put('official_error', 'officialError', strOrNull(doc.officialError));
       put('claim_by', 'claimBy', strOrNull(doc.claimBy));
       put('claim_name', 'claimNome', strOrNull(doc.claimNome));
       put('claim_at', 'claimAt', isoOrNull(doc.claimAt));
@@ -422,6 +427,11 @@ export function rowToDoc(collection: string, row: Row): Doc {
         ...(row.sent_via ? { sentVia: str(row.sent_via) } : {}),
         ...(row.sent_at ? { sentAt: iso(row.sent_at) } : {}),
         ...(row.auto_error ? { autoError: str(row.auto_error) } : {}),
+        ...(row.official_message_id ? { officialMessageId: str(row.official_message_id) } : {}),
+        ...(row.official_status ? { officialStatus: str(row.official_status) } : {}),
+        ...(row.official_delivered_at ? { officialDeliveredAt: iso(row.official_delivered_at) } : {}),
+        ...(row.official_read_at ? { officialReadAt: iso(row.official_read_at) } : {}),
+        ...(row.official_error ? { officialError: str(row.official_error) } : {}),
         ...(row.claim_by ? { claimBy: str(row.claim_by) } : {}),
         ...(row.claim_name ? { claimNome: str(row.claim_name) } : {}),
         ...(row.claim_at ? { claimAt: iso(row.claim_at) } : {}),
@@ -507,6 +517,7 @@ export function settingsToRow(doc: Doc): Row {
     shopping_list: doc.shoppingList && typeof doc.shoppingList === 'object' ? doc.shoppingList : null,
     margin_target_percent: typeof doc.marginTargetPercent === 'number' ? doc.marginTargetPercent : 30,
     fiscal_config: doc.fiscal && typeof doc.fiscal === 'object' ? doc.fiscal : null,
+    whatsapp_official_config: doc.whatsappOfficial && typeof doc.whatsappOfficial === 'object' ? doc.whatsappOfficial : null,
   };
 }
 export function rowToSettings(row: Row): Doc {
@@ -525,6 +536,7 @@ export function rowToSettings(row: Row): Doc {
     ...(row.shopping_list && typeof row.shopping_list === 'object' ? { shoppingList: row.shopping_list } : {}),
     marginTargetPercent: row.margin_target_percent == null ? 30 : num(row.margin_target_percent),
     ...(row.fiscal_config && typeof row.fiscal_config === 'object' ? { fiscal: row.fiscal_config } : {}),
+    ...(row.whatsapp_official_config && typeof row.whatsapp_official_config === 'object' ? { whatsappOfficial: row.whatsapp_official_config } : {}),
   };
 }
 export function rowToCounters(row: Row): Doc {

@@ -18,6 +18,8 @@ import {
 import { unitvStatus, type UnitvStatus } from '../unitvSync';
 import { normalizeFiscalConfig, type FiscalConfig } from '../fiscalConfig';
 import NfseCertificate from './NfseCertificate';
+import WhatsappOfficial from './WhatsappOfficial';
+import { normalizeWhatsappOfficialConfig } from '../whatsappOfficial';
 import {
   listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, verificarAtualizacaoPrograma, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
   type InstalledPrinter, type PrinterKind,
@@ -580,7 +582,7 @@ export default function Notifications({
             <div key={n.id} style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <strong>{n.kind === 'unitv' ? (n.title || 'UniTV') : `OS #${n.orderNumber}`} — {n.phone || 'cliente sem telefone (aviso interno)'}</strong>
-                <span className={n.status === 'pendente' ? 'pill amber' : n.status === 'enviado' ? 'pill green' : 'pill gray'}>{n.status}{n.sentVia === 'automatico' ? ' · automático' : ''}</span>
+                <span className={n.status === 'pendente' ? 'pill amber' : n.status === 'enviado' ? 'pill green' : 'pill gray'}>{n.status}{n.sentVia === 'automatico' ? ' · automático' : n.sentVia === 'oficial' ? ` · oficial${n.officialStatus ? `/${n.officialStatus}` : ''}` : ''}</span>
               </div>
               <p className="small" style={{ margin: '8px 0' }}>{fmtDateTime(n.createdAt)}{n.createdBy?.id === 'shoficina' ? ' · via sincronização do SHOficina' : ''}{n.autoError && n.status === 'pendente' ? ` — ${n.autoError}` : ''}</p>
               {editingId === n.id ? (
@@ -637,6 +639,16 @@ export default function Notifications({
           <button className="btn" onClick={saveSettings} disabled={!isAdmin}>Salvar dados da loja</button>
           {!isAdmin && <p className="muted small">Somente o dono (admin) pode alterar os dados da loja.</p>}
         </div>
+      )}
+
+
+      {tab === 'loja' && isAdmin && (
+        <WhatsappOfficial
+          config={normalizeWhatsappOfficialConfig(db.settings.whatsappOfficial)}
+          osThisMonth={db.orders.filter((o) => o.createdAt?.slice(0, 7) === todayISO().slice(0, 7)).length}
+          subscriptions={db.subscriptions.length}
+          save={(cfg) => update((d) => { d.settings.whatsappOfficial = cfg; })}
+        />
       )}
 
 

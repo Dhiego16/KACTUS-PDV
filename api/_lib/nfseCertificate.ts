@@ -7,8 +7,8 @@
 // A chave de criptografia vive só na variável sensível do servidor
 // NFSE_CERT_ENCRYPTION_KEY — fora do banco, do repo e da tela.
 // Nada aqui devolve arquivo, senha ou chave para o cliente/log.
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import forge from 'node-forge';
+import { decryptSecret } from './secretCrypto.js';
 import type { CertificateMaterial } from './nfse.js';
 
 export const CERT_KEY_ENV = 'NFSE_CERT_ENCRYPTION_KEY';
@@ -37,66 +37,7 @@ export type CertValidation =
   | { ok: true; info: CertificateInfo; material: CertificateMaterial }
   | { ok: false; error: string };
 
-function encryptionKey(env: Record<string, string | undefined>): Buffer | null {
-  const raw = (env[CERT_KEY_ENV] || '').trim();
-  if (!raw) return null;
-  const candidates = [
-    () => Buffer.from(raw, 'base64'),
-    () => Buffer.from(raw, 'hex'),
-  ];
-  for (const make of candidates) {
-    try {
-      const key = make();
-      if (key.length === 32) return key;
-    } catch { /* tenta o próximo formato */ }
-  }
-  return null;
-}
-
-export function certificateEncryptionReady(
-  env: Record<string, string | undefined> = process.env,
-): boolean {
-  return encryptionKey(env) !== null;
-}
-
-/** AES-256-GCM: "v1.<iv>.<tag>.<ciphertext>" em base64url. */
-export function encryptSecret(
-  env: Record<string, string | undefined>,
-  aad: string,
-  plain: Buffer,
-): string | null {
-  const key = encryptionKey(env);
-  if (!key) return null;
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  cipher.setAAD(Buffer.from(aad, 'utf8'));
-  const data = Buffer.concat([cipher.update(plain), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return ['v1', iv.toString('base64url'), tag.toString('base64url'), data.toString('base64url')].join('.');
-}
-
-export function decryptSecret(
-  env: Record<string, string | undefined>,
-  aad: string,
-  stored: string,
-): Buffer | null {
-  const key = encryptionKey(env);
-  if (!key || !stored) return null;
-  try {
-    const [version, ivB64, tagB64, dataB64] = stored.split('.');
-    if (version !== 'v1' || !ivB64 || !tagB64 || !dataB64) return null;
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'));
-    decipher.setAAD(Buffer.from(aad, 'utf8'));
-    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
-    return Buffer.concat([
-      decipher.update(Buffer.from(dataB64, 'base64url')),
-      decipher.final(),
-    ]);
-  } catch {
-    return null;
-  }
-}
-
+export { secretEncryptionReady as certificateEncryptionReady, encryptSecret, decryptSecret } from './secretCrypto.js';
 export const CERT_PFX_AAD = 'kactus-pdv:nfse-cert:pfx:v1';
 export const CERT_PASSWORD_AAD = 'kactus-pdv:nfse-cert:password:v1';
 

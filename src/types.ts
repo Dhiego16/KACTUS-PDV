@@ -235,7 +235,12 @@ export interface Notification {
   /** Quem criou o aviso (id/nome do usuário logado). Ausente nos avisos antigos. */
   createdBy?: { id: string; name: string };
   /** Como o aviso saiu: pelo gateway do PC da loja ou na mão. */
-  sentVia?: 'automatico' | 'manual';
+  sentVia?: 'automatico' | 'manual' | 'oficial';
+  officialMessageId?: string;
+  officialStatus?: 'aceito'|'enviado'|'entregue'|'lido'|'falhou';
+  officialDeliveredAt?: string;
+  officialReadAt?: string;
+  officialError?: string;
   sentAt?: string;
   /** Último erro do envio automático (o aviso segue pendente). */
   autoError?: string;
@@ -284,6 +289,8 @@ export interface Settings {
   /** Configuração da NFS-e nacional (31/12/2026), sem segredo:
    * certificado/senha nunca moram aqui. Ver src/nfse.ts. */
   fiscal?: import('./fiscalConfig').FiscalConfig;
+  /** WhatsApp oficial Meta, sem segredo e desligado por padrão. */
+  whatsappOfficial?: import('./whatsappOfficial').WhatsappOfficialConfig;
   templates: Record<string, string>;
 }
 

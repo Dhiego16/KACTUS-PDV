@@ -2,6 +2,7 @@ import type { DB, DeviceSale, OrderStatus, Product, Receivable, Settings, User }
 import { normalizePhotos } from './photo';
 import { normalizeSavedShoppingList } from './shopping';
 import { normalizeFiscalConfig } from './fiscalConfig';
+import { normalizeWhatsappOfficialConfig } from './whatsappOfficial';
 import { scheduleLocalSnapshotSave, snapshotRecordCount } from './localSnapshot';
 
 const KEY = 'kactus-pdv-db-v1';
@@ -173,6 +174,7 @@ export function normalizeDB(parsed: unknown): DB {
   merged.settings = { ...base.settings, ...(p.settings || {}) };
   merged.settings.shoppingList = normalizeSavedShoppingList((p.settings || {}).shoppingList);
   merged.settings.fiscal = normalizeFiscalConfig((p.settings || {}).fiscal);
+  merged.settings.whatsappOfficial = normalizeWhatsappOfficialConfig((p.settings || {}).whatsappOfficial);
   merged.settings.marginTargetPercent = typeof merged.settings.marginTargetPercent === 'number'
     ? Math.min(95, Math.max(0, merged.settings.marginTargetPercent)) : 30;
   merged.settings.templates = { ...base.settings.templates, ...((p.settings || {}).templates || {}) };
