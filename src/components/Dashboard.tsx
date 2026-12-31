@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { DB, ServiceOrder, User } from '../types';
-import { brl, dayISO, dayReportCsv, daysSince, fmtDateTime, monthProfit, orderCommission, saleOrderNumbers, todayISO, topDefects, topProductsByMargin, uid } from '../store';
+import { brl, dayISO, dayReportCsv, daysSince, fmtDateTime, monthProfit, orderCommission, orderTotal, saleOrderNumbers, todayISO, topDefects, topProductsByMargin, uid } from '../store';
+import { importedPaidMethod, importedPaidOrders, importedPaidTotal } from '../importedPaid';
 import { PrintDoc, PrintPreview } from './PrintDoc';
 import { SALE_PRINT_FORMATS, type PrintFormat } from '../printFormat';
 import FinancialReport from './FinancialReport';
@@ -34,8 +35,15 @@ export default function Dashboard({
   const salesMonth = db.sales.filter((s) => dayISO(s.createdAt).slice(0, 7) === month);
   const expensesToday = db.expenses.filter((e) => dayISO(e.createdAt) === today);
   const expensesMonth = db.expenses.filter((e) => dayISO(e.createdAt).slice(0, 7) === month);
-  const totalToday = salesToday.reduce((s, x) => s + x.total, 0);
-  const totalMonth = salesMonth.reduce((s, x) => s + x.total, 0);
+  // OS importada já paga no SHOficina entra no recebido do painel
+  // (31/12/2026): sem isso os cartões mostravam só a venda do caixa
+  // do PDV (R$ 0 hoje / R$ 370 no mês) e escondiam o que entrou
+  // pelas OS. Mesma regra do fechamento/relatório, sem duplicar
+  // OS cobrada por venda aqui; sem forma ainda = "Não informado".
+  const importedToday = importedPaidOrders(db, (day) => day === today);
+  const importedMonth = importedPaidOrders(db, (day) => day.slice(0, 7) === month);
+  const totalToday = salesToday.reduce((s, x) => s + x.total, 0) + importedPaidTotal(importedToday);
+  const totalMonth = salesMonth.reduce((s, x) => s + x.total, 0) + importedPaidTotal(importedMonth);
   // Saídas = despesa + sangria. Suprimento é entrada (não é saída).
   const outToday = expensesToday.filter((e) => e.kind !== 'suprimento').reduce((s, x) => s + x.amount, 0);
   const outMonth = expensesMonth.filter((e) => e.kind !== 'suprimento').reduce((s, x) => s + x.amount, 0);
@@ -76,8 +84,13 @@ export default function Dashboard({
   const byPayment = useMemo(() => {
     const map = new Map<string, number>();
     for (const s of salesMonth) map.set(s.paymentMethod, (map.get(s.paymentMethod) || 0) + s.total);
+    for (const o of importedMonth) {
+      const method = importedPaidMethod(o);
+      map.set(method, (map.get(method) || 0) + orderTotal(o));
+    }
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [salesMonth]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [salesMonth, db.orders, db.sales, month]);
 
   const last7 = useMemo(() => {
     const days: { label: string; total: number }[] = [];
@@ -85,11 +98,12 @@ export default function Dashboard({
       const d = new Date();
       d.setDate(d.getDate() - i);
       const iso = todayISO(d);
-      const total = db.sales.filter((s) => dayISO(s.createdAt) === iso).reduce((s, x) => s + x.total, 0);
+      const total = db.sales.filter((s) => dayISO(s.createdAt) === iso).reduce((s, x) => s + x.total, 0)
+        + importedPaidTotal(importedPaidOrders(db, (day) => day === iso));
       days.push({ label: d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }), total });
     }
     return days;
-  }, [db.sales]);
+  }, [db]);
   const maxDay = Math.max(1, ...last7.map((d) => d.total));
 
   function addExpense(e: React.FormEvent) {
@@ -100,7 +114,7 @@ export default function Dashboard({
   }
 
   function exportDayCsv() {
-    const csv = dayReportCsv(today, salesToday, expensesToday);
+    const csv = dayReportCsv(today, salesToday, expensesToday, importedToday.map((o) => ({ number: o.number, total: orderTotal(o), paymentMethod: importedPaidMethod(o) })));
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -130,10 +144,10 @@ export default function Dashboard({
         </div>
       )}
       <div className="cards">
-        <div className="card"><div className="label">Vendas hoje</div><div className="value">{brl(totalToday)}</div><div className="detail">{salesToday.length} venda(s) • saídas {brl(expToday)}</div></div>
-        <div className="card"><div className="label">Vendas no mês</div><div className="value">{brl(totalMonth)}</div><div className="detail">{salesMonth.length} venda(s) • saídas {brl(expMonth)}</div></div>
+        <div className="card"><div className="label">Recebido hoje (vendas + OS importadas pagas)</div><div className="value">{brl(totalToday)}</div><div className="detail">{salesToday.length} venda(s) • {importedToday.length} OS importada(s) paga(s) • saídas {brl(expToday)}</div></div>
+        <div className="card"><div className="label">Recebido no mês (vendas + OS importadas pagas)</div><div className="value">{brl(totalMonth)}</div><div className="detail">{salesMonth.length} venda(s) • {importedMonth.length} OS importada(s) paga(s) • saídas {brl(expMonth)}</div></div>
         <div className="card"><div className="label">OS em aberto</div><div className="value">{openOrders}</div><div className="detail">{readyOrders} pronta(s) para retirar</div></div>
-        <div className="card"><div className="label">Lucro do mês (vendas + suprimento − saídas)</div><div className="value">{brl(profitMonth)}</div><div className="detail">{db.customers.length} cliente(s) • {db.products.length} produto(s){supMonth > 0 ? ` • suprimento ${brl(supMonth)}` : ''}</div></div>
+        <div className="card"><div className="label">Resultado do mês (recebido + suprimento − saídas)</div><div className="value">{brl(profitMonth)}</div><div className="detail">{db.customers.length} cliente(s) • {db.products.length} produto(s){supMonth > 0 ? ` • suprimento ${brl(supMonth)}` : ''}</div></div>
       </div>
       <div className="toolbar" style={{ marginBottom: 16 }}>
         <span className="spacer" />
@@ -146,7 +160,7 @@ export default function Dashboard({
 
       <div className="grid-2">
         <div className="panel">
-          <h2>Vendas — últimos 7 dias</h2>
+          <h2>Recebido — últimos 7 dias</h2>
           {last7.map((d) => (
             <div key={d.label} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
               <span style={{ width: 52 }} className="small">{d.label}</span>
@@ -158,8 +172,8 @@ export default function Dashboard({
           ))}
         </div>
         <div className="panel">
-          <h2>Vendas por forma de pagamento (mês)</h2>
-          {byPayment.length === 0 && <p className="muted">Sem vendas no mês ainda.</p>}
+          <h2>Recebido por forma de pagamento (mês)</h2>
+          {byPayment.length === 0 && <p className="muted">Sem recebido no mês ainda.</p>}
           {byPayment.map(([method, total]) => (
             <div key={method} className="cart-line"><span>{method}</span><strong>{brl(total)}</strong></div>
           ))}
