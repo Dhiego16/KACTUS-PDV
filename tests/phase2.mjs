@@ -142,22 +142,22 @@ t('2c: marca/modelo/defeito falham antes do cliente novo', () => {
 
 t('2c: aparelho ok, cliente novo incompleto → erro do cliente', () => {
   assert.equal(
-    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '__new__', newName: '', newPhone: '' }),
+    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '__new__', newName: '', newPhone: '', hasChip: true }),
     'Informe nome e telefone do cliente.',
   );
   assert.equal(
-    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '__new__', newName: 'Maria', newPhone: '' }),
+    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '__new__', newName: 'Maria', newPhone: '', hasChip: false }),
     'Informe nome e telefone do cliente.',
   );
   assert.equal(
-    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '__new__', newName: 'Maria', newPhone: '62999999999' }),
+    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '__new__', newName: 'Maria', newPhone: '62999999999', hasChip: true }),
     null,
   );
 });
 
 t('2c: cliente existente ou nenhum selecionado', () => {
   assert.equal(
-    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: 'c1', newName: '', newPhone: '' }),
+    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: 'c1', newName: '', newPhone: '', hasChip: false }),
     null,
   );
   assert.equal(
@@ -165,7 +165,7 @@ t('2c: cliente existente ou nenhum selecionado', () => {
     'Informe marca, modelo e defeito do aparelho.',
   );
   assert.equal(
-    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '', newName: '', newPhone: '' }),
+    store.validateOrderForm({ brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '', newName: '', newPhone: '', hasChip: true }),
     'Selecione ou cadastre um cliente.',
   );
 });

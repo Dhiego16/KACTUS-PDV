@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LOGO_DATA_URI } from '../logo';
 import type { Customer, DeviceSale, Sale, ServiceOrder, Settings } from '../types';
-import { brl, fmtDate, fmtDateTimeFull, fmtExpectedDateFull, orderTotal, warrantyEndDate, warrantyTermLines, warrantyText } from '../store';
+import { brl, chipLabel, fmtDate, fmtDateTimeFull, fmtExpectedDateFull, orderTotal, warrantyEndDate, warrantyTermLines, warrantyText } from '../store';
 import {
   canAutoPrint, currentPrintHtml, designatedPrinter, loadPrintAuto,
   loadWhatsappConfig, printViaGateway, printerKindLabel, type PrinterKind,
@@ -76,6 +76,7 @@ export function PrintDoc({
             <div style={{ fontWeight: 700 }}>{(customer?.name || '').slice(0, 40)}</div>
             <div>{`${order.deviceBrand} ${order.deviceModel}`.trim().slice(0, 40)}</div>
             <div>Entrada: {fmtDate(order.createdAt)} • {order.status}</div>
+            <div style={{ fontWeight: 700 }}>Chip: {chipLabel(order.hasChip)}</div>
             <div className="small">Aponte a câmera: abre a OS pedindo login.</div>
           </div>
         ) : format === 'a4' && deviceSale ? (
@@ -112,6 +113,7 @@ export function PrintDoc({
                 <div>Cliente: {customer?.name || '—'}</div>
                 <div>Telefone: {customer?.phone || '—'}</div>
                 <div>Aparelho: {order.deviceBrand} {order.deviceModel}</div>
+                <div>Chip: {chipLabel(order.hasChip)}</div>
                 <div>Defeito: {order.defect}</div>
                 {order.diagnosis && <div>Diagnóstico: {order.diagnosis}</div>}
                 {order.serviceDone && <div>Serviço: {order.serviceDone}</div>}
@@ -275,6 +277,10 @@ function OsA4({
             <div className="os-field">
               <div className="os-label">Prioridade</div>
               <div className="os-value">{order.priority}</div>
+            </div>
+            <div className="os-field">
+              <div className="os-label">Chip</div>
+              <div className="os-value">{chipLabel(order.hasChip)}</div>
             </div>
           </div>
         </div>

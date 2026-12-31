@@ -71,6 +71,10 @@ export interface ServiceOrder {
   statusChangedAt?: string;
   /** OS original quando esta é retorno em garantia (30/12/2026). */
   warrantyOfOrderId?: string;
+  /** Celular deixado com chip (31/12/2026): seleção obrigatória na
+   * criação manual nova. null/ausente = não informado (OS antiga ou
+   * vinda do SHOficina) — nunca trava edição nem sincronização. */
+  hasChip?: boolean | null;
   /** Previsão de entrega: "YYYY-MM-DD" (só data, valores antigos) ou
    * "YYYY-MM-DDTHH:mm" (data + hora local, sem fuso — ver fmtExpectedDate,
    * quickExpectedDate e normalizeExpectedDate em store.ts). */

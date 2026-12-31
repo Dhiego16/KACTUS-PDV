@@ -183,6 +183,7 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('status', 'status', str(doc.status) || 'Recebido');
       put('status_changed_at', 'statusChangedAt', isoOrNull(doc.statusChangedAt));
       put('warranty_of_order_id', 'warrantyOfOrderId', strOrNull(doc.warrantyOfOrderId));
+      put('has_chip', 'hasChip', typeof doc.hasChip === 'boolean' ? doc.hasChip : null);
       put('expected_date', 'expectedDate', str(doc.expectedDate));
       put('labor_cost', 'laborCost', num(doc.laborCost));
       put('discount', 'discount', num(doc.discount));
@@ -363,6 +364,7 @@ export function rowToDoc(collection: string, row: Row): Doc {
         status: str(row.status) || 'Recebido',
         statusChangedAt: iso(row.status_changed_at),
         ...(row.warranty_of_order_id ? { warrantyOfOrderId: str(row.warranty_of_order_id) } : {}),
+        hasChip: typeof row.has_chip === 'boolean' ? row.has_chip : null,
         expectedDate: str(row.expected_date),
         laborCost: num(row.labor_cost), discount: num(row.discount),
         parts: Array.isArray(row.parts) ? row.parts : [],

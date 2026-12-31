@@ -144,7 +144,7 @@ t('cliente antigo sem CPF carrega com campo vazio; com CPF preserva', () => {
 });
 
 t('nova OS com cliente novo: CPF inválido barra, vazio e válido passam', () => {
-  const base = { brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '__new__', newName: 'Cliente', newPhone: '62999990000' };
+  const base = { brand: 'Samsung', model: 'A14', defect: 'Tela', customerId: '__new__', newName: 'Cliente', newPhone: '62999990000', hasChip: true };
   assert.ok(store.validateOrderForm({ ...base, newCpf: '123' }));
   eq(store.validateOrderForm({ ...base, newCpf: '' }), null);
   eq(store.validateOrderForm({ ...base, newCpf: '52998224725' }), null);

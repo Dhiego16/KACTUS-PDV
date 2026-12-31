@@ -198,6 +198,7 @@ export function normalizeDB(parsed: unknown): DB {
     ...o,
     technicianId: o.technicianId || '',
     statusChangedAt: typeof o.statusChangedAt === 'string' ? o.statusChangedAt : '',
+    hasChip: typeof o.hasChip === 'boolean' ? o.hasChip : null,
     ...(typeof o.warrantyOfOrderId === 'string' && o.warrantyOfOrderId ? { warrantyOfOrderId: o.warrantyOfOrderId } : {}),
     deliveredAt: (o as { deliveredAt?: string }).deliveredAt || '',
     // laborCost é legado (mão de obra separada, extinta em 25/12/2026):
@@ -911,6 +912,13 @@ export function saleOrderNumbers(
  * validação falhava. Ordem das checagens: aparelho → cliente novo →
  * cliente selecionado. Retorna a mensagem de erro ou null quando está ok.
  */
+/** Rótulo do chip da OS: antiga/SHOficina sem o dado = Não informado. */
+export function chipLabel(hasChip: boolean | null | undefined): string {
+  if (hasChip === true) return 'Com chip';
+  if (hasChip === false) return 'Sem chip';
+  return 'Não informado';
+}
+
 export function validateOrderForm(f: {
   brand: string;
   model: string;
@@ -919,9 +927,14 @@ export function validateOrderForm(f: {
   newName: string;
   newPhone: string;
   newCpf?: string;
+  /** Obrigatório na OS nova: true = com chip, false = sem chip. */
+  hasChip?: boolean | null;
 }): string | null {
   if (!f.brand.trim() || !f.model.trim() || !f.defect.trim()) {
     return 'Informe marca, modelo e defeito do aparelho.';
+  }
+  if (typeof f.hasChip !== 'boolean') {
+    return 'Marque se o celular foi deixado com chip ou sem chip.';
   }
   if (f.customerId === '__new__') {
     if (!f.newName.trim() || !f.newPhone.trim()) {

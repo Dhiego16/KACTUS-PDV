@@ -291,6 +291,7 @@ function buildShofOrder(
     deviceModel: rec.modelo || '',
     imei: /^\d{14,17}$/.test(rec.serie.replace(/\D/g, '')) ? rec.serie.replace(/\D/g, '') : '',
     devicePassword: '',
+    hasChip: null,
     defect: rec.defeito || '',
     diagnosis: rec.laudo || '',
     serviceDone: '',
@@ -1038,6 +1039,7 @@ export function mergeShofSync(
         paid: built.status === 'Entregue' && statusAntigo !== 'Entregue' ? true : existing.paid,
         statusChangedAt: built.status !== statusAntigo ? built.statusChangedAt : existing.statusChangedAt,
         warrantyOfOrderId: existing.warrantyOfOrderId,
+        hasChip: existing.hasChip ?? null,
       });
       mudou = pdvHash !== builtHash;
       if (mudou) {

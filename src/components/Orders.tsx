@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DB, OrderPhoto, OrderStatus, ServiceOrder, User } from '../types';
 import { ORDER_STATUSES } from '../types';
-import { brl, buildNotificationMessage, canEditDiagnosis, canSeeDevicePassword, deliveredUnpaidWarning, fmtDate, fmtDateTime, fmtExpectedDate, formatCpfCnpj, isDeliveredUnpaid, normalizeExpectedDate, orderTotal, quickExpectedDate, searchWarranty, toDatetimeLocalValue, todayISO, uid, validateOrderForm, warrantyText, whatsappLink } from '../store';
+import { brl, buildNotificationMessage, canEditDiagnosis, chipLabel, canSeeDevicePassword, deliveredUnpaidWarning, fmtDate, fmtDateTime, fmtExpectedDate, formatCpfCnpj, isDeliveredUnpaid, normalizeExpectedDate, orderTotal, quickExpectedDate, searchWarranty, toDatetimeLocalValue, todayISO, uid, validateOrderForm, warrantyText, whatsappLink } from '../store';
 import { reserveOrderNumber, DataEpochChangedError, fetchOrderPhotos } from '../cloud';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import { PrintDoc, PrintPreview } from './PrintDoc';
@@ -243,7 +243,7 @@ export default function Orders({
               <tr key={o.id} className="clickable" onClick={() => setSelected(o)}>
                 <td data-label="OS"><strong>#{o.number}</strong></td>
                 <td data-label="Cliente">{customerName(o.customerId)}</td>
-                <td data-label="Aparelho">{o.deviceBrand} {o.deviceModel}</td>
+                <td data-label="Aparelho">{o.deviceBrand} {o.deviceModel}<div className="muted small">Chip: {chipLabel(o.hasChip)}</div></td>
                 <td data-label="Defeito">{o.defect}</td>
                 <td data-label="Técnico">{techName(o.technicianId)}</td>
                 <td data-label="Status"><span className={statusPill(o.status)}>{o.status}</span>{isDeliveredUnpaid(o) && <span className="pill red" style={{ marginLeft: 6 }}>Não paga</span>}</td>
@@ -357,6 +357,9 @@ function OrderForm({
   const [imei, setImei] = useState('');
   const [devicePassword, setDevicePassword] = useState('');
   const [defect, setDefect] = useState('');
+  // Chip: obrigatório na OS nova, sem pré-marcar (31/12/2026).
+  const [hasChip, setHasChip] = useState<boolean | null>(null);
+  const [chipError, setChipError] = useState(false);
   const [priority, setPriority] = useState<'Baixa' | 'Normal' | 'Alta' | 'Urgente'>('Normal');
   const [expected, setExpected] = useState(todayISO());
   const [serviceName, setServiceName] = useState('');
@@ -384,9 +387,9 @@ function OrderForm({
     // validateOrderForm (store.ts).
     const err = validateOrderForm({
       brand, model, defect,
-      customerId, newName, newPhone, newCpf,
+      customerId, newName, newPhone, newCpf, hasChip,
     });
-    if (err) { setError(err); return; }
+    if (err) { setError(err); setChipError(typeof hasChip !== 'boolean'); return; }
     let cid = customerId;
     if (customerId === '__new__') {
       cid = uid();
@@ -416,6 +419,7 @@ function OrderForm({
       deviceModel: model.trim(),
       imei: imei.trim(),
       devicePassword,
+      hasChip,
       defect: defect.trim(),
       diagnosis: '',
       serviceDone: '',
@@ -523,6 +527,20 @@ function OrderForm({
             )}
           </div>
           <div className="field"><label>Defeito relatado</label><textarea rows={2} value={defect} onChange={(e) => setDefect(e.target.value)} placeholder="Ex.: tela trincada, não liga, bateria viciada…" /></div>
+          <div className={`field chip-field${chipError ? ' chip-field-error' : ''}`} role="radiogroup" aria-label="Celular deixado com chip ou sem chip (obrigatório)">
+            <label>O celular foi deixado com chip? <span className="chip-required">(obrigatório)</span></label>
+            <div className="chip-choices">
+              <label className={`chip-choice${hasChip === true ? ' selected' : ''}`}>
+                <input type="radio" name="has-chip" checked={hasChip === true} onChange={() => { setHasChip(true); setChipError(false); }} />
+                Com chip
+              </label>
+              <label className={`chip-choice${hasChip === false ? ' selected' : ''}`}>
+                <input type="radio" name="has-chip" checked={hasChip === false} onChange={() => { setHasChip(false); setChipError(false); }} />
+                Sem chip
+              </label>
+            </div>
+            {chipError && <p className="error" style={{ margin: '6px 0 0' }}>Marque se o celular foi deixado com chip ou sem chip para abrir a OS.</p>}
+          </div>
           <div className="grid-2">
             <div className="field">
               <label>Previsão de entrega</label>
@@ -582,6 +600,7 @@ function OrderDetail({
   const [notes, setNotes] = useState(order.internalNotes);
   const [technicianId, setTechnicianId] = useState(order.technicianId || '');
   const [warrantyOf, setWarrantyOf] = useState(order.warrantyOfOrderId || '');
+  const [hasChip, setHasChip] = useState<boolean | null>(typeof order.hasChip === 'boolean' ? order.hasChip : null);
   const [partId, setPartId] = useState('');
   const [customName, setCustomName] = useState('');
   const [customPrice, setCustomPrice] = useState(0);
@@ -607,6 +626,7 @@ function OrderDetail({
     if (discount === prev.discount && order.discount !== prev.discount) setDiscount(order.discount);
     if (notes === prev.internalNotes && order.internalNotes !== prev.internalNotes) setNotes(order.internalNotes);
     if (technicianId === (prev.technicianId || '') && order.technicianId !== prev.technicianId) setTechnicianId(order.technicianId || '');
+    if (hasChip === (typeof prev.hasChip === 'boolean' ? prev.hasChip : null) && order.hasChip !== prev.hasChip) setHasChip(typeof order.hasChip === 'boolean' ? order.hasChip : null);
     if (status === prev.status && order.status !== prev.status) setStatus(order.status);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order]);
@@ -629,7 +649,7 @@ function OrderDetail({
   }, [order.id]);
 
   const customer = db.customers.find((c) => c.id === order.customerId);
-  const live: ServiceOrder = { ...order, status, diagnosis, serviceDone, devicePassword, discount, internalNotes: notes, technicianId, warrantyOfOrderId: warrantyOf || undefined };
+  const live: ServiceOrder = { ...order, status, diagnosis, serviceDone, devicePassword, discount, internalNotes: notes, technicianId, warrantyOfOrderId: warrantyOf || undefined, hasChip };
 
   async function save() {
     // Fase 3 (3b): entregar sem pagamento tira a OS da lista "Cobrar OS"
@@ -646,7 +666,7 @@ function OrderDetail({
     const pwdToSave = canSeeDevicePassword(user.role) ? devicePassword : order.devicePassword;
     update((d) => {
       const o = d.orders.find((x) => x.id === order.id);
-      if (o) { o.diagnosis = diagToSave; o.devicePassword = pwdToSave; o.serviceDone = serviceDone; o.discount = discount; o.internalNotes = notes; o.technicianId = technicianId; o.warrantyOfOrderId = warrantyOf || undefined; }
+      if (o) { o.diagnosis = diagToSave; o.devicePassword = pwdToSave; o.serviceDone = serviceDone; o.discount = discount; o.internalNotes = notes; o.technicianId = technicianId; o.warrantyOfOrderId = warrantyOf || undefined; o.hasChip = hasChip; }
     });
     onChanged({ ...live, diagnosis: diagToSave, devicePassword: pwdToSave });
     // Se o status mudou, o aviso sai agora, com a OS já editada (valor final).
@@ -715,7 +735,7 @@ function OrderDetail({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
         <h2>OS #{order.number} — {customer?.name} • {order.deviceBrand} {order.deviceModel}</h2>
-        <p className="muted small">Aberta em {fmtDateTime(order.createdAt)} • Telefone: {customer?.phone || '—'} • IMEI: {order.imei || '—'} • Prioridade: {order.priority}</p>
+        <p className="muted small">Aberta em {fmtDateTime(order.createdAt)} • Telefone: {customer?.phone || '—'} • IMEI: {order.imei || '—'} • Prioridade: {order.priority} • Chip: <strong>{chipLabel(hasChip)}</strong></p>
         <div className="grid-3">
           <div className="field">
             <label>Status</label>
@@ -748,6 +768,14 @@ function OrderDetail({
               <button type="button" className="link-btn" onClick={() => setExpectedQuick(120)}>+2h</button>
               <span className="muted"> · hora 00:00 = o dia inteiro</span>
             </div>
+          </div>
+          <div className="field">
+            <label>Celular deixado com chip?</label>
+            <select value={hasChip === null ? '' : hasChip ? 'com' : 'sem'} onChange={(e) => setHasChip(e.target.value === '' ? null : e.target.value === 'com')}>
+              <option value="">Não informado</option>
+              <option value="com">Com chip</option>
+              <option value="sem">Sem chip</option>
+            </select>
           </div>
         </div>
         <div className="field"><label>Defeito relatado</label><textarea rows={2} value={order.defect} readOnly /></div>
