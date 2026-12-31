@@ -2,7 +2,7 @@
 // histórico vazio é preenchido, forma do PDV manda, importada paga
 // entra no fechamento/relatório do dia sem duplicar venda do PDV.
 import { buildSync } from 'esbuild';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -16,6 +16,7 @@ const bundle = (entry, name) => {
 const shof = await bundle('src/shoficina.ts', 'kactus-pag-shof-test.mjs');
 const dayClose = await bundle('src/dayClose.ts', 'kactus-pag-dayclose-test.mjs');
 const report = await bundle('src/report.ts', 'kactus-pag-report-test.mjs');
+const store = await bundle('src/store.ts', 'kactus-pag-store-test.mjs');
 
 let n = 0;
 const t = (name, fn) => { n += 1; fn(); console.log(`ok ${n} — ${name}`); };
@@ -95,7 +96,7 @@ const dbDia = () => ({
     { id: 'o2', number: 7002, legacyId: '7002', customerId: 'c1', status: 'Entregue', paid: true, paymentMethod: 'Pix + Cartão de crédito', laborCost: 0, discount: 0, parts: [{ productId: '', name: 'Bateria', price: 150, qty: 1 }], deliveredAt: '2026-12-31T15:00:00.000Z', statusChangedAt: '2026-12-31T15:00:00.000Z', createdAt: '2026-12-28T15:00:00.000Z' },
     // Cobrada por venda do PDV: já contou na venda, não duplica.
     { id: 'o3', number: 7003, legacyId: '7003', customerId: 'c1', status: 'Entregue', paid: true, paymentMethod: 'Pix', laborCost: 0, discount: 0, parts: [{ productId: '', name: 'Conector', price: 100, qty: 1 }], deliveredAt: '2026-12-31T15:00:00.000Z', statusChangedAt: '2026-12-31T15:00:00.000Z', createdAt: '2026-12-28T15:00:00.000Z' },
-    // Sem forma conhecida: fora do relatório.
+    // Sem forma conhecida ainda: paga entra como "Não informado".
     { id: 'o4', number: 7004, legacyId: '7004', customerId: 'c1', status: 'Entregue', paid: true, paymentMethod: '', laborCost: 0, discount: 0, parts: [{ productId: '', name: 'X', price: 999, qty: 1 }], deliveredAt: '2026-12-31T15:00:00.000Z', statusChangedAt: '2026-12-31T15:00:00.000Z', createdAt: '2026-12-28T15:00:00.000Z' },
   ],
   expenses: [], cashSessions: [], customers: [], products: [], deviceSales: [],
@@ -105,24 +106,37 @@ const dbDia = () => ({
 
 t('fechamento do dia inclui importada paga por forma, sem duplicar venda', () => {
   const c = dayClose.computeDayClose(dbDia(), '2026-12-31');
-  assert.equal(c.importedPaidCount, 2);
-  assert.equal(c.importedPaidTotal, 350);
-  assert.equal(c.salesTotal, 450);
-  assert.equal(c.osReceived, 450);
+  assert.equal(c.importedPaidCount, 3);
+  assert.equal(c.importedPaidTotal, 1349);
+  assert.equal(c.salesTotal, 1449);
+  assert.equal(c.osReceived, 1449);
   assert.deepEqual(c.byMethod.map((x) => [x.method, x.total]),
-    [['Dinheiro', 200], ['Pix', 100], ['Pix + Cartão de crédito', 150]]);
+    [['Dinheiro', 200], ['Pix', 100], ['Não informado', 999], ['Pix + Cartão de crédito', 150]]);
   // Só o dinheiro inteiro entra na gaveta esperada.
   assert.equal(c.expectedCash, 200);
-  assert.match(dayClose.dayCloseText(c, "Kactu's"), /OS importadas já pagas: 2/);
+  assert.match(dayClose.dayCloseText(c, "Kactu's"), /OS importadas já pagas: 3/);
 });
 
 t('relatório financeiro inclui importada paga no recebido e nas formas', () => {
   const rep = report.computeFinancialReport(dbDia(), { start: '2026-12-31', end: '2026-12-31' });
-  assert.equal(rep.caixa.recebido, 450);
-  assert.equal(rep.os.recebidoCaixa, 450);
-  assert.equal(rep.os.recebidoCount, 3);
+  assert.equal(rep.caixa.recebido, 1449);
+  assert.equal(rep.os.recebidoCaixa, 1449);
+  assert.equal(rep.os.recebidoCount, 4);
   const porForma = Object.fromEntries(rep.caixa.byPayment.map((x) => [x.method, x.total]));
   assert.equal(porForma.Dinheiro, 200);
   assert.equal(porForma.Pix, 100);
   assert.equal(porForma['Pix + Cartão de crédito'], 150);
+  assert.equal(porForma['Não informado'], 999);
+});
+
+t('painel do dono soma importada paga hoje/mês e CSV do dia inclui', () => {
+  const dash = readFileSync('src/components/Dashboard.tsx', 'utf8');
+  assert.match(dash, /importedPaidOrders\(db, \(day\) => day === today\)/);
+  assert.match(dash, /importedPaidOrders\(db, \(day\) => day\.slice\(0, 7\) === month\)/);
+  assert.match(dash, /Recebido hoje \(vendas \+ OS importadas pagas\)/);
+  assert.match(dash, /Recebido no mês \(vendas \+ OS importadas pagas\)/);
+  const csv = store.dayReportCsv('2026-12-31', dbDia().sales, [],
+    [{ number: 7004, total: 999, paymentMethod: 'Não informado' }]);
+  assert.match(csv, /OS importadas já pagas/);
+  assert.match(csv, /Total recebido no dia;;"1099,00"/);
 });
