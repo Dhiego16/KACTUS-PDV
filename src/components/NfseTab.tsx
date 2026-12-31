@@ -299,19 +299,19 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
         <div className="grid-2">
           <div className="field">
             <label>Hoje ({env === 'producao' ? 'produção' : 'homologação/teste'})</label>
-            <strong>{totaisHoje.lancadas} lançada(s)</strong>
+            <strong>{totaisHoje.lancadas} lançada(s) • {brl(totaisHoje.valorLancado)} no total</strong>
             <div className="muted small">
               {totaisHoje.autorizadas} autorizada(s) • {brl(totaisHoje.valorAutorizado)} autorizado
-              {' '}• {totaisHoje.canceladas} cancelada(s)
+              {' '}• {totaisHoje.canceladas} cancelada(s) • {brl(totaisHoje.valorCancelado)} cancelado
               {' '}• {totaisHoje.rejeitadasPendentes} rejeitada(s)/pendente(s)
             </div>
           </div>
           <div className="field">
             <label>Mês {month} ({env === 'producao' ? 'produção' : 'homologação/teste'})</label>
-            <strong>{totaisMes.lancadas} lançada(s)</strong>
+            <strong>{totaisMes.lancadas} lançada(s) • {brl(totaisMes.valorLancado)} no total</strong>
             <div className="muted small">
               {totaisMes.autorizadas} autorizada(s) • {brl(totaisMes.valorAutorizado)} autorizado
-              {' '}• {totaisMes.canceladas} cancelada(s)
+              {' '}• {totaisMes.canceladas} cancelada(s) • {brl(totaisMes.valorCancelado)} cancelado
               {' '}• {totaisMes.rejeitadasPendentes} rejeitada(s)/pendente(s)
             </div>
           </div>

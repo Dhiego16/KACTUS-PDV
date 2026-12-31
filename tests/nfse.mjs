@@ -700,10 +700,10 @@ await t('totais hoje/mês: lançadas, autorizadas, canceladas e valor sem cancel
   const rows = [mk('autorizada', 240), mk('cancelada', 240), mk('rejeitada', 180),
     mk('rascunho', 100), mk('autorizada', 350, '2026-12-30T18:00:00.000Z')];
   assert.deepEqual(front.nfseTotals(rows, '2026-12-31'), {
-    lancadas: 4, autorizadas: 1, canceladas: 1, rejeitadasPendentes: 2, valorAutorizado: 240,
+    lancadas: 4, autorizadas: 1, canceladas: 1, rejeitadasPendentes: 2, valorAutorizado: 240, valorCancelado: 240, valorLancado: 760,
   });
   assert.deepEqual(front.nfseTotals(rows, '2026-12'), {
-    lancadas: 5, autorizadas: 2, canceladas: 1, rejeitadasPendentes: 2, valorAutorizado: 590,
+    lancadas: 5, autorizadas: 2, canceladas: 1, rejeitadasPendentes: 2, valorAutorizado: 590, valorCancelado: 240, valorLancado: 1110,
   });
 });
 

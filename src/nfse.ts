@@ -578,6 +578,8 @@ export interface NfseTotals {
   canceladas: number;
   rejeitadasPendentes: number;
   valorAutorizado: number;
+  valorCancelado: number;
+  valorLancado: number;
 }
 
 /** Totais de um período já filtrado por ambiente (produção x teste). */
@@ -592,6 +594,9 @@ export function nfseTotals(invoices: NfseInvoice[], period: string): NfseTotals 
     canceladas: rows.filter((i) => i.status === 'cancelada').length,
     rejeitadasPendentes: rows.filter((i) => ['rejeitada', 'rascunho', 'enviando'].includes(i.status)).length,
     valorAutorizado: autorizadas.reduce((sum, i) => sum + Math.max(0, i.serviceAmount - i.discount), 0),
+    valorCancelado: rows.filter((i) => i.status === 'cancelada')
+      .reduce((sum, i) => sum + Math.max(0, i.serviceAmount - i.discount), 0),
+    valorLancado: rows.reduce((sum, i) => sum + Math.max(0, i.serviceAmount - i.discount), 0),
   };
 }
 
