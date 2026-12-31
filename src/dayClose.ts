@@ -3,6 +3,7 @@
 // e testável; a tela é components/DayClose.tsx.
 import type { DB } from './types';
 import { brl, dayISO, orderTotal } from './store';
+import { importedPaidMethod, importedPaidOrders } from './importedPaid';
 
 export interface DayClose {
   date: string;
@@ -43,22 +44,13 @@ export function computeDayClose(db: DB, date: string): DayClose {
 
   // Importada paga no SHOficina (31/12/2026): sem venda no PDV, mas o
   // dinheiro/cartão entrou na loja naquele dia — entra no relatório
-  // pela data de entrega/pagamento. OS cobrada por venda do PDV fica
+  // pela data de entrega/pagamento, mesmo sem forma conhecida ainda
+  // ("Não informado"). OS cobrada por venda do PDV fica
   // fora daqui (já contou na venda, não duplica).
-  const coveredBySale = new Set<string>();
-  for (const s of db.sales) {
-    if (s.orderId) coveredBySale.add(s.orderId);
-    for (const id of s.orderIds || []) coveredBySale.add(id);
-    for (const i of s.items) if (i.orderId) coveredBySale.add(i.orderId);
-  }
-  const importedPaid = db.orders.filter((o) => o.legacyId && o.paid
-    && (o.paymentMethod || '').trim() && o.paymentMethod.trim() !== 'Não informado'
-    && !coveredBySale.has(o.id)
-    && dayISO(o.deliveredAt || o.statusChangedAt || '') === date
-    && orderTotal(o) > 0);
+  const importedPaid = importedPaidOrders(db, (day) => day === date);
   const importedPaidTotal = importedPaid.reduce((sum, o) => sum + orderTotal(o), 0);
   for (const o of importedPaid) {
-    const method = o.paymentMethod.trim();
+    const method = importedPaidMethod(o);
     const cur = byMethodMap.get(method) || { method, count: 0, total: 0 };
     cur.count += 1;
     cur.total += orderTotal(o);
@@ -113,7 +105,7 @@ export function computeDayClose(db: DB, date: string): DayClose {
     .reduce((sum, s) => sum + s.total, 0)
     // Importada paga só em dinheiro também está na gaveta; dividido
     // não entra (o PDV não guarda quanto foi a parte em dinheiro).
-    + importedPaid.filter((o) => o.paymentMethod.trim() === 'Dinheiro')
+    + importedPaid.filter((o) => importedPaidMethod(o) === 'Dinheiro')
       .reduce((sum, o) => sum + orderTotal(o), 0);
   const expectedCash = openingBalance + cashSales + suprimentoTotal - expensesTotal - sangriaTotal;
 
