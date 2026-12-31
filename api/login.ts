@@ -35,6 +35,7 @@ import {
   setTrustedCookie,
   trustedExpiresAt,
   sha256Hex,
+  signPasskeyPending,
   signStaffJwt,
   SUPABASE_MISSING_ERROR,
   type SupabaseDeps,
@@ -182,6 +183,10 @@ export function createSupabaseLoginHandler(
           if (!knownDevice) {
             send(res, 200, {
               requiresPasskey: true,
+              // Prova curta (5 min) de que o PIN conferiu: gera a
+              // aprovação por QR do iPhone no programa instalado,
+              // onde a janela do Windows não alcança a chave.
+              pendingToken: signPasskeyPending(deps, user.id, credential?.tokenVersion ?? 1),
               error: 'PIN certo. Agora confirme com Face ID para abrir o Dono neste aparelho.',
             });
             return;
