@@ -123,6 +123,20 @@ await t('DPS 1.02 monta na ordem, assina e compacta; cancelamento e101101', () =
   assert.match(inf.xml, /Maria &amp; Filhos/);
   assert.match(inf.xml, /<pTotTribSN>6\.00<\/pTotTribSN>/);
   assert.doesNotMatch(inf.xml, /<pAliq>/);
+  assert.match(inf.xml, /<tpRetISSQN>1<\/tpRetISSQN>/);
+  // Retenção pelo tomador (nota manual 11): pAliq obrigatória + contato/endereço.
+  const retida = server.buildInfDps({
+    environment: 'homologacao', cnpj: '11222333000181', series: 900, number: 9,
+    issuedAt: '2026-12-31T12:00:00-03:00', competence: '2026-12-31', config: cfg,
+    takerName: 'Cliente Teste', takerDoc: '52998224725', takerPhone: '62999998888',
+    takerEmail: 'cliente@teste.com', takerAddress: 'Rua JC 8, SN', takerDistrict: 'Centro',
+    takerCep: '75250335', takerCityCode: '5220454', issRetention: 2,
+    description: 'Conserto', serviceAmount: 900, discount: 0,
+  });
+  assert.match(retida.xml, /<pAliq>/);
+  assert.match(retida.xml, /<tpRetISSQN>2<\/tpRetISSQN>/);
+  assert.match(retida.xml, /<end><endNac><cMun>5220454<\/cMun><CEP>75250335<\/CEP><\/endNac><xLgr>Rua JC 8<\/xLgr><nro>SN<\/nro><xBairro>Centro<\/xBairro><\/end>/);
+  assert.match(retida.xml, /<fone>62999998888<\/fone><email>cliente@teste\.com<\/email>/);
   const signed = server.signEnveloped('DPS', inf, testCertificate());
   assert.match(signed, /^<\?xml version="1\.0" encoding="UTF-8"\?><DPS /);
   assert.match(signed, /<Signature xmlns="http:\/\/www\.w3\.org\/2000\/09\/xmldsig#"><SignedInfo>/);
@@ -527,7 +541,7 @@ await t('DANFSe no padrão nacional a partir do XML autorizado', () => {
     'TOMADOR / ADQUIRENTE', 'DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO',
     'INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO', 'SERVIÇO PRESTADO', '140201', '120017000',
     'TRIBUTAÇÃO MUNICIPAL (ISSQN)', 'TRIBUTAÇÃO FEDERAL (EXCETO CBS)', 'TRIBUTAÇÃO IBS / CBS',
-    'VALOR TOTAL DA NFS-e', 'INFORMAÇÕES COMPLEMENTARES', 'Simples Nacional: 2,09%',
+    'VALOR TOTAL DA NFS-e', 'INFORMAÇÕES COMPLEMENTARES', 'Alíquota no Simples Nacional: 2,09%', 'Ambiente Gerador: Sistema Nacional', 'BC ISSQN (R$)',
     'SEM VALIDADE JURÍDICA', '3 - Optante ME/EPP', '1 - Regime de Caixa']) {
     assert.match(html, new RegExp(trecho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), trecho);
   }

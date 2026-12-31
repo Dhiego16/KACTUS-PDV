@@ -61,6 +61,13 @@ function publicInvoice(row: Row): Row {
     status: str(row.status),
     takerName: str(row.taker_name),
     takerDoc: str(row.taker_doc),
+    takerPhone: str(row.taker_phone),
+    takerEmail: str(row.taker_email),
+    takerAddress: str(row.taker_address),
+    takerDistrict: str(row.taker_district),
+    takerCep: str(row.taker_cep),
+    takerCityCode: str(row.taker_city_code) || '5220454',
+    issRetention: num(row.iss_retention) === 2 ? 2 : 1,
     description: str(row.description),
     serviceAmount: num(row.service_amount),
     partsAmount: num(row.parts_amount),
@@ -88,6 +95,13 @@ function saoPauloNow(now = new Date()): { issuedAt: string; competence: string }
 interface Draft {
   takerName: string;
   takerDoc: string;
+  takerPhone: string;
+  takerEmail: string;
+  takerAddress: string;
+  takerDistrict: string;
+  takerCep: string;
+  takerCityCode: string;
+  issRetention: number;
   description: string;
   serviceAmount: number;
   partsAmount: number;
@@ -100,6 +114,13 @@ function parseDraft(raw: unknown, strict = true): Draft | null {
   const draft: Draft = {
     takerName: str(d.takerName).trim().slice(0, 150),
     takerDoc: str(d.takerDoc).trim().slice(0, 20),
+    takerPhone: str(d.takerPhone).trim().slice(0, 20),
+    takerEmail: str(d.takerEmail).trim().slice(0, 80),
+    takerAddress: str(d.takerAddress).trim().slice(0, 255),
+    takerDistrict: str(d.takerDistrict).trim().slice(0, 60),
+    takerCep: str(d.takerCep).replace(/\D/g, '').slice(0, 8),
+    takerCityCode: str(d.takerCityCode).replace(/\D/g, '').slice(0, 7) || '5220454',
+    issRetention: num(d.issRetention) === 2 ? 2 : 1,
     description: str(d.description).trim().slice(0, 2000),
     serviceAmount: Math.round(num(d.serviceAmount) * 100) / 100,
     partsAmount: Math.round(num(d.partsAmount) * 100) / 100,
@@ -358,6 +379,13 @@ export function createNfseHandler(
             body: {
               taker_name: draft.takerName,
               taker_doc: draft.takerDoc,
+              taker_phone: draft.takerPhone,
+              taker_email: draft.takerEmail,
+              taker_address: draft.takerAddress,
+              taker_district: draft.takerDistrict,
+              taker_cep: draft.takerCep,
+              taker_city_code: draft.takerCityCode,
+              iss_retention: draft.issRetention,
               description: draft.description,
               service_amount: draft.serviceAmount,
               parts_amount: draft.partsAmount,
@@ -380,6 +408,13 @@ export function createNfseHandler(
                 idempotency_key: `${orderId}:${cfg.environment}:${randomUUID()}`,
                 taker_name: draft.takerName,
                 taker_doc: draft.takerDoc,
+                taker_phone: draft.takerPhone,
+                taker_email: draft.takerEmail,
+                taker_address: draft.takerAddress,
+                taker_district: draft.takerDistrict,
+                taker_cep: draft.takerCep,
+                taker_city_code: draft.takerCityCode,
+                iss_retention: draft.issRetention,
                 description: draft.description,
                 service_amount: draft.serviceAmount,
                 parts_amount: draft.partsAmount,
@@ -444,6 +479,13 @@ export function createNfseHandler(
           config: cfg,
           takerName: str(invoice.taker_name),
           takerDoc: str(invoice.taker_doc),
+          takerPhone: str(invoice.taker_phone),
+          takerEmail: str(invoice.taker_email),
+          takerAddress: str(invoice.taker_address),
+          takerDistrict: str(invoice.taker_district),
+          takerCep: str(invoice.taker_cep),
+          takerCityCode: str(invoice.taker_city_code),
+          issRetention: num(invoice.iss_retention),
           description: str(invoice.description),
           serviceAmount: num(invoice.service_amount),
           discount: num(invoice.discount),

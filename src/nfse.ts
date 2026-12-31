@@ -49,6 +49,14 @@ export function fiscalConfigMissing(settings: Settings): string[] {
 export interface NfseDraftInput {
   takerName: string;
   takerDoc: string;
+  takerPhone: string;
+  takerEmail: string;
+  takerAddress: string;
+  takerDistrict: string;
+  takerCep: string;
+  takerCityCode: string;
+  /** 1 = ISS não retido; 2 = retido pelo tomador (alíquota vai na DPS). */
+  issRetention: number;
   description: string;
   serviceAmount: number;
   partsAmount: number;
@@ -62,6 +70,13 @@ export interface NfseInvoice {
   status: NfseStatus;
   takerName: string;
   takerDoc: string;
+  takerPhone: string;
+  takerEmail: string;
+  takerAddress: string;
+  takerDistrict: string;
+  takerCep: string;
+  takerCityCode: string;
+  issRetention: number;
   description: string;
   serviceAmount: number;
   partsAmount: number;
@@ -116,6 +131,13 @@ export function nfseDraftFromOrder(
   return {
     takerName: customer?.name || '',
     takerDoc: customer?.cpf || '',
+    takerPhone: customer?.phone || '',
+    takerEmail: '',
+    takerAddress: customer?.address || '',
+    takerDistrict: '',
+    takerCep: '',
+    takerCityCode: '5220454',
+    issRetention: 1,
     description,
     serviceAmount: service,
     partsAmount: parts,
@@ -136,6 +158,12 @@ export function nfseDraftError(draft: NfseDraftInput): string | null {
   if (doc && !isValidCpfCnpj(draft.takerDoc)) return 'CPF/CNPJ do cliente inválido. Confira ou deixe em branco.';
   if (doc && !draft.takerName.trim()) return 'Informe o nome do cliente junto do CPF/CNPJ, ou deixe os dois em branco.';
   if (!doc && draft.takerName.trim()) return 'A NFS-e nacional não aceita tomador só com nome: informe o CPF/CNPJ junto do nome, ou apague o nome para emitir sem identificar o cliente.';
+  if (draft.issRetention === 2 && !doc) return 'Retenção do ISS pelo tomador exige cliente identificado com CPF/CNPJ.';
+  if (draft.takerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.takerEmail.trim())) return 'E-mail do cliente inválido. Confira ou deixe em branco.';
+  if ((draft.takerAddress || draft.takerDistrict || draft.takerCep)
+    && !(draft.takerAddress.trim() && draft.takerDistrict.trim() && draft.takerCep.replace(/\D/g, '').length === 8)) {
+    return 'Endereço do cliente na nota precisa de rua/número, bairro e CEP de 8 dígitos — ou apague os três para emitir sem endereço.';
+  }
   return null;
 }
 
@@ -246,6 +274,10 @@ export interface DanfseData {
   prestadorNome: string; prestadorDoc: string; prestadorEndereco: string;
   prestadorMunicipio: string; prestadorCep: string; prestadorFone: string; prestadorEmail: string;
   tomadorNome: string; tomadorDoc: string;
+  tomadorEndereco: string; tomadorMunicipio: string; tomadorCep: string;
+  tomadorFone: string; tomadorEmail: string;
+  ambienteGerador: string; bcIssqn: number | null; aliquotaIss: number | null;
+  issRetido: boolean;
   codigoNacional: string; descricaoCodigo: string; nbs: string; descricaoNbs: string;
   localPrestacao: string; descricaoServico: string;
   valorServico: number; desconto: number; valorLiquido: number;
@@ -271,6 +303,12 @@ export function danfseDataFromXml(xml: string, settings: Settings, invoice: Nfse
   const toma = xmlBlock(xml, 'toma');
   const total = Math.max(0, invoice.serviceAmount - invoice.discount);
   const pct = num(xmlTag(xml, 'pTotTribSN')) || cfg.totalTaxPercent;
+  const tomaEnd = xmlBlock(toma, 'end');
+  const tomaEnderNac = xmlBlock(tomaEnd, 'endNac');
+  const vBc = xmlTag(xml, 'vBC');
+  const pAliq = xmlTag(xml, 'pAliq');
+  const vIssqn = xmlTag(xml, 'vISSQN');
+  const ambGer = xmlTag(xml, 'ambGer');
   const enderecoXml = [xmlTag(ender, 'xLgr'), xmlTag(ender, 'nro') && `nº ${xmlTag(ender, 'nro')}`, xmlTag(ender, 'xBairro')]
     .filter(Boolean).join(', ');
   return {
@@ -291,6 +329,19 @@ export function danfseDataFromXml(xml: string, settings: Settings, invoice: Nfse
     prestadorEmail: xmlTag(emit, 'email'),
     tomadorNome: xmlTag(toma, 'xNome') || invoice.takerName,
     tomadorDoc: xmlTag(toma, 'CPF') || xmlTag(toma, 'CNPJ') || invoice.takerDoc,
+    tomadorEndereco: [xmlTag(tomaEnd, 'xLgr'), xmlTag(tomaEnd, 'nro'), xmlTag(tomaEnd, 'xBairro')].filter(Boolean).join(', ')
+      || [invoice.takerAddress, invoice.takerDistrict].filter(Boolean).join(', '),
+    tomadorMunicipio: xmlTag(xml, 'xLocPrestacao') && xmlTag(tomaEnderNac, 'cMun') === '5220454' ? 'Senador Canedo-GO' : (xmlTag(tomaEnderNac, 'cMun') || ''),
+    tomadorCep: xmlTag(tomaEnderNac, 'CEP') || invoice.takerCep || '',
+    tomadorFone: xmlTag(toma, 'fone') || invoice.takerPhone || '',
+    tomadorEmail: xmlTag(toma, 'email') || invoice.takerEmail || '',
+    // ambGer não é ambiente: 1 = Prefeitura, 2 = Sistema Nacional.
+    // Produção/homologação é o tpAmb. O portal rotula ambGer=2 como
+    // "Ambiente de Homologação" até em nota de produção (notas 11 e 15).
+    ambienteGerador: ambGer === '1' ? 'Prefeitura' : 'Sistema Nacional',
+    bcIssqn: vBc ? num(vBc) : null,
+    aliquotaIss: pAliq ? num(pAliq) : null,
+    issRetido: xmlTag(xml, 'tpRetISSQN') === '2' || invoice.issRetention === 2,
     codigoNacional: xmlTag(xml, 'cTribNac') || cfg.nationalCode,
     descricaoCodigo: xmlTag(xml, 'xTribNac') || 'Assistência técnica.',
     nbs: xmlTag(xml, 'cNBS') || cfg.nbs,
@@ -301,8 +352,11 @@ export function danfseDataFromXml(xml: string, settings: Settings, invoice: Nfse
     desconto: invoice.discount,
     valorLiquido: num(xmlTag(xml, 'vLiq')) || total,
     percentualSimples: pct,
-    issApurado: Math.round(total * pct) / 100,
-    retencaoIss: 0,
+    // Só o que o XML autorizado traz: sem retenção no Simples a
+    // Sefin não gera vBC/pAliq/vISSQN (pAliq proibida, E0625) e o
+    // DANFSe oficial mostra "—". Não inventar BC/alíquota/ISS.
+    issApurado: vIssqn ? num(vIssqn) : 0,
+    retencaoIss: xmlTag(xml, 'tpRetISSQN') === '2' && vIssqn ? num(vIssqn) : 0,
     opSimpNac: xmlTag(xml, 'opSimpNac'),
     regApTribSN: xmlTag(xml, 'regApTribSN'),
   };
@@ -330,7 +384,7 @@ h1{font-size:16px;text-align:center;margin:6px 0 2px}.sub{text-align:center;colo
 .canhoto{display:flex;justify-content:space-between;border-top:1px dashed #111;padding:6px 8px;font-size:10px}
 @media print{body{margin:0}}
 </style></head><body><div class="doc">
-<div class="topo"><span>Município: Senador Canedo-GO</span><span>Ambiente Gerador: Sistema Nacional</span><span>DANFSe v2.0</span><span>Tipo de Ambiente: ${esc(d.ambiente)}</span></div>
+<div class="topo"><span>Município: Senador Canedo-GO</span><span>Ambiente Gerador: ${esc(d.ambienteGerador)}</span><span>DANFSe v2.0</span><span>Tipo de Ambiente: ${esc(d.ambiente)}</span></div>
 <h1>Documento Auxiliar da NFS-e</h1><div class="sub">Nota Fiscal de Serviços Eletrônica — padrão nacional</div>
 ${invoice.environment !== 'producao' ? '<div class="warn">NFS-e SEM VALIDADE JURÍDICA — homologação, documento de teste.</div>' : ''}
 ${invoice.status === 'cancelada' ? '<div class="warn">NFS-e CANCELADA.</div>' : ''}
@@ -344,8 +398,8 @@ ${campo('Nome / Nome Empresarial', d.prestadorNome)}${campo('CNPJ / CPF / NIF', 
 ${campo('Endereço', d.prestadorEndereco)}${campo('Município / Sigla UF', d.prestadorMunicipio)}${campo('CEP', d.prestadorCep)}${campo('E-mail', d.prestadorEmail)}
 ${campo('Simples Nacional na data de competência', d.opSimpNac === '3' || cfg.regime === 'simples' ? '3 - Optante ME/EPP' : d.opSimpNac)}${campo('Regime de apuração tributária pelo SN', d.regApTribSN === '1' ? '1 - Regime de Caixa' : d.regApTribSN)}</div></div>
 <div class="bloco"><h2>TOMADOR / ADQUIRENTE</h2><div class="grade">
-${campo('Nome / Nome Empresarial', d.tomadorNome || 'Não identificado')}${campo('CNPJ / CPF / NIF', d.tomadorDoc ? formatCpfCnpj(d.tomadorDoc) : '')}${campo('Indicador Municipal (Inscrição)', '')}${campo('Telefone', '')}
-${campo('Endereço', '')}${campo('Município / Sigla UF', '')}${campo('CEP', '')}${campo('E-mail', '')}</div></div>
+${campo('Nome / Nome Empresarial', d.tomadorNome || 'Não identificado')}${campo('CNPJ / CPF / NIF', d.tomadorDoc ? formatCpfCnpj(d.tomadorDoc) : '')}${campo('Indicador Municipal (Inscrição)', '')}${campo('Telefone', d.tomadorFone)}
+${campo('Endereço', d.tomadorEndereco)}${campo('Município / Sigla UF', d.tomadorMunicipio)}${campo('CEP', d.tomadorCep)}${campo('E-mail', d.tomadorEmail)}</div></div>
 <div class="bloco"><h2>DESTINATÁRIO DA OPERAÇÃO</h2><div>DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e</div></div>
 <div class="bloco"><h2>INTERMEDIÁRIO DA OPERAÇÃO</h2><div>INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e</div></div>
 <div class="bloco"><h2>SERVIÇO PRESTADO</h2><div class="grade">
@@ -353,8 +407,8 @@ ${campo('Código de tributação nacional / municipal', d.codigoNacional)}${camp
 </div><div style="margin-top:4px">${campo('Descrição do serviço', d.descricaoServico)}</div></div>
 <div class="bloco"><h2>TRIBUTAÇÃO MUNICIPAL (ISSQN)</h2><div class="grade">
 ${campo('Tipo de tributação do ISSQN', '1 - Operação Tributável')}${campo('Município / UF / País de incidência do ISSQN', d.localPrestacao)}${campo('Regime especial de tributação do ISSQN', '0 - Nenhum')}${campo('Suspensão da exigibilidade do ISSQN', '')}
-${campo('BC ISSQN (R$)', brl(total))}${campo('Total deduções/reduções (R$)', brl(0))}${campo('Desconto incondicionado (R$)', brl(d.desconto))}${campo('Alíquota aplicada (%)', pct)}
-${campo('Retenção do ISSQN (R$)', brl(d.retencaoIss))}${campo('ISSQN apurado (R$)', brl(d.issApurado))}</div></div>
+${campo('BC ISSQN (R$)', d.bcIssqn == null ? '—' : brl(d.bcIssqn))}${campo('Total deduções/reduções (R$)', brl(0))}${campo('Desconto incondicionado (R$)', brl(d.desconto))}${campo('Alíquota aplicada (%)', d.aliquotaIss == null ? '—' : d.aliquotaIss.toFixed(2).replace('.', ','))}
+${campo('Retenção do ISSQN', d.issRetido ? `Retido pelo tomador (${brl(d.retencaoIss)})` : 'Não retido')}${campo('ISSQN apurado (R$)', d.bcIssqn == null ? '—' : brl(d.issApurado))}</div></div>
 <div class="bloco"><h2>TRIBUTAÇÃO FEDERAL (EXCETO CBS)</h2><div class="grade">
 ${campo('IRRF (R$)', brl(0))}${campo('Contribuição previdenciária retida (R$)', brl(0))}${campo('Contribuições sociais retidas (R$)', brl(0))}${campo('Descrição contrib. sociais retidas', '0 - Não Retido')}
 ${campo('PIS débito apuração própria (R$)', brl(0))}${campo('COFINS débito apuração própria (R$)', brl(0))}</div></div>
@@ -366,7 +420,7 @@ ${ibs ? `${campo('CST / cClassTrib', `${cfg.ibsCbsCst} / ${cfg.ibsCbsClassTrib}`
 ${campo('Valor da operação / serviço (R$)', brl(d.valorServico))}${campo('Desconto incondicionado (R$)', brl(d.desconto))}${campo('Desconto condicionado (R$)', brl(0))}${campo('Total das retenções (ISSQN + federais) (R$)', brl(d.retencaoIss))}
 ${campo('Valor líquido da NFS-e (R$)', brl(d.valorLiquido))}${campo('Total de IBS/CBS (R$)', brl(0))}${campo('Valor líquido + IBS/CBS (R$)', brl(d.valorLiquido))}</div></div>
 <div class="bloco"><h2>INFORMAÇÕES COMPLEMENTARES</h2>
-<div>Totais aproximados dos tributos cfe. Lei nº 12.741/2012. Simples Nacional: ${pct}%.</div>
+<div>Totais aproximados dos tributos cfe. Lei nº 12.741/2012. Alíquota no Simples Nacional: ${pct}%.</div>
 <div>OS #${order.number} do PDV da loja. O arquivo XML autorizado é o documento fiscal; este DANFSe é a representação impressa dele.</div></div>
 <div class="canhoto"><span>DATA CIENTIFICAÇÃO: ____/____/________</span><span>IDENTIFICAÇÃO E ASSINATURA</span><span>Nº NFS-e / CHAVE: ${esc(d.numero)} / ${esc(chaveGrupos(d.chave))}</span></div>
 </div><script>window.onload=()=>window.print()</script></body></html>`;

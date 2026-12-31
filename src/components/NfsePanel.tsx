@@ -57,6 +57,13 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
         setDraft({
           takerName: live.takerName,
           takerDoc: live.takerDoc,
+          takerPhone: live.takerPhone || '',
+          takerEmail: live.takerEmail || '',
+          takerAddress: live.takerAddress || '',
+          takerDistrict: live.takerDistrict || '',
+          takerCep: live.takerCep || '',
+          takerCityCode: live.takerCityCode || '5220454',
+          issRetention: live.issRetention === 2 ? 2 : 1,
           description: live.description,
           serviceAmount: live.serviceAmount,
           partsAmount: live.partsAmount,
@@ -166,6 +173,34 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
           <input value={draft.takerDoc} disabled={locked} onChange={(e) => setDraft({ ...draft, takerDoc: e.target.value })} placeholder="Sem CPF/CNPJ, apague também o nome" />
         </div>
       </div>
+      <div className="grid-3">
+        <div className="field"><label>Telefone do cliente (opcional)</label>
+          <input value={draft.takerPhone} disabled={locked} onChange={(e) => setDraft({ ...draft, takerPhone: e.target.value })} />
+        </div>
+        <div className="field"><label>E-mail do cliente (opcional)</label>
+          <input value={draft.takerEmail} disabled={locked} onChange={(e) => setDraft({ ...draft, takerEmail: e.target.value })} />
+        </div>
+        <div className="field"><label>Retenção do ISS</label>
+          <select value={draft.issRetention} disabled={locked} onChange={(e) => setDraft({ ...draft, issRetention: Number(e.target.value) })}>
+            <option value={1}>Não retido (padrão)</option>
+            <option value={2}>Retido pelo tomador</option>
+          </select>
+        </div>
+      </div>
+      <div className="grid-3">
+        <div className="field"><label>Endereço do cliente (rua e número, opcional)</label>
+          <input value={draft.takerAddress} disabled={locked} onChange={(e) => setDraft({ ...draft, takerAddress: e.target.value })} placeholder="Ex.: Rua JC 8, SN" />
+        </div>
+        <div className="field"><label>Bairro</label>
+          <input value={draft.takerDistrict} disabled={locked} onChange={(e) => setDraft({ ...draft, takerDistrict: e.target.value })} />
+        </div>
+        <div className="field"><label>CEP</label>
+          <input value={draft.takerCep} disabled={locked} onChange={(e) => setDraft({ ...draft, takerCep: e.target.value })} placeholder="Só com bairro e CEP o endereço vai na nota" />
+        </div>
+      </div>
+      {draft.issRetention === 2 && (
+        <p className="muted small">Com retenção, a alíquota efetiva do Simples ({String(cfg.issRate).replace('.', ',')}%) vai na nota e o cliente desconta o ISS do pagamento. Só marque se o tomador realmente for reter.</p>
+      )}
       <div className="field"><label>Descrição do serviço</label>
         <textarea rows={2} value={draft.description} disabled={locked} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
       </div>

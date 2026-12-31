@@ -192,6 +192,13 @@ export interface DpsInput {
   config: FiscalServerConfig;
   takerName: string;
   takerDoc: string;
+  takerPhone?: string;
+  takerEmail?: string;
+  takerAddress?: string;
+  takerDistrict?: string;
+  takerCep?: string;
+  takerCityCode?: string;
+  issRetention?: number; // tpRetISSQN: 1 não retido, 2 retido pelo tomador
   description: string;
   serviceAmount: number;
   discount: number;
@@ -211,7 +218,23 @@ export function buildInfDps(input: DpsInput): { id: string; xml: string } {
   const doc = input.takerDoc.replace(/\D/g, '');
   let toma = '';
   if (doc.length === 11 || doc.length === 14) {
-    toma = `<toma>${tag(doc.length === 11 ? 'CPF' : 'CNPJ', doc)}${input.takerName ? tag('xNome', input.takerName.slice(0, 150)) : ''}</toma>`;
+    // Endereço nacional só com os campos estruturados completos
+    // (cMun, CEP, logradouro, número, bairro): endereço livre do
+    // cadastro sem CEP/bairro não vira chute no XML.
+    const cep = (input.takerCep || '').replace(/\D/g, '');
+    const cityCode = (input.takerCityCode || '').replace(/\D/g, '');
+    const address = (input.takerAddress || '').trim();
+    const district = (input.takerDistrict || '').trim();
+    let end = '';
+    if (address && district && cep.length === 8 && cityCode.length === 7) {
+      const m = address.match(/^(.*?),?\s*(\d+[A-Za-z]?|S\/?N)$/i);
+      const street = (m ? m[1] : address).replace(/,\s*$/, '').slice(0, 255);
+      const number = (m ? m[2] : 'SN').toUpperCase().slice(0, 60);
+      end = `<end><endNac>${tag('cMun', cityCode)}${tag('CEP', cep)}</endNac>${tag('xLgr', street)}${tag('nro', number)}${tag('xBairro', district.slice(0, 60))}</end>`;
+    }
+    const fone = (input.takerPhone || '').replace(/\D/g, '');
+    const email = (input.takerEmail || '').trim();
+    toma = `<toma>${tag(doc.length === 11 ? 'CPF' : 'CNPJ', doc)}${input.takerName ? tag('xNome', input.takerName.slice(0, 150)) : ''}${end}${fone.length >= 10 && fone.length <= 11 ? tag('fone', fone) : ''}${/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? tag('email', email.slice(0, 80)) : ''}</toma>`;
   }
   // Sem CPF/CNPJ, o grupo toma é omitido inteiro: o leiaute nacional
   // não aceita tomador só com nome (TCInfoPessoa exige documento).
@@ -224,13 +247,16 @@ export function buildInfDps(input: DpsInput): { id: string; xml: string } {
   ].join('');
   const serv = `<serv><locPrest>${tag('cLocPrestacao', SENADOR_CANEDO_IBGE)}</locPrest><cServ>${cServ}</cServ></serv>`;
 
+  const issRetention = input.issRetention === 2 ? 2 : 1;
   const tribMun = [
     tag('tribISSQN', 1),
-    // Município parametrizado fornece a alíquota: pAliq só quando o
-    // Dono ligar sendIssRate, ou Simples com ISS fora do DAS.
-    // No Simples comum sem retenção, informar pAliq rejeita (E0625).
-    ...((cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) ? [tag('pAliq', money2(cfg.issRate))] : []),
-    tag('tpRetISSQN', 1),
+    // pAliq: proibida no Simples ME/EPP com ISS pelo DAS e SEM
+    // retenção (E0625) — nesse caso a Sefin não gera vBC/vISSQN e
+    // o DANFSe mostra "—", como na nota 15. Com retenção pelo
+    // tomador (tpRetISSQN=2, como na nota manual 11) a alíquota
+    // efetiva é obrigatória (E0621) e a Sefin calcula BC/ISSQN.
+    ...((issRetention === 2 || cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) ? [tag('pAliq', money2(cfg.issRate))] : []),
+    tag('tpRetISSQN', issRetention),
   ].join('');
   const totTrib = cfg.regime === 'mei'
     ? `<totTrib>${tag('indTotTrib', 0)}</totTrib>`
