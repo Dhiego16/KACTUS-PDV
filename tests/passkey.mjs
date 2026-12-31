@@ -60,7 +60,8 @@ assert.equal(res.code, 401);
 const mig = readFileSync('supabase/migrations/20261231000018_passkey_dono.sql', 'utf8');
 assert.match(mig, /passkey_credentials/); assert.match(mig, /revoke all/); assert.match(mig, /service_role/);
 const app = readFileSync('src/App.tsx', 'utf8');
-assert.match(app, /Entrar como Dono com Face ID/);
+assert.doesNotMatch(app, /Entrar como Dono com Face ID/, 'sem botão de Face ID na tela de acesso');
+assert.match(app, /requiresPasskey/, 'Face ID só em segundo plano após o PIN');
 const notif = readFileSync('src/components/Notifications.tsx', 'utf8');
 assert.match(notif, /PasskeyOwner/);
 const cert = readFileSync('src/components/NfseCertificate.tsx', 'utf8');
@@ -71,12 +72,14 @@ const loginApi = await import(join(tmpdir(), 'login.mjs') + '?v=' + Date.now());
 const cryptoLib = await import(join(tmpdir(), '_lib/crypto.mjs') + '?v=' + Date.now());
 const pinHash = cryptoLib.hashPin('7391');
 let knownOwner = null;
+let trustedOwner = null;
 const attempts = [];
 const loginDeps = {
   jwtSecret: 'segredo-de-teste',
   async rpc(name) {
     if (name === 'auth_lookup_user') return { user: { id: 'u-admin', authUuid: 'uuid-1', name: 'Dono', role: 'admin' }, credential: { salt: pinHash.salt, hash: pinHash.hash, tokenVersion: 1, mustChangePin: false } };
     if (name === 'auth_refresh_token_owner') return knownOwner;
+    if (name === 'auth_rotate_trusted_device') return trustedOwner;
     if (name === 'auth_record_login_success') return { tokenVersion: 1 };
     if (name === 'consume_rate_limit' || name === 'auth_begin_login_attempt') return true;
     return null;
@@ -94,7 +97,23 @@ assert.equal(res.body.token, undefined);
 knownOwner = 'u-admin';
 res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }, { cookie: 'pdv_refresh=abc' }), res);
 assert.ok(res.body.token, 'aparelho conhecido entra');
-assert.deepEqual(attempts, ['pin_ok_aguardando_faceid', 'pin_aparelho_conhecido']);
+// Aparelho confiável (pdv_trusted) entra direto mesmo sem sessão —
+// sobrevive a Sair/trocar de usuário — e renova o cookie (rotação).
+knownOwner = null; trustedOwner = 'u-admin';
+res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }, { cookie: 'pdv_trusted=abc' }), res);
+assert.ok(res.body.token, 'aparelho confiável entra sem Face ID de novo');
+const setCookies = [].concat(res.headers['Set-Cookie'] || []).join('\n');
+assert.match(setCookies, /pdv_trusted=.+HttpOnly/, 'renova o aparelho confiável');
+assert.match(setCookies, /pdv_refresh=.+HttpOnly/, 'sessão também emitida');
+// Cookie confiável inválido/expirado volta a pedir Face ID.
+trustedOwner = null;
+res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }, { cookie: 'pdv_trusted=velho' }), res);
+assert.equal(res.body.requiresPasskey, true, 'confiável inválido pede Face ID');
+assert.deepEqual(attempts, ['pin_ok_aguardando_faceid', 'pin_aparelho_conhecido', 'pin_aparelho_conhecido', 'pin_ok_aguardando_faceid']);
 const mig2 = readFileSync('supabase/migrations/20261231000019_passkey_pin_seguro.sql', 'utf8');
 assert.match(mig2, /passkey_login_attempts/); assert.match(mig2, /auth_refresh_token_owner/);
+
+const mig3 = readFileSync('supabase/migrations/20261231000023_faceid_aparelho_confiavel.sql', 'utf8');
+assert.match(mig3, /trusted_devices/); assert.match(mig3, /auth_rotate_trusted_device/);
+assert.match(mig3, /auth_revoke_trusted_devices/); assert.match(mig3, /service_role/);
 console.log('passkey: ok');
