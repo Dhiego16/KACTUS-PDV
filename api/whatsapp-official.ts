@@ -12,7 +12,7 @@ export function createWhatsappOfficialHandler(deps:SupabaseDeps|null,env:Record<
   if(!claims)return send(res,401,{error:'Não autorizado.'});
   try{
    const caller=asAuthLookup(await deps.rpc('auth_lookup_user_by_id',{p_user_id:claims.appUserId}));
-   if(!caller||caller.user.active===false||caller.user.role!==claims.appRole||caller.credential?.tokenVersion!==claims.tokenVersion)return send(res,401,{error:'Não autorizado.'});
+   if(!caller||caller.user.active===false||caller.user.role!==claims.appRole||caller.credential?.tokenVersion!==claims.tokenVersion||!caller.credential?.hash||caller.credential?.mustChangePin)return send(res,401,{error:'Não autorizado.'});
    const body=readJsonBody(req), action=str(body.action);
    const settingsRows=await deps.rest('settings?id=eq.1&select=whatsapp_official_config') as Row[];
    const cfg=parseWaConfig(Array.isArray(settingsRows)?settingsRows[0]?.whatsapp_official_config:null);

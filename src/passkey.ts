@@ -35,7 +35,7 @@ export async function loginWithPasskey(): Promise<PasskeyLoginResult> {
   } catch {
     throw new Error('Confirmação cancelada ou não concluída. Entre com o PIN se preferir.');
   }
-  const ver = await call({ action: 'loginVerify', response });
+  const ver = await call({ action: 'loginVerify', response, challengeId: opt.data.challengeId });
   if (!ver.ok || !ver.data.token) throw new Error(String(ver.data.error || 'Não foi possível entrar com Face ID. Entre com o PIN.'));
   return ver.data as PasskeyLoginResult;
 }
@@ -51,7 +51,7 @@ export async function registerPasskey(name: string): Promise<void> {
   } catch {
     throw new Error('Cadastro cancelado ou aparelho já cadastrado. Se já cadastrou neste aparelho, é só usar o botão de entrar com Face ID.');
   }
-  const ver = await call({ action: 'registerVerify', response, name }, true);
+  const ver = await call({ action: 'registerVerify', response, name, challengeId: opt.data.challengeId }, true);
   if (!ver.ok) throw new Error(String(ver.data.error || 'Não foi possível cadastrar esta chave.'));
 }
 
@@ -83,7 +83,7 @@ export async function confirmOwnerPasskey(): Promise<'ok' | 'none' | 'cancelled'
   if (!opt.ok) return 'none';
   try {
     const response = await startAuthentication({ optionsJSON: opt.data.options });
-    const ver = await call({ action: 'stepupVerify', response }, true);
+    const ver = await call({ action: 'stepupVerify', response, challengeId: opt.data.challengeId }, true);
     return ver.ok ? 'ok' : 'cancelled';
   } catch { return 'cancelled'; }
 }

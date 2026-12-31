@@ -81,7 +81,8 @@ export function createSupabaseResetDataHandler(deps: SupabaseDeps | null) {
       if (
         !caller ||
         caller.user.active === false ||
-        caller.credential?.tokenVersion !== claims.tokenVersion
+        caller.credential?.tokenVersion !== claims.tokenVersion ||
+      !caller.credential?.hash || caller.credential?.mustChangePin
       ) {
         send(res, 401, { error: 'Não autorizado.' });
         return;

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const mig = readFileSync('supabase/migrations/20261231000020_seguranca_login.sql', 'utf8');
+assert.match(mig, /c\.hash is not null and c\.salt is not null and not c\.must_change_pin/);
+assert.match(mig, /auth_begin_login_attempt/);
+assert.match(mig, /token_version = c\.token_version \+ 1/);
+assert.match(mig, /passkey_consume_challenge/);
+assert.match(mig, /consumed_at is null and expires_at > now\(\)/);
+assert.doesNotMatch(mig, /delete from private\.credentials/);
+const login = readFileSync('api/login.ts', 'utf8');
+assert.match(login, /consume_rate_limit/);
+assert.match(login, /auth_begin_login_attempt/);
+assert.doesNotMatch(login, /auth_record_login_failure/);
+const passkey = readFileSync('api/passkey.ts', 'utf8');
+assert.match(passkey, /challengeId/);
+assert.match(passkey, /persistentRate\(deps, req, 'verify'\)/);
+console.log('securityAudit: ok');

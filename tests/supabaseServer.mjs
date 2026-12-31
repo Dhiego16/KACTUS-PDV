@@ -69,6 +69,15 @@ function makeDeps({ failRpc = false } = {}) {
         }
         case 'auth_lookup_user_by_id':
           return lookup(users.get(args.p_user_id));
+        case 'consume_rate_limit': return true;
+        case 'auth_begin_login_attempt': {
+          const c = creds.get(args.p_user_id);
+          if (!c?.hash) return false;
+          if (c.lockedUntil && Date.parse(c.lockedUntil) > Date.now()) return false;
+          c.failedAttempts = c.lockedUntil ? 1 : c.failedAttempts + 1;
+          c.lockedUntil = c.failedAttempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
+          return true;
+        }
         case 'auth_record_login_failure': {
           const c = creds.get(args.p_user_id);
           c.failedAttempts += 1;
@@ -214,20 +223,20 @@ const req = (body, headers = {}) => ({ method: 'POST', headers, body });
   const tok = login.body.token;
   const bad = fakeRes();
   await changePinMod.createSupabaseChangePinHandler(deps)(
-    req({ userId: 'u-caixa', currentPin: '0000', newPin: '4815' }, { authorization: `Bearer ${tok}` }), bad);
+    req({ userId: 'u-caixa', currentPin: '0000', newPin: '481516' }, { authorization: `Bearer ${tok}` }), bad);
   assert.equal(bad.code, 401);
   const other = fakeRes();
   await changePinMod.createSupabaseChangePinHandler(deps)(
-    req({ userId: 'u-admin', newPin: '4815' }, { authorization: `Bearer ${tok}` }), other);
+    req({ userId: 'u-admin', newPin: '481516' }, { authorization: `Bearer ${tok}` }), other);
   assert.equal(other.code, 403);
   const ok = fakeRes();
   await changePinMod.createSupabaseChangePinHandler(deps)(
-    req({ userId: 'u-caixa', currentPin: '1234', newPin: '4815' }, { authorization: `Bearer ${tok}` }), ok);
+    req({ userId: 'u-caixa', currentPin: '1234', newPin: '481516' }, { authorization: `Bearer ${tok}` }), ok);
   assert.equal(ok.code, 200);
   assert.equal(creds.get('u-caixa').tokenVersion, 2);
   const stale = fakeRes();
   await changePinMod.createSupabaseChangePinHandler(deps)(
-    req({ userId: 'u-caixa', currentPin: '4815', newPin: '9027' }, { authorization: `Bearer ${tok}` }), stale);
+    req({ userId: 'u-caixa', currentPin: '481516', newPin: '902731' }, { authorization: `Bearer ${tok}` }), stale);
   assert.equal(stale.code, 401, 'token de antes da troca não vale');
 }
 // reset: admin ok no formato atual, caixa 403, confirmação errada 400

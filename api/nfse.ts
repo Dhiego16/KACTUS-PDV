@@ -175,7 +175,8 @@ export function createNfseHandler(
         !caller ||
         caller.user.active === false ||
         caller.user.role !== claims.appRole ||
-        caller.credential?.tokenVersion !== claims.tokenVersion
+        caller.credential?.tokenVersion !== claims.tokenVersion ||
+      !caller.credential?.hash || caller.credential?.mustChangePin
       ) {
         return send(res, 401, { error: 'Não autorizado.' });
       }

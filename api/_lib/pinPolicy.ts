@@ -11,10 +11,10 @@
 // antes de enviar). Mudou uma, muda a outra; tests/auditoriaApp.mjs
 // confere as duas com a mesma lista.
 
-export const PIN_MIN_LENGTH = 4;
+export const PIN_MIN_LENGTH = 6;
 export const WEAK_PIN_ERROR =
   'Essa senha é muito fácil de adivinhar (sequência, repetida ou óbvia). Escolha outra, diferente.';
-export const SHORT_PIN_ERROR = 'A nova senha precisa ter pelo menos 4 dígitos.';
+export const SHORT_PIN_ERROR = 'A nova senha precisa ter pelo menos 6 dígitos.';
 
 const COMMON = new Set([
   '1234', '4321', '12345', '54321', '123456', '654321', '1234567',

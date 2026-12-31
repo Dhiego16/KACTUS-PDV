@@ -13,8 +13,9 @@ const challenges = [];
 const deps = {
   jwtSecret: 'segredo-de-teste',
   async rpc(name, args) {
-    if (name === 'auth_lookup_user_by_id') return { user: { id: 'u-admin', authUuid: 'uuid-1', name: 'Dono', role: 'admin', active: true }, credential: { tokenVersion: 1, mustChangePin: false } };
+    if (name === 'auth_lookup_user_by_id') return { user: { id: 'u-admin', authUuid: 'uuid-1', name: 'Dono', role: 'admin', active: true }, credential: { tokenVersion: 1, hash: 'h', salt: 's', mustChangePin: false } };
     if (name === 'auth_record_login_success') return { tokenVersion: 1 };
+    if (name === 'consume_rate_limit' || name === 'auth_begin_login_attempt') return true;
     return null;
   },
   async rest(path, init = {}) {
@@ -25,7 +26,7 @@ const deps = {
       if (c) Object.assign(c, init.body);
       return null;
     }
-    if (path === 'passkey_challenges' && init.method === 'POST') { challenges.push({ id: String(challenges.length + 1), ...init.body }); return null; }
+    if (path === 'passkey_challenges' && init.method === 'POST') { const row = { id: '123e4567-e89b-12d3-a456-42661417400' + challenges.length, ...init.body }; challenges.push(row); return [row]; }
     if (path.startsWith('passkey_challenges?select')) return challenges.filter((c) => !c.consumed_at).slice(-1).reverse();
     if (path.startsWith('passkey_challenges?id') && init.method === 'PATCH') return null;
     return null;
@@ -77,6 +78,7 @@ const loginDeps = {
     if (name === 'auth_lookup_user') return { user: { id: 'u-admin', authUuid: 'uuid-1', name: 'Dono', role: 'admin' }, credential: { salt: pinHash.salt, hash: pinHash.hash, tokenVersion: 1, mustChangePin: false } };
     if (name === 'auth_refresh_token_owner') return knownOwner;
     if (name === 'auth_record_login_success') return { tokenVersion: 1 };
+    if (name === 'consume_rate_limit' || name === 'auth_begin_login_attempt') return true;
     return null;
   },
   async rest(path, init = {}) {

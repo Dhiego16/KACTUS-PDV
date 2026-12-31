@@ -159,7 +159,7 @@ await t('ramo Supabase: JWT da equipe pesquisa, token inválido não', async () 
       assert.equal(name, 'auth_lookup_user_by_id');
       return {
         user: { id: args.p_user_id, authUuid: 'uuid-1', name: 'Atendente', role: 'caixa', active: true },
-        credential: { salt: null, hash: null, params: {}, failedAttempts: 0, lockedUntil: null, tokenVersion: 1 },
+        credential: { salt: 's', hash: 'h', mustChangePin: false, params: {}, failedAttempts: 0, lockedUntil: null, tokenVersion: 1 },
       };
     },
   };

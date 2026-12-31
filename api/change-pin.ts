@@ -40,7 +40,7 @@ import {
 } from './_lib/supabase.js';
 import { dbErrorMessage } from './_lib/dbError.js';
 
-export const CHANGE_PIN_MIN_LENGTH = 4;
+export const CHANGE_PIN_MIN_LENGTH = 6;
 
 export function createSupabaseChangePinHandler(deps: SupabaseDeps | null) {
   return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
@@ -66,7 +66,8 @@ export function createSupabaseChangePinHandler(deps: SupabaseDeps | null) {
         !caller ||
         caller.user.active === false ||
         caller.user.role !== claims.appRole ||
-        caller.credential?.tokenVersion !== claims.tokenVersion
+        caller.credential?.tokenVersion !== claims.tokenVersion ||
+        !caller.credential?.hash || !caller.credential?.salt
       ) {
         send(res, 401, { error: 'Não autorizado.' });
         return;
@@ -119,6 +120,7 @@ export function createSupabaseChangePinHandler(deps: SupabaseDeps | null) {
             ? verifyPin(currentPin, { salt: cred.salt, hash: cred.hash })
             : SEED_USER_IDS.includes(userId) && bootstrapPin() !== null && currentPin === bootstrapPin();
         if (!ok) {
+          await deps.rpc('auth_record_login_failure', { p_user_id: userId }).catch(() => null);
           send(res, 401, { error: GENERIC_LOGIN_ERROR });
           return;
         }

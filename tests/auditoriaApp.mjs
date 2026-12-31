@@ -45,7 +45,7 @@ function makeDeps() {
     ['u-tecnico', { id: 'u-tecnico', authUuid: 'uuid-tecnico', name: 'Tecnico', role: 'tecnico', active: true }],
   ]);
   const creds = new Map([
-    ['u-admin', { ...cryptoMod.hashPin('4815'), failedAttempts: 0, lockedUntil: null, tokenVersion: 1, mustChangePin: false }],
+    ['u-admin', { ...cryptoMod.hashPin('481516'), failedAttempts: 0, lockedUntil: null, tokenVersion: 1, mustChangePin: false }],
     ['u-caixa', { ...cryptoMod.hashPin('1234'), failedAttempts: 0, lockedUntil: null, tokenVersion: 1, mustChangePin: false }],
     // u-tecnico sem credencial (bootstrap)
   ]);
@@ -77,6 +77,14 @@ function makeDeps() {
           return lookup(u);
         }
         case 'auth_lookup_user_by_id': return lookup(users.get(args.p_user_id));
+        case 'auth_begin_login_attempt': {
+          const c = creds.get(args.p_user_id);
+          if (!c?.hash) return false;
+          if (c.lockedUntil && Date.parse(c.lockedUntil) > Date.now()) return false;
+          c.failedAttempts = c.lockedUntil ? 1 : c.failedAttempts + 1;
+          c.lockedUntil = c.failedAttempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
+          return true;
+        }
         case 'auth_record_login_failure': {
           const c = creds.get(args.p_user_id) ?? { failedAttempts: 0, tokenVersion: 1 };
           c.failedAttempts += 1; creds.set(args.p_user_id, c);
@@ -140,7 +148,7 @@ function makeDeps() {
 await t('política de PIN: fraca recusada, forte aceita (servidor = tela)', () => {
   const fracas = ['1234', '4321', '1111', '0000', '1212', '123123', '123456',
     '654321', '8901', '2580', 'qwerty', 'senha', '2026', 'abcd', '112233'];
-  const fortes = ['4815', '9027', '13579', 'kactus9', '739201', 'x9k2'];
+  const fortes = ['481516', '902731', '135790', 'kactus9', '739201', 'x9k2m7'];
   for (const p of fracas) {
     assert.equal(pinApi.isWeakPin(p), true, p);
     assert.equal(pinSrc.isWeakPin(p), true, p);
@@ -150,7 +158,7 @@ await t('política de PIN: fraca recusada, forte aceita (servidor = tela)', () =
     assert.equal(pinApi.isWeakPin(p), false, p);
     assert.equal(pinApi.newPinError(p), null, p);
   }
-  assert.match(pinApi.newPinError('12'), /pelo menos 4/);
+  assert.match(pinApi.newPinError('12'), /pelo menos 6/);
 });
 
 await t('login com senha inicial antiga força troca; senha própria forte não', async () => {
@@ -161,7 +169,7 @@ await t('login com senha inicial antiga força troca; senha própria forte não'
   assert.equal(caixa.body.mustChangePin, true);
   assert.equal(creds.get('u-caixa').mustChangePin, true, 'marca gravada no banco');
   const dono = fakeRes();
-  await loginMod.createSupabaseLoginHandler(deps, {})(req({ username: 'Dono', pin: '4815' }), dono);
+  await loginMod.createSupabaseLoginHandler(deps, {})(req({ username: 'Dono', pin: '481516' }), dono);
   assert.equal(dono.code, 200);
   assert.equal(dono.body.mustChangePin, false, 'quem tem senha própria entra normal');
 });
@@ -199,7 +207,7 @@ await t('change-pin recusa senha fraca (própria e admin) e aceita forte', async
   const login = fakeRes();
   await loginMod.createSupabaseLoginHandler(deps, {})(req({ username: 'Caixa', pin: '1234' }), login);
   const tok = login.body.token;
-  for (const fraca of ['1234', '1111', '4321', '1212']) {
+  for (const fraca of ['123456', '111111', '654321', '121212']) {
     const r = fakeRes();
     await changePinMod.createSupabaseChangePinHandler(deps)(
       req({ userId: 'u-caixa', currentPin: '1234', newPin: fraca }, { authorization: `Bearer ${tok}` }), r);
@@ -208,11 +216,11 @@ await t('change-pin recusa senha fraca (própria e admin) e aceita forte', async
   }
   const ok = fakeRes();
   await changePinMod.createSupabaseChangePinHandler(deps)(
-    req({ userId: 'u-caixa', currentPin: '1234', newPin: '9027' }, { authorization: `Bearer ${tok}` }), ok);
+    req({ userId: 'u-caixa', currentPin: '1234', newPin: '902731' }, { authorization: `Bearer ${tok}` }), ok);
   assert.equal(ok.code, 200);
   assert.equal(creds.get('u-caixa').mustChangePin, false, 'troca limpa a marca');
   const relogin = fakeRes();
-  await loginMod.createSupabaseLoginHandler(deps, {})(req({ username: 'Caixa', pin: '9027' }), relogin);
+  await loginMod.createSupabaseLoginHandler(deps, {})(req({ username: 'Caixa', pin: '902731' }), relogin);
   assert.equal(relogin.code, 200);
   assert.equal(relogin.body.mustChangePin, false);
 });
@@ -241,7 +249,7 @@ await t('status com OS duplicada acha a do telefone certo, sem vazar outra', asy
 await t('IA: limite persistente no banco (consume_rate_limit) segura a cota', async () => {
   const { deps, rateBuckets } = makeDeps();
   const login = fakeRes();
-  await loginMod.createSupabaseLoginHandler(deps, {})(req({ username: 'Dono', pin: '4815' }), login);
+  await loginMod.createSupabaseLoginHandler(deps, {})(req({ username: 'Dono', pin: '481516' }), login);
   let chamadas = 0;
   const handler = aiMod.createSupabaseCompatibilityAiHandler(deps, async () => {
     chamadas += 1;

@@ -195,7 +195,7 @@ await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não 
     async rpc(name, args) {
       if (name === 'auth_lookup_user_by_id') {
         const user = users[args.p_user_id];
-        return user ? { user, credential: { tokenVersion: 1 } } : null;
+        return user ? { user, credential: { tokenVersion: 1, hash: 'h', salt: 's', mustChangePin: false } } : null;
       }
       throw new Error(name);
     },
@@ -363,7 +363,7 @@ await t('endpoint certificado: só Dono instala/troca/remove; guardado criptogra
     async rpc(name, args) {
       if (name === 'auth_lookup_user_by_id') {
         const user = users[args.p_user_id];
-        return user ? { user, credential: { tokenVersion: 1 } } : null;
+        return user ? { user, credential: { tokenVersion: 1, hash: 'h', salt: 's', mustChangePin: false } } : null;
       }
       throw new Error(name);
     },
@@ -512,7 +512,7 @@ await t('endpoint lista/XMLs do mês e rascunho automático incompleto', async (
     async rpc(name, args) {
       if (name === 'auth_lookup_user_by_id') {
         const user = users[args.p_user_id];
-        return user ? { user, credential: { tokenVersion: 1 } } : null;
+        return user ? { user, credential: { tokenVersion: 1, hash: 'h', salt: 's', mustChangePin: false } } : null;
       }
       throw new Error(name);
     },
@@ -658,7 +658,7 @@ await t('conferir cancelamentos: portal cancela, PDV atualiza e OS libera', asyn
     async rpc(name, args) {
       if (name === 'auth_lookup_user_by_id') {
         const user = users[args.p_user_id];
-        return user ? { user, credential: { tokenVersion: 1 } } : null;
+        return user ? { user, credential: { tokenVersion: 1, hash: 'h', salt: 's', mustChangePin: false } } : null;
       }
       throw new Error(name);
     },
@@ -761,7 +761,7 @@ await t('rejeitada reemitida sai das rejeitadas; duplicada antiga não conta', a
     async rpc(name, args) {
       if (name === 'auth_lookup_user_by_id') {
         const user = users[args.p_user_id];
-        return user ? { user, credential: { tokenVersion: 1 } } : null;
+        return user ? { user, credential: { tokenVersion: 1, hash: 'h', salt: 's', mustChangePin: false } } : null;
       }
       throw new Error(name);
     },

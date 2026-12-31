@@ -8,7 +8,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from '@simplewebauthn/server';
-import { bearerToken, clientIp, readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
+import { bearerToken, clientIp, q, readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
 import { rateLimited } from './_lib/rateLimit.js';
 import { resolveBackend } from './_lib/backend.js';
 import {
@@ -22,10 +22,13 @@ export const RP_NAME = "Kactu's PDV";
 export function rpIdFromHost(host: string): string {
   return host.split(':')[0].toLowerCase();
 }
+const RP_ALLOWLIST = new Set(['kactus-pdv.vercel.app', 'localhost', '127.0.0.1']);
 export function originFromReq(req: ApiRequest): { rpID: string; origin: string } {
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'kactus-pdv.vercel.app').split(',')[0].trim();
-  const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
-  return { rpID: rpIdFromHost(host), origin: `${proto}://${host}` };
+  const rpID = rpIdFromHost(host);
+  if (!RP_ALLOWLIST.has(rpID)) return { rpID: 'kactus-pdv.vercel.app', origin: 'https://kactus-pdv.vercel.app' };
+  const proto = rpID === 'localhost' || rpID === '127.0.0.1' ? 'http' : 'https';
+  return { rpID, origin: `${proto}://${host}` };
 }
 
 interface CredRow {
@@ -33,31 +36,34 @@ interface CredRow {
   transports: string[]; device_type: string; backed_up: boolean; name: string;
   created_at: string; last_used_at: string | null; revoked_at: string | null;
 }
-const enc = encodeURIComponent;
+const enc = q;
 
 async function activeCreds(deps: SupabaseDeps, userId?: string): Promise<CredRow[]> {
   const q = userId ? `&user_id=eq.${enc(userId)}` : '';
   const rows = await deps.rest(`passkey_credentials?select=*&revoked_at=is.null${q}`);
   return Array.isArray(rows) ? (rows as CredRow[]) : [];
 }
-async function saveChallenge(deps: SupabaseDeps, purpose: string, challenge: string, userId: string | null) {
-  await deps.rest('passkey_challenges', {
-    method: 'POST',
+async function saveChallenge(deps: SupabaseDeps, purpose: string, challenge: string, userId: string | null): Promise<string | null> {
+  const rows = (await deps.rest('passkey_challenges', {
+    method: 'POST', prefer: 'return=representation',
     body: { purpose, challenge, user_id: userId, expires_at: new Date(Date.now() + 5 * 60_000).toISOString() },
-  });
+  })) as Array<{ id: string }> | null;
+  return Array.isArray(rows) && rows[0]?.id ? rows[0].id : null;
 }
-/** Consome (uso único) o desafio aberto mais recente do propósito/usuário. */
-async function consumeChallenge(deps: SupabaseDeps, purpose: string, userId: string | null): Promise<string | null> {
-  const q = userId ? `&user_id=eq.${enc(userId)}` : '';
-  const rows = (await deps.rest(
-    `passkey_challenges?select=id,challenge&purpose=eq.${purpose}&consumed_at=is.null&expires_at=gt.${enc(new Date().toISOString())}${q}&order=created_at.desc&limit=1`,
-  )) as Array<{ id: string; challenge: string }> | null;
-  const row = Array.isArray(rows) ? rows[0] : undefined;
-  if (!row) return null;
-  await deps.rest(`passkey_challenges?id=eq.${enc(row.id)}`, {
-    method: 'PATCH', body: { consumed_at: new Date().toISOString() },
-  });
-  return row.challenge;
+/** Consome atomicamente SÓ o desafio desta sessão (challengeId). */
+async function consumeChallenge(deps: SupabaseDeps, purpose: string, userId: string | null, challengeId: unknown): Promise<string | null> {
+  if (typeof challengeId !== 'string' || !/^[0-9a-f-]{36}$/i.test(challengeId)) return null;
+  const v = await deps.rpc('passkey_consume_challenge', {
+    p_id: challengeId, p_purpose: purpose, p_user_id: userId,
+  }).catch(() => null);
+  return typeof v === 'string' && v ? v : null;
+}
+async function persistentRate(deps: SupabaseDeps, req: ApiRequest, action: string): Promise<boolean> {
+  const { sha256Hex } = await import('./_lib/supabase.js');
+  const ok = await deps.rpc('consume_rate_limit', {
+    p_key: `passkey-${action}:${sha256Hex(clientIp(req))}`, p_limit: 20, p_window_seconds: 900,
+  }).catch(() => null);
+  return ok === true;
 }
 async function requireAdmin(deps: SupabaseDeps, req: ApiRequest) {
   const token = bearerToken(req);
@@ -65,7 +71,8 @@ async function requireAdmin(deps: SupabaseDeps, req: ApiRequest) {
   if (!claims) return null;
   const caller = asAuthLookup(await deps.rpc('auth_lookup_user_by_id', { p_user_id: claims.appUserId }));
   if (!caller || caller.user.active === false || caller.user.role !== 'admin' ||
-      caller.user.role !== claims.appRole || caller.credential?.tokenVersion !== claims.tokenVersion) return null;
+      caller.user.role !== claims.appRole || caller.credential?.tokenVersion !== claims.tokenVersion ||
+      !caller.credential?.hash || caller.credential?.mustChangePin) return null;
   return caller;
 }
 
@@ -79,7 +86,7 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
     try {
       // ---- Entrar como Dono com Face ID (sem PIN) ----
       if (action === 'loginOptions') {
-        if (rateLimited(`passkey:${clientIp(req)}`, 20, 15 * 60_000)) {
+        if (rateLimited(`passkey:${clientIp(req)}`, 20, 15 * 60_000) || !(await persistentRate(deps, req, 'options'))) {
           return send(res, 429, { error: 'Muitas tentativas. Aguarde um pouco ou entre com o PIN.' });
         }
         const creds = await activeCreds(deps);
@@ -88,20 +95,22 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
           rpID, userVerification: 'required',
           allowCredentials: creds.map((c) => ({ id: c.credential_id, transports: c.transports as never })),
         });
-        await saveChallenge(deps, 'login', options.challenge, null);
-        return send(res, 200, { options });
+        const challengeId = await saveChallenge(deps, 'login', options.challenge, null);
+        return send(res, 200, { options, challengeId });
       }
       if (action === 'loginVerify' || action === 'stepupVerify') {
+        if (!(await persistentRate(deps, req, 'verify'))) {
+          return send(res, 429, { error: 'Muitas tentativas. Aguarde um pouco ou entre com o PIN.' });
+        }
         const response = body.response as { id?: string } | undefined;
         if (!response?.id) return send(res, 400, { error: 'Resposta da chave de acesso inválida.' });
         const creds = await activeCreds(deps);
         const cred = creds.find((c) => c.credential_id === response.id);
         if (!cred) {
-          await deps.rest('passkey_login_attempts', { method: 'POST', body: { kind: 'faceid_falha', ip: clientIp(req) } }).catch(() => null);
-          return send(res, 401, { error: 'Chave de acesso não reconhecida ou revogada. Entre com o PIN.' });
+          return send(res, 401, { error: 'Não foi possível confirmar a chave de acesso. Entre com o PIN.' });
         }
         const purpose = action === 'loginVerify' ? 'login' : 'stepup';
-        const challenge = await consumeChallenge(deps, purpose, purpose === 'stepup' ? cred.user_id : null);
+        const challenge = await consumeChallenge(deps, purpose, purpose === 'stepup' ? cred.user_id : null, body.challengeId);
         if (!challenge) return send(res, 401, { error: 'Tempo esgotado. Toque de novo para confirmar com Face ID.' });
         let verification;
         try {
@@ -123,7 +132,7 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         });
         const lookup = asAuthLookup(await deps.rpc('auth_lookup_user_by_id', { p_user_id: cred.user_id }));
         if (!lookup || lookup.user.active === false || lookup.user.role !== 'admin') {
-          return send(res, 401, { error: 'Chave de acesso não reconhecida ou revogada. Entre com o PIN.' });
+          return send(res, 401, { error: 'Não foi possível confirmar a chave de acesso. Entre com o PIN.' });
         }
         await deps.rest('passkey_login_attempts', { method: 'POST', body: { user_id: cred.user_id, kind: 'faceid_ok', ip: clientIp(req) } }).catch(() => null);
         if (purpose === 'stepup') return send(res, 200, { ok: true, confirmedAt: new Date().toISOString() });
@@ -163,11 +172,11 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
           excludeCredentials: creds.map((c) => ({ id: c.credential_id, transports: c.transports as never })),
           authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
         });
-        await saveChallenge(deps, 'register', options.challenge, userId);
-        return send(res, 200, { options });
+        const challengeId = await saveChallenge(deps, 'register', options.challenge, userId);
+        return send(res, 200, { options, challengeId });
       }
       if (action === 'registerVerify') {
-        const challenge = await consumeChallenge(deps, 'register', userId);
+        const challenge = await consumeChallenge(deps, 'register', userId, body.challengeId);
         if (!challenge) return send(res, 401, { error: 'Tempo esgotado. Toque em cadastrar de novo.' });
         let verification;
         try {
@@ -200,8 +209,8 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
           rpID, userVerification: 'required',
           allowCredentials: creds.map((c) => ({ id: c.credential_id, transports: c.transports as never })),
         });
-        await saveChallenge(deps, 'stepup', options.challenge, userId);
-        return send(res, 200, { options });
+        const challengeId = await saveChallenge(deps, 'stepup', options.challenge, userId);
+        return send(res, 200, { options, challengeId });
       }
       if (action === 'revoke') {
         const id = typeof body.credentialId === 'string' ? body.credentialId : '';

@@ -34,9 +34,21 @@ export function readJsonBody(req: ApiRequest): Record<string, unknown> {
 }
 
 export function clientIp(req: ApiRequest): string {
+  // Header da plataforma primeiro; XFF cru: último salto (o primeiro é
+  // forjável pelo cliente e furava limite por IP).
+  const vercel = req.headers['x-vercel-forwarded-for'];
+  const real = req.headers['x-real-ip'];
+  const pick = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v || '').split(',')[0].trim();
+  if (pick(vercel)) return pick(vercel);
+  if (pick(real)) return pick(real);
   const fwd = req.headers['x-forwarded-for'];
-  const first = Array.isArray(fwd) ? fwd[0] : fwd || '';
-  return (first || '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
+  const list = (Array.isArray(fwd) ? fwd.join(',') : fwd || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return list[list.length - 1] || req.socket?.remoteAddress || 'unknown';
+}
+
+/** Encoder de valor em filtro PostgREST (encodeURIComponent deixa ()'*!). */
+export function q(v: string): string {
+  return encodeURIComponent(v).replace(/[!\'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 }
 
 /** Extrai o token de `Authorization: Bearer <token>` (ou null). */

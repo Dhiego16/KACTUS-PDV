@@ -76,7 +76,8 @@ export function createSupabaseCompatibilityAiHandler(
         !caller ||
         caller.user.active === false ||
         caller.user.role !== claims.appRole ||
-        caller.credential?.tokenVersion !== claims.tokenVersion
+        caller.credential?.tokenVersion !== claims.tokenVersion ||
+      !caller.credential?.hash || caller.credential?.mustChangePin
       ) {
         send(res, 401, { error: 'Sessão inválida. Entre de novo.' });
         return;

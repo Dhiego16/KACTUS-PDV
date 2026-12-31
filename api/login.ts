@@ -20,6 +20,7 @@
 import { hashPin, verifyPin } from './_lib/crypto.js';
 import { isWeakPin } from './_lib/pinPolicy.js';
 import { clientIp, readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
+import { timingSafeEqual } from 'node:crypto';
 import { dbErrorMessage } from './_lib/dbError.js';
 import { resolveBackend } from './_lib/backend.js';
 import {
@@ -70,8 +71,19 @@ export function createSupabaseLoginHandler(
       const body = readJsonBody(req);
       const username = typeof body.username === 'string' ? body.username.trim() : '';
       const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
-      if (!username || !pin) {
+      if (!username || !pin || username.length > 64 || pin.length > 64) {
         send(res, 401, { error: GENERIC_LOGIN_ERROR });
+        return;
+      }
+      // Rate limit persistente por IP e IP+usuário ANTES do scrypt
+      // (brute force distribuído/spraying e flood de CPU).
+      const ipHash = sha256Hex(clientIp(req));
+      const [ipOk, pairOk] = await Promise.all([
+        deps.rpc('consume_rate_limit', { p_key: `login-ip:${ipHash}`, p_limit: 30, p_window_seconds: 900 }),
+        deps.rpc('consume_rate_limit', { p_key: `login-pair:${ipHash}:${sha256Hex(username.toLowerCase())}`, p_limit: 10, p_window_seconds: 900 }),
+      ]);
+      if (ipOk !== true || pairOk !== true) {
+        send(res, 429, { error: 'Muitas tentativas. Aguarde um pouco e tente de novo.' });
         return;
       }
       const lookup = asAuthLookup(
@@ -85,12 +97,16 @@ export function createSupabaseLoginHandler(
         return;
       }
       const { user, credential } = lookup;
-      const lockedUntil = credential?.lockedUntil
-        ? Date.parse(credential.lockedUntil)
-        : 0;
-      if (lockedUntil > Date.now()) {
-        send(res, 401, { error: GENERIC_LOGIN_ERROR });
-        return;
+      // Reserva atômica da tentativa antes de conferir: teto real de
+      // 5 mesmo em paralelo; travado responde com dummy scrypt para
+      // não vazar existência/lock pelo tempo.
+      if (credential?.salt && credential?.hash) {
+        const allowed = await deps.rpc('auth_begin_login_attempt', { p_user_id: user.id });
+        if (allowed !== true) {
+          verifyPin(pin, { salt: '00'.repeat(16), hash: '00'.repeat(64) });
+          send(res, 401, { error: GENERIC_LOGIN_ERROR });
+          return;
+        }
       }
       let ok = false;
       let bootstrap = false;
@@ -98,13 +114,13 @@ export function createSupabaseLoginHandler(
         ok = verifyPin(pin, { salt: credential.salt, hash: credential.hash });
       } else if (SEED_USER_IDS.includes(user.id)) {
         const boot = bootstrapPin(env);
-        if (boot && pin === boot) {
+        if (boot && pin.length === boot.length && timingSafeEqual(Buffer.from(pin), Buffer.from(boot))) {
           ok = true;
           bootstrap = true;
         }
       }
       if (!ok) {
-        await deps.rpc('auth_record_login_failure', { p_user_id: user.id });
+        // Tentativa já reservada/contada antes da conferência.
         if (user.role === 'admin') {
           if (typeof deps.rest === 'function') if (typeof deps.rest === 'function') await deps.rest('passkey_login_attempts', { method: 'POST', body: { user_id: user.id, kind: 'pin_errado', ip: clientIp(req) } }).catch(() => null);
         }
@@ -115,7 +131,7 @@ export function createSupabaseLoginHandler(
       // em aparelho novo. Aparelho conhecido (cookie de renovação
       // válido dele) entra; aparelho novo pede PIN + Face ID (a tela
       // chama /api/passkey na sequência, inclusive QR do iPhone no PC).
-      if (user.role === 'admin' && !bootstrap) {
+      if (user.role === 'admin') {
         const creds = (typeof deps.rest === 'function'
           ? await deps.rest(
             `passkey_credentials?select=credential_id&user_id=eq.${encodeURIComponent(user.id)}&revoked_at=is.null&limit=1`,
@@ -134,7 +150,6 @@ export function createSupabaseLoginHandler(
           if (!knownDevice) {
             send(res, 200, {
               requiresPasskey: true,
-              user: { id: user.id, name: user.name, role: user.role },
               error: 'PIN certo. Agora confirme com Face ID para abrir o Dono neste aparelho.',
             });
             return;
