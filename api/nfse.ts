@@ -94,7 +94,7 @@ interface Draft {
   discount: number;
 }
 
-function parseDraft(raw: unknown): Draft | null {
+function parseDraft(raw: unknown, strict = true): Draft | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = raw as Record<string, unknown>;
   const draft: Draft = {
@@ -105,8 +105,10 @@ function parseDraft(raw: unknown): Draft | null {
     partsAmount: Math.round(num(d.partsAmount) * 100) / 100,
     discount: Math.round(num(d.discount) * 100) / 100,
   };
+  if (draft.discount < 0 || draft.partsAmount < 0 || draft.serviceAmount < 0) return null;
+  if (!strict) return draft; // rascunho automático pode nascer incompleto
   if (!draft.description || !(draft.serviceAmount > 0)) return null;
-  if (draft.discount < 0 || draft.discount > draft.serviceAmount || draft.partsAmount < 0) return null;
+  if (draft.discount > draft.serviceAmount) return null;
   const doc = draft.takerDoc.replace(/\D/g, '');
   if (doc && doc.length !== 11 && doc.length !== 14) return null;
   if (doc && !draft.takerName) return null;
@@ -260,6 +262,40 @@ export function createNfseHandler(
         return Array.isArray(rows) ? rows : [];
       };
 
+      if (action === 'list') {
+        const rows = (await deps.rest(
+          'nfse_invoices?order=created_at.desc&limit=500&select=*',
+        )) as Row[];
+        return send(res, 200, {
+          certificateInstalled: certReady,
+          productionAllowed,
+          missing: [
+            ...missing,
+            ...(certReady ? [] : ['certificado A1 instalado pelo Dono em Avisos → Dados da loja → Nota fiscal de serviço (nunca no chat)']),
+            ...(cfg.environment === 'producao' && !productionAllowed
+              ? ['trava de produção do servidor (NFSE_ALLOW_PRODUCTION) ainda desligada']
+              : []),
+          ],
+          invoices: (Array.isArray(rows) ? rows : []).map(publicInvoice),
+        });
+      }
+
+      if (action === 'xmls') {
+        const month = str(body.month);
+        if (!/^\d{4}-\d{2}$/.test(month)) return send(res, 400, { error: 'Informe o mês (AAAA-MM).' });
+        const rows = (await deps.rest(
+          'nfse_invoices?status=in.(autorizada,cancelada)&order=created_at.desc&limit=500&select=*',
+        )) as Row[];
+        const files = (Array.isArray(rows) ? rows : [])
+          .filter((r) => (str(r.authorized_at) || str(r.created_at)).slice(0, 7) === month)
+          .filter((r) => str(r.nfse_xml))
+          .map((r) => ({
+            filename: `nfse-${str(r.environment)}-${str(r.nfse_number) || str(r.dps_number) || str(r.id)}.xml`,
+            xml: str(r.nfse_xml),
+          }));
+        return send(res, 200, { files });
+      }
+
       if (action === 'state') {
         if (!orderId) return send(res, 400, { error: 'Informe a OS.' });
         const invoices = await listInvoices(orderId);
@@ -294,7 +330,7 @@ export function createNfseHandler(
 
       if (action === 'draft' || action === 'emit') {
         if (!orderId) return send(res, 400, { error: 'Informe a OS.' });
-        const draft = parseDraft(body.draft);
+        const draft = parseDraft(body.draft, action === 'emit');
         if (!draft) {
           return send(res, 400, {
             error: 'Confira a prévia: descrição e valor do serviço são obrigatórios, desconto não pode passar do serviço e CPF/CNPJ precisa ser válido ou ficar em branco.',

@@ -1,0 +1,266 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { DB, User } from '../types';
+import { brl, formatCpfCnpj } from '../store';
+import NfsePanel from './NfsePanel';
+import {
+  nfseCompetence,
+  nfseDraftFromOrder,
+  nfseEligibleAuto,
+  nfseEligibleManual,
+  nfseInvoiceFor,
+  nfseList,
+  nfseMonthCsv,
+  nfseMonthXmls,
+  nfseSaveDraft,
+  normalizeFiscalConfig,
+  zipStore,
+  type NfseInvoice,
+  type NfseServerState,
+} from '../nfse';
+
+type Filter = 'pendentes' | 'autorizadas' | 'rejeitadas' | 'canceladas' | 'sem-nota' | 'todas';
+
+/**
+ * Aba Notas fiscais (31/12/2026): operação diária da NFS-e.
+ * Semiautomático: OS entregue e paga a partir da ativação gera
+ * rascunho sozinha e cai em "Aguardando confirmação"; emitir é
+ * sempre toque humano, conferindo no painel da OS. Configuração
+ * fiscal continua em Dados da loja.
+ */
+export default function NfseTab({ db, user }: { db: DB; user: User }) {
+  const cfg = normalizeFiscalConfig(db.settings.fiscal);
+  const [state, setState] = useState<NfseServerState | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [filter, setFilter] = useState<Filter>('pendentes');
+  const [search, setSearch] = useState('');
+  const [env, setEnv] = useState<'producao' | 'homologacao'>(cfg.environment);
+  const [openOrderId, setOpenOrderId] = useState<string | null>(null);
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+
+  const invoices = useMemo(() => state?.invoices || [], [state]);
+  const orderById = useMemo(() => new Map(db.orders.map((o) => [o.id, o])), [db.orders]);
+  const customerById = useMemo(() => new Map(db.customers.map((c) => [c.id, c])), [db.customers]);
+
+  async function reload() {
+    try {
+      setState(await nfseList());
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não consegui carregar as notas.');
+    }
+  }
+
+  useEffect(() => { void reload(); }, []);
+
+  // Rascunho automático das OS elegíveis sem nota (idempotente no
+  // servidor: reabrir/sincronizar não duplica).
+  useEffect(() => {
+    if (!state || !cfg.enabled) return;
+    const elegiveis = db.orders
+      .filter((o) => nfseEligibleAuto(o) && !nfseInvoiceFor(invoices, o.id, cfg.environment))
+      .slice(0, 20);
+    if (!elegiveis.length) return;
+    let cancelled = false;
+    (async () => {
+      for (const order of elegiveis) {
+        try {
+          await nfseSaveDraft(order.id, nfseDraftFromOrder(order, customerById.get(order.customerId), db.products));
+        } catch { /* fica na lista "sem nota" para gerar manual */ }
+      }
+      if (!cancelled) await reload();
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state === null]);
+
+  if (user.role === 'tecnico') return <div className="panel"><p>Nota fiscal é do dono/atendente.</p></div>;
+
+  const envInvoices = invoices.filter((i) => i.environment === env);
+  const pendentes = envInvoices.filter((i) => ['rascunho', 'enviando'].includes(i.status));
+  const rejeitadas = envInvoices.filter((i) => i.status === 'rejeitada');
+  const autorizadasMes = envInvoices.filter(
+    (i) => i.status === 'autorizada' && nfseCompetence(i) === month,
+  );
+  const totalMes = autorizadasMes.reduce((sum, i) => sum + Math.max(0, i.serviceAmount - i.discount), 0);
+  const semNota = db.orders.filter(
+    (o) => nfseEligibleManual(o) && !nfseInvoiceFor(invoices, o.id, env),
+  );
+
+  const q = search.trim().toLowerCase();
+  const matchInvoice = (i: NfseInvoice) => {
+    if (!q) return true;
+    const order = orderById.get(i.orderId);
+    return [String(order?.number || ''), i.takerName, i.takerDoc, i.nfseNumber, i.accessKey, i.description]
+      .join(' ').toLowerCase().includes(q);
+  };
+  const visibleInvoices = envInvoices.filter((i) => {
+    if (filter === 'pendentes') return ['rascunho', 'enviando'].includes(i.status);
+    if (filter === 'autorizadas') return i.status === 'autorizada';
+    if (filter === 'rejeitadas') return i.status === 'rejeitada';
+    if (filter === 'canceladas') return i.status === 'cancelada';
+    return filter === 'todas';
+  }).filter(matchInvoice);
+  const visibleSemNota = semNota.filter((o) => !q
+    || `${o.number} ${customerById.get(o.customerId)?.name || ''}`.toLowerCase().includes(q));
+
+  async function gerarRascunho(orderId: string) {
+    const order = orderById.get(orderId);
+    if (!order) return;
+    setBusy(orderId);
+    try {
+      await nfseSaveDraft(orderId, nfseDraftFromOrder(order, customerById.get(order.customerId), db.products));
+      await reload();
+      setFilter('pendentes');
+      setOpenOrderId(orderId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não consegui gerar o rascunho.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  function baixar(nome: string, blob: Blob) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nome;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function exportarXmls() {
+    setBusy('xmls');
+    try {
+      const files = await nfseMonthXmls(month);
+      if (!files.length) { setError(`Nenhum XML autorizado em ${month}.`); return; }
+      baixar(`nfse-xmls-${month}.zip`, zipStore(files.map((f) => ({ filename: f.filename, content: f.xml }))));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Falha ao exportar XMLs.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  const statusLabel = (i: NfseInvoice) => (
+    i.status === 'rascunho' ? 'Aguardando confirmação'
+      : i.status === 'enviando' ? 'Enviando/consultar'
+        : i.status
+  );
+
+  return (
+    <div>
+      <div className="panel">
+        <h2>Notas fiscais</h2>
+        <p className="muted small">
+          OS entregue e paga gera o rascunho sozinha e cai aqui aguardando confirmação — nada emite sem você conferir e tocar em emitir.
+          Configuração fiscal em Avisos → Dados da loja → Nota fiscal de serviço.
+        </p>
+        {!cfg.enabled && <div className="empty">Emissão de NFS-e desligada na configuração (só o Dono liga em Dados da loja).</div>}
+        {new Date().toISOString().slice(0, 7) >= '2027-01' && new Date().toISOString().slice(0, 7) <= '2027-02' && (
+          <div className="empty">
+            Mudança de 2027 chegando: a partir de 01/03/2027 a nota do Simples destaca IBS/CBS.
+            Confira os códigos em Dados da loja → Nota fiscal de serviço (sugestão: CST 000,
+            cClassTrib 000001, cIndOp 050101, NBS 120017000), ligue o IBS/CBS em modo manual
+            com ambiente em homologação, emita uma nota de teste e depois volte para automático/produção.
+          </div>
+        )}
+        {state && state.missing.length > 0 && (
+          <div className="empty">Ainda não dá para emitir. Falta: {state.missing.join('; ')}.</div>
+        )}
+        <div className="grid-3">
+          <div className="field"><label>Aguardando confirmação</label><strong>{pendentes.length}</strong></div>
+          <div className="field"><label>Autorizadas no mês</label><strong>{autorizadasMes.length} • {brl(totalMes)}</strong></div>
+          <div className="field"><label>Rejeitadas</label><strong>{rejeitadas.length}</strong></div>
+        </div>
+        <div className="grid-3">
+          <div className="field"><label>Ambiente</label>
+            <select value={env} onChange={(e) => setEnv(e.target.value as 'producao' | 'homologacao')}>
+              <option value="producao">Produção</option>
+              <option value="homologacao">Homologação (teste)</option>
+            </select>
+          </div>
+          <div className="field"><label>Buscar OS, cliente, número ou chave</label>
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar…" />
+          </div>
+          <div className="field"><label>Mês para exportar (contador)</label>
+            <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+          </div>
+        </div>
+        <div className="actions">
+          {([
+            ['pendentes', `Aguardando confirmação (${pendentes.length})`],
+            ['autorizadas', 'Autorizadas'],
+            ['rejeitadas', `Rejeitadas (${rejeitadas.length})`],
+            ['canceladas', 'Canceladas'],
+            ['sem-nota', `OS sem nota (${semNota.length})`],
+            ['todas', 'Todas'],
+          ] as [Filter, string][]).map(([id, label]) => (
+            <button key={id} className={filter === id ? 'btn' : 'btn secondary'} onClick={() => setFilter(id)}>{label}</button>
+          ))}
+          <button className="btn secondary" onClick={() => baixar(
+            `nfse-lista-${month}.csv`,
+            new Blob([nfseMonthCsv(invoices, db.orders, month)], { type: 'text/csv' }),
+          )}>Exportar lista do mês</button>
+          <button className="btn secondary" disabled={busy === 'xmls'} onClick={() => void exportarXmls()}>
+            {busy === 'xmls' ? 'Exportando…' : 'Baixar XMLs do mês'}
+          </button>
+          <button className="btn secondary" onClick={() => void reload()}>Atualizar</button>
+        </div>
+        {error && <p className="error">{error}</p>}
+        {!state && !error && <p className="muted">Carregando notas…</p>}
+      </div>
+
+      {filter !== 'sem-nota' && visibleInvoices.map((i) => {
+        const order = orderById.get(i.orderId);
+        return (
+          <div className="panel" key={i.id} style={{ marginTop: 12 }}>
+            <p className="small" style={{ margin: 0 }}>
+              <strong>OS #{order?.number ?? '—'}</strong> • {i.takerName || 'Cliente não identificado'}
+              {i.takerDoc && <> • {formatCpfCnpj(i.takerDoc)}</>}
+              {' '}• {brl(Math.max(0, i.serviceAmount - i.discount))}
+              {i.partsAmount > 0 && <> (peças fora: {brl(i.partsAmount)})</>}
+              {i.discount > 0 && <> • desconto {brl(i.discount)}</>}
+              <br />
+              <strong>{statusLabel(i)}</strong>
+              {i.nfseNumber && <> • NFS-e nº {i.nfseNumber}</>}
+              {' '}• competência {nfseCompetence(i) || '—'}
+              {i.accessKey && <><br />Chave: {i.accessKey}</>}
+              <br />{i.description}
+              {i.rejection && i.status !== 'autorizada' && <><br />{i.rejection}</>}
+            </p>
+            <div className="actions">
+              <button className="btn secondary" onClick={() => setOpenOrderId(openOrderId === i.orderId ? null : i.orderId)}>
+                {openOrderId === i.orderId ? 'Fechar' : i.status === 'rascunho' || i.status === 'rejeitada' ? 'Conferir e emitir' : 'Abrir nota'}
+              </button>
+            </div>
+            {openOrderId === i.orderId && order && <NfsePanel db={db} order={order} user={user} />}
+          </div>
+        );
+      })}
+      {filter !== 'sem-nota' && state && visibleInvoices.length === 0 && (
+        <div className="panel" style={{ marginTop: 12 }}><p className="muted">Nenhuma nota aqui neste filtro/ambiente.</p></div>
+      )}
+
+      {filter === 'sem-nota' && visibleSemNota.map((o) => (
+        <div className="panel" key={o.id} style={{ marginTop: 12 }}>
+          <p className="small" style={{ margin: 0 }}>
+            <strong>OS #{o.number}</strong> • {customerById.get(o.customerId)?.name || 'Cliente'}
+            {' '}• {o.status} • {o.paid ? 'paga' : 'não paga'}
+            {o.legacyId && <> • histórica/SHOficina (só manual)</>}
+          </p>
+          <div className="actions">
+            <button className="btn secondary" disabled={busy === o.id || env !== cfg.environment}
+              onClick={() => void gerarRascunho(o.id)}>
+              {busy === o.id ? 'Gerando…' : 'Gerar rascunho'}
+            </button>
+            {env !== cfg.environment && <span className="muted small">Rascunho nasce no ambiente configurado ({cfg.environment}).</span>}
+          </div>
+        </div>
+      ))}
+      {filter === 'sem-nota' && visibleSemNota.length === 0 && (
+        <div className="panel" style={{ marginTop: 12 }}><p className="muted">Nenhuma OS pronta/paga sem nota neste ambiente.</p></div>
+      )}
+    </div>
+  );
+}

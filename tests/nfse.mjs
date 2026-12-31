@@ -373,4 +373,129 @@ await t('endpoint certificado: só Dono instala/troca/remove; guardado criptogra
   assert.equal(certRow, null);
 });
 
+
+await t('semiautomático: elegível só entregue+paga recente, histórica só manual', () => {
+  const base = { id: 'o9', number: 2001, customerId: 'c1', status: 'Entregue', paid: true,
+    statusChangedAt: '2026-12-31T17:00:00.000Z', deliveredAt: '2026-12-31' };
+  assert.equal(front.nfseEligibleAuto(base), true);
+  assert.equal(front.nfseEligibleAuto({ ...base, paid: false }), false);
+  assert.equal(front.nfseEligibleAuto({ ...base, status: 'Pronto' }), false);
+  assert.equal(front.nfseEligibleAuto({ ...base, statusChangedAt: '2026-12-30T17:00:00.000Z' }), false);
+  assert.equal(front.nfseEligibleAuto({ ...base, legacyId: 'shof-1' }), false);
+  assert.equal(front.nfseEligibleManual({ ...base, legacyId: 'shof-1' }), true);
+  assert.equal(front.nfseEligibleManual({ ...base, status: 'Pronto' }), true);
+  const invoices = [
+    { id: 'i1', orderId: 'o9', environment: 'producao', status: 'rascunho' },
+    { id: 'i2', orderId: 'ox', environment: 'producao', status: 'rejeitada' },
+    { id: 'i3', orderId: 'oy', environment: 'homologacao', status: 'rascunho' },
+  ];
+  // Rascunho + rejeitada de produção = 2; OS o9 já tem nota, não soma de novo.
+  assert.equal(front.nfsePendingCount([base], invoices, 'producao'), 2);
+  assert.equal(front.nfsePendingCount([base], [], 'producao'), 1);
+});
+
+await t('exportação do mês: CSV e ZIP de XMLs', async () => {
+  const invoices = [{
+    id: 'i1', orderId: 'o9', environment: 'producao', status: 'autorizada',
+    takerName: 'Cliente', takerDoc: '', nfseNumber: '7', accessKey: '123',
+    serviceAmount: 300, discount: 0, partsAmount: 0,
+    authorizedAt: '2026-12-31T18:00:00.000Z', createdAt: '2026-12-31T18:00:00.000Z',
+  }];
+  const csv = front.nfseMonthCsv(invoices, [{ id: 'o9', number: 2001 }], '2026-12');
+  assert.match(csv, /2001/);
+  assert.match(csv, /300,00/);
+  const blob = front.zipStore([{ filename: 'nfse-7.xml', content: '<NFSe/>' }]);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  assert.deepEqual([...bytes.slice(0, 2)], [0x50, 0x4b]); // PK
+  assert.ok(new TextDecoder().decode(bytes).includes('nfse-7.xml'));
+});
+
+await t('endpoint lista/XMLs do mês e rascunho automático incompleto', async () => {
+  const users = {
+    'u-caixa': { id: 'u-caixa', authUuid: '00000000-0000-4000-8000-000000000002', name: 'Atendente', role: 'caixa', active: true },
+    'u-tecnico': { id: 'u-tecnico', authUuid: '00000000-0000-4000-8000-000000000003', name: 'Técnico', role: 'tecnico', active: true },
+  };
+  const rows = [{
+    id: 'i1', order_id: 'o9', environment: 'producao', status: 'autorizada',
+    taker_name: 'Cliente', taker_doc: '', description: 'Serviço', service_amount: 300,
+    parts_amount: 0, discount: 0, nfse_number: '7', access_key: '123',
+    nfse_xml: '<NFSe/>', authorized_at: '2026-12-31T18:00:00.000Z',
+    created_at: '2026-12-31T18:00:00.000Z', updated_at: '2026-12-31T18:00:00.000Z',
+  }];
+  let inserted = null;
+  const deps = {
+    jwtSecret: 'segredo-teste',
+    async rpc(name, args) {
+      if (name === 'auth_lookup_user_by_id') {
+        const user = users[args.p_user_id];
+        return user ? { user, credential: { tokenVersion: 1 } } : null;
+      }
+      throw new Error(name);
+    },
+    async rest(path, init = {}) {
+      if (path.startsWith('settings?')) return [{ cnpj: settings.cnpj, fiscal_config: settings.fiscal }];
+      if (path.startsWith('nfse_certificate?')) return [];
+      if (path.startsWith('orders?')) return [{ id: 'o9', number: 2001 }];
+      if (path.startsWith('nfse_invoices?order_id=')) return inserted ? [inserted] : [];
+      if (path.startsWith('nfse_invoices?status=')) return rows;
+      if (path.startsWith('nfse_invoices?order=')) return rows;
+      if (path === 'nfse_invoices' && init.method === 'POST') { inserted = { ...init.body }; return [inserted]; }
+      throw new Error(path);
+    },
+  };
+  const handler = handlerMod.createNfseHandler(deps, {});
+  const call = async (user, body) => {
+    const { token } = supabaseMod.signStaffJwt(deps, user, 1);
+    let status = 0; let payload = null;
+    await handler(
+      { method: 'POST', headers: { authorization: `Bearer ${token}` }, body },
+      { status(c) { status = c; return this; }, json(b) { payload = b; } },
+    );
+    return { status, payload };
+  };
+  assert.equal((await call(users['u-tecnico'], { action: 'list' })).status, 403);
+  const list = await call(users['u-caixa'], { action: 'list' });
+  assert.equal(list.status, 200);
+  assert.equal(list.payload.invoices.length, 1);
+  const xmls = await call(users['u-caixa'], { action: 'xmls', month: '2026-12' });
+  assert.equal(xmls.payload.files.length, 1);
+  assert.equal(xmls.payload.files[0].xml, '<NFSe/>');
+  // Rascunho automático incompleto (só nome, serviço zerado) entra na fila.
+  const draft = await call(users['u-caixa'], {
+    action: 'draft', orderId: 'o9',
+    draft: { takerName: 'Cliente', takerDoc: '', description: 'Serviço', serviceAmount: 0, partsAmount: 300, discount: 0 },
+  });
+  assert.equal(draft.status, 200);
+  assert.equal(draft.payload.invoice.status, 'rascunho');
+  // Emitir incompleto continua barrado.
+  const emit = await call(users['u-caixa'], {
+    action: 'emit', orderId: 'o9',
+    draft: { takerName: 'Cliente', takerDoc: '', description: 'Serviço', serviceAmount: 0, partsAmount: 300, discount: 0 },
+  });
+  assert.equal(emit.status, 400);
+});
+
+
+await t('IBS/CBS 2027: fora antes de 01/03, dentro depois e no manual', () => {
+  const cfg = server.parseFiscalConfig(settings.fiscal);
+  assert.equal(cfg.ibsCbsMode, 'auto');
+  assert.equal(cfg.ibsCbsCst, '000');
+  assert.equal(cfg.ibsCbsClassTrib, '000001');
+  assert.equal(cfg.ibsCbsIndOp, '050101');
+  const mk = (competence, config = cfg) => server.buildInfDps({
+    environment: 'homologacao', cnpj: '11222333000181', series: 900, number: 9,
+    issuedAt: `${competence}T12:00:00-03:00`, competence, config,
+    takerName: '', takerDoc: '', description: 'Conserto', serviceAmount: 100, discount: 0,
+  }).xml;
+  assert.doesNotMatch(mk('2027-02-28'), /<IBSCBS>/);
+  const depois = mk('2027-03-01');
+  assert.match(depois, /<IBSCBS>/);
+  assert.match(depois, /<cIndOp>050101<\/cIndOp>/);
+  assert.match(depois, /<CST>000<\/CST><cClassTrib>000001<\/cClassTrib>/);
+  assert.match(mk('2026-12-31', { ...cfg, ibsCbsMode: 'manual' }), /<IBSCBS>/);
+  assert.doesNotMatch(mk('2027-03-01', { ...cfg, ibsCbsMode: 'off' }), /<IBSCBS>/);
+  const frontCfg = front.normalizeFiscalConfig(settings.fiscal);
+  assert.equal(front.ibsCbsActive ? front.ibsCbsActive(frontCfg, '2027-03-01') : true, true);
+});
+
 console.log(`nfse: ${n} testes ok`);

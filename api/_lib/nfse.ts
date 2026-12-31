@@ -44,6 +44,7 @@ export interface FiscalServerConfig {
   series: number;
   firstDpsNumber: number;
   nbs: string;
+  ibsCbsMode: 'auto' | 'manual' | 'off';
   ibsCbsIndOp: string;
   ibsCbsCst: string;
   ibsCbsClassTrib: string;
@@ -75,9 +76,10 @@ export function parseFiscalConfig(raw: unknown): FiscalServerConfig {
     series: Math.max(1, Math.min(49999, Math.trunc(num(r.series, 900)) || 900)),
     firstDpsNumber: Math.max(1, Math.trunc(num(r.firstDpsNumber, 1)) || 1),
     nbs: str(r.nbs).replace(/\D/g, '') || '120017000',
-    ibsCbsIndOp: str(r.ibsCbsIndOp).replace(/\D/g, ''),
-    ibsCbsCst: str(r.ibsCbsCst).replace(/\D/g, ''),
-    ibsCbsClassTrib: str(r.ibsCbsClassTrib).replace(/\D/g, ''),
+    ibsCbsMode: r.ibsCbsMode === 'manual' || r.ibsCbsMode === 'off' ? r.ibsCbsMode : 'auto',
+    ibsCbsIndOp: str(r.ibsCbsIndOp).replace(/\D/g, '') || '050101',
+    ibsCbsCst: str(r.ibsCbsCst).replace(/\D/g, '') || '000',
+    ibsCbsClassTrib: str(r.ibsCbsClassTrib).replace(/\D/g, '') || '000001',
     accountantConfirmed: confirmed,
   };
 }
@@ -94,6 +96,14 @@ export function fiscalMissing(cfg: FiscalServerConfig, cnpjDigits: string): stri
   if ((cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) && !(cfg.issRate > 0)) missing.push('alíquota do ISS do município');
   if (!cfg.accountantConfirmed) missing.push('confirmação do Dono de que conferiu código, regime e alíquotas na nota/emissor');
   if (cfg.environment === 'producao' && !cfg.productionUnlocked) missing.push('liberação de produção pelo Dono');
+  // IBS/CBS 2027: códigos precisam estar válidos quando o grupo
+  // estiver ativo (manual já, ou automático a partir de 01/03/2027).
+  const ibsAtivo = cfg.ibsCbsMode === 'manual'
+    || (cfg.ibsCbsMode === 'auto' && new Date().toISOString().slice(0, 10) >= '2027-03-01');
+  if (ibsAtivo && (!/^\d{6}$/.test(cfg.ibsCbsIndOp) || !/^\d{3}$/.test(cfg.ibsCbsCst)
+    || !/^\d{6}$/.test(cfg.ibsCbsClassTrib) || !/^\d{9}$/.test(cfg.nbs))) {
+    missing.push('códigos IBS/CBS de 2027 (cIndOp 6 dígitos, CST 3, cClassTrib 6, NBS 9) em Dados da loja');
+  }
   return missing;
 }
 
@@ -231,9 +241,12 @@ export function buildInfDps(input: DpsInput): { id: string; xml: string } {
     input.discount > 0 ? `<vDescCondIncond>${tag('vDescIncond', money2(input.discount))}</vDescCondIncond>` : ''
   }<trib><tribMun>${tribMun}</tribMun>${totTrib}</trib></valores>`;
 
-  // IBS/CBS: grupo opcional no esquema; só entra com os três códigos
-  // configurados quando a obrigatoriedade alcançar a loja.
-  const ibsCbs = cfg.ibsCbsCst && cfg.ibsCbsClassTrib
+  // IBS/CBS (NT 009 v1.02): grupo só quando ativo — manual pelo
+  // Dono (teste em homologação) ou automático na competência de
+  // 01/03/2027 em diante (Simples sem regime regular).
+  const ibsAtivo = cfg.ibsCbsMode === 'manual'
+    || (cfg.ibsCbsMode === 'auto' && input.competence >= '2027-03-01');
+  const ibsCbs = ibsAtivo && cfg.ibsCbsCst && cfg.ibsCbsClassTrib
     ? `<IBSCBS>${tag('indFinal', 0)}${cfg.ibsCbsIndOp ? tag('cIndOp', cfg.ibsCbsIndOp) : ''}<valores><trib>${tag('CST', cfg.ibsCbsCst)}${tag('cClassTrib', cfg.ibsCbsClassTrib)}</trib></valores></IBSCBS>`
     : '';
 

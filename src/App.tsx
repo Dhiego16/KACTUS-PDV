@@ -24,6 +24,7 @@ const Compatibility = lazy(() => import('./components/Compatibility'));
 const Subscriptions = lazy(() => import('./components/Subscriptions'));
 const DeviceSales = lazy(() => import('./components/DeviceSales'));
 const Receivables = lazy(() => import('./components/Receivables'));
+const NfseTab = lazy(() => import('./components/NfseTab'));
 import StatusLookup from './components/StatusLookup';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
@@ -52,8 +53,12 @@ import {
 } from './shofNotices';
 import { pendingReminderSendable } from './pendingOrders';
 import { receivableReminderSendable } from './receivables';
+import {
+  nfseDraftFromOrder, nfseEligibleAuto, nfseInvoiceFor, nfseList,
+  nfsePendingCount, nfseSaveDraft, normalizeFiscalConfig, type NfseInvoice,
+} from './nfse';
 
-type Tab = AppTab | 'devices' | 'receivables';
+type Tab = AppTab | 'devices' | 'receivables' | 'nfse';
 
 /** Rótulos curtos da barrinha inferior do celular (liquid glass). */
 const SHORT_LABELS: Partial<Record<Tab, string>> = {
@@ -68,9 +73,10 @@ const SHORT_LABELS: Partial<Record<Tab, string>> = {
   devices: 'Aparelhos',
   receivables: 'Receber',
   notices: 'Avisos',
+  nfse: 'Notas',
 };
 /** Abas principais da barrinha; o restante vai para o “Mais”. */
-const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'receivables', 'devices', 'subscriptions', 'compat', 'customers', 'stock', 'notices'];
+const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'receivables', 'devices', 'nfse', 'subscriptions', 'compat', 'customers', 'stock', 'notices'];
 
 const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'dashboard', label: 'Painel do dono', roles: ['admin'] },
@@ -83,6 +89,7 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'customers', label: 'Clientes', roles: ['admin', 'caixa'] },
   { id: 'compat', label: 'Compatibilidade', roles: ['admin', 'caixa', 'tecnico'] },
   { id: 'subscriptions', label: 'Assinaturas', roles: ['admin', 'caixa'] },
+  { id: 'nfse', label: 'Notas fiscais', roles: ['admin', 'caixa'] },
   { id: 'notices', label: 'Avisos e configurações', roles: ['admin', 'caixa', 'tecnico'] },
 ];
 
@@ -105,6 +112,8 @@ export default function App() {
     try { return new URLSearchParams(window.location.search).get('os'); } catch { return null; }
   });
   const [showMoreTabs, setShowMoreTabs] = useState(false);
+  const [nfseInvoices, setNfseInvoices] = useState<NfseInvoice[]>([]);
+  const nfseAutoTriedRef = useRef<Set<string>>(new Set());
   // Auditoria 30/12/2026: refresh na abertura / entrada offline /
   // troca obrigatória de senha fraca.
   const [restoring, setRestoring] = useState(true);
@@ -563,6 +572,40 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
+  // NFS-e semiautomática (31/12/2026): selo de pendentes e rascunho
+  // automático de OS entregue+paga a partir da ativação. Emitir é
+  // sempre toque humano na aba Notas fiscais.
+  useEffect(() => {
+    if (!user || user.role === 'tecnico') return;
+    const cfg = normalizeFiscalConfig(db.settings.fiscal);
+    if (!cfg.enabled) return;
+    let vivo = true;
+    (async () => {
+      try {
+        const state = await nfseList();
+        if (!vivo) return;
+        setNfseInvoices(state.invoices);
+        const elegiveis = db.orders.filter((o) => nfseEligibleAuto(o)
+          && !nfseInvoiceFor(state.invoices, o.id, cfg.environment)
+          && !nfseAutoTriedRef.current.has(o.id)).slice(0, 20);
+        for (const order of elegiveis) {
+          nfseAutoTriedRef.current.add(order.id);
+          try {
+            await nfseSaveDraft(order.id, nfseDraftFromOrder(
+              order, db.customers.find((c) => c.id === order.customerId), db.products,
+            ));
+          } catch { /* fica elegível na aba para gerar manual */ }
+        }
+        if (elegiveis.length && vivo) {
+          const again = await nfseList().catch(() => null);
+          if (again && vivo) setNfseInvoices(again.invoices);
+        }
+      } catch { /* sem rede/sessão: selo volta na próxima sincronização */ }
+    })();
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, db.orders, tab]);
+
   // Entrada no PDV depois de login/refresh conferidos no servidor.
   // Senha fraca/óbvia (mustChangePin) não entra: vai para a tela de
   // troca obrigatória antes de qualquer uso.
@@ -899,8 +942,13 @@ export default function App() {
     const now = new Date(); now.setHours(12, 0, 0, 0);
     return Math.round((end - now.getTime()) / 86400000) <= 3;
   }).length;
+  const nfseBadge = normalizeFiscalConfig(db.settings.fiscal).enabled
+    ? nfsePendingCount(db.orders, nfseInvoices, normalizeFiscalConfig(db.settings.fiscal).environment)
+    : 0;
   const badgeFor = (id: Tab) =>
-    id === 'subscriptions'
+    id === 'nfse'
+      ? nfseBadge
+      : id === 'subscriptions'
       ? subsBadge
       : id === 'notices'
       ? db.notifications.filter((n) => n.status === 'pendente').length
@@ -932,6 +980,9 @@ export default function App() {
               )}
               {t.id === 'subscriptions' && subsBadge > 0 && (
                 <span className="badge">{subsBadge}</span>
+              )}
+              {t.id === 'nfse' && nfseBadge > 0 && (
+                <span className="badge">{nfseBadge}</span>
               )}
             </button>
           ))}
@@ -969,6 +1020,7 @@ export default function App() {
         {tab === 'subscriptions' && <Subscriptions db={db} update={update} user={user} />}
         {tab === 'devices' && <DeviceSales db={db} update={update} user={user} />}
         {tab === 'receivables' && <Receivables db={db} update={update} user={user} />}
+        {tab === 'nfse' && <NfseTab db={db} user={user} />}
         {tab === 'notices' && <Notifications db={db} update={update} user={user} />}
         </Suspense>
       </main>

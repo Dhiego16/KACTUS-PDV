@@ -12,8 +12,8 @@ import { getIdToken } from './cloud';
 import { qrSvg } from './qr';
 
 export type { FiscalConfig, NfseEnvironment, NfseRegime, NfseStatus } from './fiscalConfig';
-export { defaultFiscalConfig, normalizeFiscalConfig, opSimpNac } from './fiscalConfig';
-import { normalizeFiscalConfig, type FiscalConfig, type NfseEnvironment, type NfseStatus } from './fiscalConfig';
+export { defaultFiscalConfig, ibsCbsActive, IBSCBS_START, normalizeFiscalConfig, opSimpNac } from './fiscalConfig';
+import { ibsCbsActive, normalizeFiscalConfig, type FiscalConfig, type NfseEnvironment, type NfseStatus } from './fiscalConfig';
 
 /**
  * O que falta para emitir (sem contar o certificado, que só o servidor
@@ -37,6 +37,11 @@ export function fiscalConfigMissing(settings: Settings): string[] {
   if (!cfg.accountantConfirmed) missing.push('confirmação do Dono de que conferiu código, regime e alíquotas na nota/emissor (marcar em Dados da loja → Nota fiscal de serviço)');
   if (cfg.environment === 'producao' && !cfg.productionUnlocked) {
     missing.push('liberação de produção pelo Dono (comece em homologação, que não vale como nota)');
+  }
+  if (ibsCbsActive(cfg, new Date().toISOString().slice(0, 10))
+    && (!/^\d{6}$/.test(cfg.ibsCbsIndOp) || !/^\d{3}$/.test(cfg.ibsCbsCst)
+      || !/^\d{6}$/.test(cfg.ibsCbsClassTrib) || !/^\d{9}$/.test(cfg.nbs))) {
+    missing.push('códigos IBS/CBS de 2027 (cIndOp 6 dígitos, CST 3, cClassTrib 6, NBS 9) em Dados da loja');
   }
   return missing;
 }
@@ -158,6 +163,21 @@ async function nfseCall(body: Record<string, unknown>): Promise<Record<string, u
   return data;
 }
 
+export async function nfseList(): Promise<NfseServerState> {
+  const data = await nfseCall({ action: 'list' });
+  return {
+    certificateInstalled: data.certificateInstalled === true,
+    productionAllowed: data.productionAllowed === true,
+    missing: Array.isArray(data.missing) ? data.missing.map(String) : [],
+    invoices: Array.isArray(data.invoices) ? (data.invoices as NfseInvoice[]) : [],
+  };
+}
+
+export async function nfseMonthXmls(month: string): Promise<{ filename: string; xml: string }[]> {
+  const data = await nfseCall({ action: 'xmls', month });
+  return Array.isArray(data.files) ? (data.files as { filename: string; xml: string }[]) : [];
+}
+
 export async function nfseOrderState(orderId: string): Promise<NfseServerState> {
   const data = await nfseCall({ action: 'state', orderId });
   return {
@@ -224,6 +244,9 @@ export function danfseHtml(settings: Settings, order: ServiceOrder, invoice: Nfs
     ['Valor do serviço', brl(invoice.serviceAmount)],
     ['Desconto', brl(invoice.discount)],
     ['Valor total da nota', brl(total)],
+    ...(ibsCbsActive(cfg, (invoice.authorizedAt || invoice.createdAt || '').slice(0, 10))
+      ? [['IBS/CBS (2027)', `CST ${cfg.ibsCbsCst} • cClassTrib ${cfg.ibsCbsClassTrib} • cIndOp ${cfg.ibsCbsIndOp} • NBS ${cfg.nbs}`] as [string, string]]
+      : []),
   ];
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>DANFSe OS #${order.number}</title>
 <style>body{font-family:Arial,sans-serif;color:#111;margin:32px}h1{font-size:20px;margin:0 0 4px}.sub{color:#444;margin-bottom:20px}table{width:100%;border-collapse:collapse}td{border:1px solid #bbb;padding:8px;vertical-align:top}td:first-child{width:240px;font-weight:bold;background:#f2f2f2}.warn{border:2px solid #b00;color:#b00;padding:10px;font-weight:bold;margin-bottom:16px}@media print{body{margin:12mm}}</style></head>
@@ -240,4 +263,120 @@ export function printDanfse(settings: Settings, order: ServiceOrder, invoice: Nf
   if (!win) throw new Error('O navegador bloqueou a janela de impressão. Libere pop-up para o PDV e tente de novo.');
   win.document.write(danfseHtml(settings, order, invoice));
   win.document.close();
+}
+
+// ---------------------------------------------------------------------
+// Semiautomático + aba Notas fiscais (31/12/2026): OS entregue e paga
+// a partir da ativação gera rascunho sozinha; emitir continua sendo
+// toque humano. OS histórica/SHOficina nunca entra na fila automática.
+// ---------------------------------------------------------------------
+
+/** Ativação do semiautomático: 31/12/2026 13:33 (America/Sao_Paulo). */
+export const NFSE_SEMIAUTO_SINCE = '2026-12-31T16:33:00.000Z';
+
+export function nfseEligibleAuto(order: ServiceOrder): boolean {
+  if (order.status !== 'Entregue' || !order.paid) return false;
+  if (order.legacyId) return false; // histórica/SHOficina: só manual
+  const changed = order.statusChangedAt || '';
+  if (changed) return changed >= NFSE_SEMIAUTO_SINCE;
+  // OS antiga sem data do status: só dias depois da ativação.
+  return (order.deliveredAt || '') > '2026-12-31';
+}
+
+/** OS pronta/paga que pode gerar rascunho manual (inclusive antiga). */
+export function nfseEligibleManual(order: ServiceOrder): boolean {
+  return (order.status === 'Entregue' || order.status === 'Pronto') && order.paid;
+}
+
+export function nfseInvoiceFor(
+  invoices: NfseInvoice[], orderId: string, environment: NfseEnvironment,
+): NfseInvoice | undefined {
+  return invoices.find((i) => i.orderId === orderId && i.environment === environment
+    && ['rascunho', 'enviando', 'autorizada', 'rejeitada'].includes(i.status));
+}
+
+/** Selo da aba: aguardando confirmação + rejeitadas + elegíveis sem nota. */
+export function nfsePendingCount(
+  orders: ServiceOrder[], invoices: NfseInvoice[], environment: NfseEnvironment,
+): number {
+  const pendingInvoices = invoices.filter((i) => i.environment === environment
+    && ['rascunho', 'enviando', 'rejeitada'].includes(i.status)).length;
+  const semNota = orders.filter((o) => nfseEligibleAuto(o)
+    && !nfseInvoiceFor(invoices, o.id, environment)).length;
+  return pendingInvoices + semNota;
+}
+
+export function nfseCompetence(invoice: NfseInvoice): string {
+  return (invoice.authorizedAt || invoice.createdAt || '').slice(0, 7);
+}
+
+export function nfseMonthCsv(invoices: NfseInvoice[], orders: ServiceOrder[], month: string): string {
+  const byId = new Map(orders.map((o) => [o.id, o]));
+  const head = 'OS;Cliente;CPF/CNPJ;Ambiente;Status;Numero NFS-e;Chave;Competencia;Servico;Desconto;Total;Pecas fora';
+  const lines = invoices
+    .filter((i) => nfseCompetence(i) === month)
+    .map((i) => [
+      byId.get(i.orderId)?.number ?? '', i.takerName, i.takerDoc, i.environment, i.status,
+      i.nfseNumber, i.accessKey, nfseCompetence(i),
+      i.serviceAmount.toFixed(2).replace('.', ','), i.discount.toFixed(2).replace('.', ','),
+      Math.max(0, i.serviceAmount - i.discount).toFixed(2).replace('.', ','),
+      i.partsAmount.toFixed(2).replace('.', ','),
+    ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';'));
+  return [head, ...lines].join('\n');
+}
+
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array): number {
+  let crc = -1;
+  for (const b of bytes) crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ b) & 0xff];
+  return (crc ^ -1) >>> 0;
+}
+
+/** ZIP sem compressão (só guardar), para baixar os XMLs do mês de uma vez. */
+export function zipStore(files: { filename: string; content: string }[]): Blob {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let offset = 0;
+  for (const file of files) {
+    const name = enc.encode(file.filename);
+    const data = enc.encode(file.content);
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, name.length, true);
+    chunks.push(new Uint8Array(local.buffer), name, data);
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true);
+    cen.setUint16(4, 20, true);
+    cen.setUint16(6, 20, true);
+    cen.setUint32(16, crc, true);
+    cen.setUint32(20, data.length, true);
+    cen.setUint32(24, data.length, true);
+    cen.setUint16(28, name.length, true);
+    cen.setUint32(42, offset, true);
+    central.push(new Uint8Array(cen.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  const centralSize = central.reduce((sum, c) => sum + c.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, new Uint8Array(end.buffer)] as BlobPart[], { type: 'application/zip' });
 }

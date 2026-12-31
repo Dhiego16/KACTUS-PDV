@@ -700,6 +700,22 @@ export default function Notifications({
             <div className="field"><label>NBS</label>
               <input value={fiscal.nbs} onChange={(e) => setFiscal({ ...fiscal, nbs: e.target.value })} placeholder="120017000 na nota real da loja" />
             </div>
+            <div className="field"><label>IBS/CBS 2027</label>
+              <select value={fiscal.ibsCbsMode} onChange={(e) => setFiscal({ ...fiscal, ibsCbsMode: e.target.value as FiscalConfig['ibsCbsMode'] })}>
+                <option value="auto">Automático em 01/03/2027 (Simples)</option>
+                <option value="manual">Ligado já (testar em homologação)</option>
+                <option value="off">Desligado</option>
+              </select>
+            </div>
+            <div className="field"><label>CST IBS/CBS</label>
+              <input value={fiscal.ibsCbsCst} onChange={(e) => setFiscal({ ...fiscal, ibsCbsCst: e.target.value })} placeholder="000 = tributação integral" />
+            </div>
+            <div className="field"><label>cClassTrib IBS/CBS</label>
+              <input value={fiscal.ibsCbsClassTrib} onChange={(e) => setFiscal({ ...fiscal, ibsCbsClassTrib: e.target.value })} placeholder="000001 = tributada integralmente" />
+            </div>
+            <div className="field"><label>cIndOp IBS/CBS</label>
+              <input value={fiscal.ibsCbsIndOp} onChange={(e) => setFiscal({ ...fiscal, ibsCbsIndOp: e.target.value })} placeholder="050101 = serviço na loja" />
+            </div>
           </div>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
             <input type="checkbox" checked={fiscal.simplesCashBasis} onChange={(e) => setFiscal({ ...fiscal, simplesCashBasis: e.target.checked })} />

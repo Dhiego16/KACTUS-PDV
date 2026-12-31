@@ -57,8 +57,14 @@ export interface FiscalConfig {
   firstDpsNumber: number;
   /** cNBS opcional (obrigatório se informar IBS/CBS). */
   nbs: string;
-  /** IBS/CBS (reforma): vazio = grupo fora
-   * da DPS enquanto a obrigatoriedade não alcança a loja. */
+  /** IBS/CBS (reforma 2027): sugestão do Anexo VIII para 140201 +
+   * NBS 120017000 — cIndOp 050101 (serviço sobre bem móvel no
+   * estabelecimento), cClassTrib 000001/CST 000 (tributação
+   * integral). Editável; conferir nas notas técnicas oficiais.
+   * Modo: auto = grupo entra sozinho na competência de 01/03/2027
+   * (Simples sem regime regular, Ato Conjunto RFB/CGIBS 27/2026);
+   * manual = entra já (teste em homologação); off = nunca. */
+  ibsCbsMode: 'auto' | 'manual' | 'off';
   ibsCbsIndOp: string;
   ibsCbsCst: string;
   ibsCbsClassTrib: string;
@@ -87,9 +93,10 @@ export function defaultFiscalConfig(): FiscalConfig {
     series: 900,
     firstDpsNumber: 1,
     nbs: '120017000',
-    ibsCbsIndOp: '',
-    ibsCbsCst: '',
-    ibsCbsClassTrib: '',
+    ibsCbsMode: 'auto',
+    ibsCbsIndOp: '050101',
+    ibsCbsCst: '000',
+    ibsCbsClassTrib: '000001',
     accountantConfirmed: false,
   };
 }
@@ -123,9 +130,10 @@ export function normalizeFiscalConfig(raw: unknown): FiscalConfig {
     series: Math.max(1, Math.min(49999, Math.trunc(num(r.series, 900)) || 900)),
     firstDpsNumber: Math.max(1, Math.trunc(num(r.firstDpsNumber, 1)) || 1),
     nbs: String(r.nbs || '').replace(/\D/g, '') || '120017000',
-    ibsCbsIndOp: String(r.ibsCbsIndOp || '').replace(/\D/g, ''),
-    ibsCbsCst: String(r.ibsCbsCst || '').replace(/\D/g, ''),
-    ibsCbsClassTrib: String(r.ibsCbsClassTrib || '').replace(/\D/g, ''),
+    ibsCbsMode: r.ibsCbsMode === 'manual' || r.ibsCbsMode === 'off' ? r.ibsCbsMode : 'auto',
+    ibsCbsIndOp: String(r.ibsCbsIndOp || '').replace(/\D/g, '') || '050101',
+    ibsCbsCst: String(r.ibsCbsCst ?? '').replace(/\D/g, '') || '000',
+    ibsCbsClassTrib: String(r.ibsCbsClassTrib || '').replace(/\D/g, '') || '000001',
     accountantConfirmed: confirmed,
   };
 }
@@ -137,3 +145,13 @@ export function opSimpNac(regime: NfseRegime): number {
   return 1;
 }
 
+
+/** Data oficial do destaque IBS/CBS para Simples sem regime regular. */
+export const IBSCBS_START = '2027-03-01';
+
+/** Grupo IBSCBS entra nesta competência? */
+export function ibsCbsActive(cfg: FiscalConfig, competence: string): boolean {
+  if (cfg.ibsCbsMode === 'off') return false;
+  if (cfg.ibsCbsMode === 'manual') return true;
+  return competence >= IBSCBS_START;
+}
