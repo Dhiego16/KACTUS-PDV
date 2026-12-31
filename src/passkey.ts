@@ -49,7 +49,7 @@ export async function registerPasskey(name: string): Promise<void> {
   try {
     response = await startRegistration({ optionsJSON: opt.data.options });
   } catch {
-    throw new Error('Cadastro cancelado ou aparelho já cadastrado. Se já cadastrou neste aparelho, é só usar o botão de entrar com Face ID.');
+    throw new Error('Cadastro cancelado ou aparelho já cadastrado. Se já cadastrou neste aparelho, entre com o PIN que ele pede o Face ID sozinho na primeira vez.');
   }
   const ver = await call({ action: 'registerVerify', response, name, challengeId: opt.data.challengeId }, true);
   if (!ver.ok) throw new Error(String(ver.data.error || 'Não foi possível cadastrar esta chave.'));
