@@ -143,6 +143,7 @@ function parseDraft(raw: unknown, strict = true): Draft | null {
 export function createNfseHandler(
   deps: SupabaseDeps | null,
   env: Record<string, string | undefined> = process.env,
+  sefin: typeof sefinRequest = sefinRequest,
 ) {
   return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
     if (req.method !== 'POST') return send(res, 405, { error: 'Método não permitido.' });
@@ -352,6 +353,86 @@ export function createNfseHandler(
         });
       }
 
+      if (action === 'syncCancellations') {
+        if (caller.user.role !== 'admin') {
+          return send(res, 403, { error: 'Conferir cancelamentos no sistema nacional é só do Dono.' });
+        }
+        const cert = loadCertificate();
+        if (!cert) return send(res, 400, { error: 'Certificado A1 não instalado. O Dono instala em Dados da loja → Nota fiscal de serviço.' });
+        const rows = (await deps.rest(
+          'nfse_invoices?status=eq.autorizada&order=created_at.desc&limit=100&select=*',
+        )) as Row[];
+        const authorized = (Array.isArray(rows) ? rows : [])
+          .filter((r) => str(r.access_key).length === 50);
+        const updated: Row[] = [];
+        let unchanged = 0;
+        let failed = 0;
+        for (const invoice of authorized) {
+          const environment = str(invoice.environment) === 'producao' ? 'producao' : 'homologacao';
+          let found: { xml: string; reason: string } | null = null;
+          let queryFailed = false;
+          // Cancelamento direto (101101) e por substituição
+          // (105102), sempre sequência 1. GET sem tipo/sequência
+          // responde 405 na Sefin; 404 é "sem evento".
+          for (const tipo of ['101101', '105102']) {
+            const result = await sefin(
+              environment,
+              'GET',
+              `/nfse/${encodeURIComponent(str(invoice.access_key))}/eventos/${tipo}/1`,
+              cert,
+            );
+            if (result.networkError || result.status >= 500) { queryFailed = true; continue; }
+            if (result.status === 404) continue;
+            if (result.status !== 200 || !result.json) { queryFailed = true; continue; }
+            const eventos = Array.isArray(result.json.eventos) ? result.json.eventos : [result.json];
+            for (const rawEvento of eventos) {
+              if (!rawEvento || typeof rawEvento !== 'object') continue;
+              const evento = rawEvento as Row;
+              const b64 = str(evento.eventoXmlGZipB64) || str(evento.xmlEventoGZipB64)
+                || str(evento.pedidoRegistroEventoXmlGZipB64);
+              let xml = '';
+              if (b64) {
+                try { xml = gunzipB64(b64); } catch { xml = ''; }
+              }
+              const tipoEvento = str(evento.tipoEvento) || str(evento.tpEvento) || tipo;
+              if (tipoEvento !== tipo && !xml.includes(`<e${tipo}>`)) continue;
+              const motivo = (xml.match(/<xMotivo>([^<]*)<\/xMotivo>/)?.[1] || '').trim();
+              found = {
+                xml: xml || str(invoice.event_xml),
+                reason: motivo || (tipo === '105102'
+                  ? 'Cancelada por substituição no sistema nacional.'
+                  : 'Cancelada no sistema nacional (Portal Contribuinte).'),
+              };
+              break;
+            }
+            if (found) break;
+          }
+          if (!found) {
+            if (queryFailed) failed += 1;
+            else unchanged += 1;
+            continue;
+          }
+          const doneRows = (await deps.rest(`nfse_invoices?id=eq.${encodeURIComponent(str(invoice.id))}`, {
+            method: 'PATCH',
+            prefer: 'return=representation',
+            body: {
+              status: 'cancelada',
+              cancel_reason: found.reason.slice(0, 255),
+              event_xml: found.xml,
+              rejection: '',
+              updated_at: new Date().toISOString(),
+            },
+          })) as Row[];
+          if (doneRows?.[0]) updated.push(publicInvoice(doneRows[0]));
+        }
+        return send(res, 200, {
+          checked: authorized.length,
+          updated,
+          unchanged,
+          failed,
+        });
+      }
+
       if (action === 'draft' || action === 'emit') {
         if (!orderId) return send(res, 400, { error: 'Informe a OS.' });
         const draft = parseDraft(body.draft, action === 'emit');
@@ -521,7 +602,7 @@ export function createNfseHandler(
           body: { dps_id: id, dps_xml: signedXml, updated_at: new Date().toISOString() },
         });
 
-        const result = await sefinRequest(cfg.environment, 'POST', '/nfse', cert, {
+        const result = await sefin(cfg.environment, 'POST', '/nfse', cert, {
           dpsXmlGZipB64: gzipB64(signedXml),
         });
 
@@ -550,12 +631,12 @@ export function createNfseHandler(
         if (result.networkError || result.status >= 500 || !result.json) {
           // Resultado indefinido: pergunta pela mesma DPS antes de
           // qualquer nova tentativa (nunca gera número novo).
-          const consult = await sefinRequest(
+          const consult = await sefin(
             cfg.environment, 'GET', `/dps/${id.replace(/^DPS/, '')}`, cert,
           );
           const key = str(consult.json?.chaveAcesso);
           if (key) {
-            const byKey = await sefinRequest(cfg.environment, 'GET', `/nfse/${key}`, cert);
+            const byKey = await sefin(cfg.environment, 'GET', `/nfse/${key}`, cert);
             if (byKey.json?.nfseXmlGZipB64) {
               const xml = gunzipB64(str(byKey.json.nfseXmlGZipB64));
               const done = await finish({
@@ -625,7 +706,7 @@ export function createNfseHandler(
           eventAt: issuedAt,
         });
         const signedXml = signEnveloped('pedRegEvento', inf, cert);
-        const result = await sefinRequest(
+        const result = await sefin(
           environment,
           'POST',
           `/nfse/${encodeURIComponent(str(invoice.access_key))}/eventos`,

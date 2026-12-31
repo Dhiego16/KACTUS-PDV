@@ -247,6 +247,18 @@ export async function nfseCancel(invoiceId: string, reasonCode: number, reason: 
   return data.invoice as NfseInvoice;
 }
 
+export async function nfseSyncCancellations(): Promise<{
+  checked: number; updated: NfseInvoice[]; unchanged: number; failed: number;
+}> {
+  const data = await nfseCall({ action: 'syncCancellations' });
+  return {
+    checked: typeof data.checked === 'number' ? data.checked : 0,
+    updated: Array.isArray(data.updated) ? (data.updated as NfseInvoice[]) : [],
+    unchanged: typeof data.unchanged === 'number' ? data.unchanged : 0,
+    failed: typeof data.failed === 'number' ? data.failed : 0,
+  };
+}
+
 export async function nfseDownloadXml(invoiceId: string): Promise<void> {
   const data = await nfseCall({ action: 'xml', invoiceId });
   const xml = typeof data.xml === 'string' ? data.xml : '';
@@ -548,6 +560,39 @@ export function nfsePendingCount(
 
 export function nfseCompetence(invoice: NfseInvoice): string {
   return (invoice.authorizedAt || invoice.createdAt || '').slice(0, 7);
+}
+
+/** Dia da nota no fuso da loja, para o total de hoje/mês da aba. */
+export function nfseDayKey(invoice: NfseInvoice): string {
+  const raw = invoice.authorizedAt || invoice.createdAt || '';
+  const date = new Date(raw);
+  if (!raw || Number.isNaN(date.getTime())) return raw.slice(0, 10);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(date);
+}
+
+export interface NfseTotals {
+  lancadas: number;
+  autorizadas: number;
+  canceladas: number;
+  rejeitadasPendentes: number;
+  valorAutorizado: number;
+}
+
+/** Totais de um período já filtrado por ambiente (produção x teste). */
+export function nfseTotals(invoices: NfseInvoice[], period: string): NfseTotals {
+  const rows = period.length === 7
+    ? invoices.filter((i) => nfseDayKey(i).slice(0, 7) === period)
+    : invoices.filter((i) => nfseDayKey(i) === period);
+  const autorizadas = rows.filter((i) => i.status === 'autorizada');
+  return {
+    lancadas: rows.length,
+    autorizadas: autorizadas.length,
+    canceladas: rows.filter((i) => i.status === 'cancelada').length,
+    rejeitadasPendentes: rows.filter((i) => ['rejeitada', 'rascunho', 'enviando'].includes(i.status)).length,
+    valorAutorizado: autorizadas.reduce((sum, i) => sum + Math.max(0, i.serviceAmount - i.discount), 0),
+  };
 }
 
 export function nfseMonthCsv(invoices: NfseInvoice[], orders: ServiceOrder[], month: string): string {

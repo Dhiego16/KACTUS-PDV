@@ -15,6 +15,8 @@ import {
   nfseMonthCsv,
   nfseMonthXmls,
   nfseSaveDraft,
+  nfseTotals,
+  nfseSyncCancellations,
   normalizeFiscalConfig,
   zipStore,
   type NfseInvoice,
@@ -86,6 +88,11 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
     (i) => i.status === 'autorizada' && nfseCompetence(i) === month,
   );
   const totalMes = autorizadasMes.reduce((sum, i) => sum + Math.max(0, i.serviceAmount - i.discount), 0);
+  const hoje = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  const totaisHoje = nfseTotals(envInvoices, hoje);
+  const totaisMes = nfseTotals(envInvoices, month);
   const semNota = db.orders.filter(
     (o) => nfseEligibleManual(o) && !nfseInvoiceFor(invoices, o.id, env),
   );
@@ -106,6 +113,23 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
   }).filter(matchInvoice);
   const visibleSemNota = semNota.filter((o) => !q
     || `${o.number} ${customerById.get(o.customerId)?.name || ''}`.toLowerCase().includes(q));
+
+  async function conferirCancelamentos() {
+    setBusy('sync-cancel');
+    setError('');
+    try {
+      const result = await nfseSyncCancellations();
+      await reload();
+      if (result.updated.length) setFilter('canceladas');
+      void alertPopup(result.updated.length
+        ? `Cancelamentos conferidos no sistema nacional: ${result.updated.length} nota(s) atualizada(s) para cancelada (${result.updated.map((i) => `nº ${i.nfseNumber || '?'}`).join(', ')}). A OS volta a poder emitir nova nota.`
+        : `Cancelamentos conferidos no sistema nacional: nenhuma nota nova cancelada (${result.checked} autorizada(s) conferida(s)${result.failed ? `, ${result.failed} sem resposta da Sefin` : ''}).`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não consegui conferir os cancelamentos.');
+    } finally {
+      setBusy('');
+    }
+  }
 
   async function gerarRascunho(orderId: string) {
     const order = orderById.get(orderId);
@@ -272,6 +296,26 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
           <div className="field"><label>Autorizadas no mês</label><strong>{autorizadasMes.length} • {brl(totalMes)}</strong></div>
           <div className="field"><label>Rejeitadas</label><strong>{rejeitadas.length}</strong></div>
         </div>
+        <div className="grid-2">
+          <div className="field">
+            <label>Hoje ({env === 'producao' ? 'produção' : 'homologação/teste'})</label>
+            <strong>{totaisHoje.lancadas} lançada(s)</strong>
+            <div className="muted small">
+              {totaisHoje.autorizadas} autorizada(s) • {brl(totaisHoje.valorAutorizado)} autorizado
+              {' '}• {totaisHoje.canceladas} cancelada(s)
+              {' '}• {totaisHoje.rejeitadasPendentes} rejeitada(s)/pendente(s)
+            </div>
+          </div>
+          <div className="field">
+            <label>Mês {month} ({env === 'producao' ? 'produção' : 'homologação/teste'})</label>
+            <strong>{totaisMes.lancadas} lançada(s)</strong>
+            <div className="muted small">
+              {totaisMes.autorizadas} autorizada(s) • {brl(totaisMes.valorAutorizado)} autorizado
+              {' '}• {totaisMes.canceladas} cancelada(s)
+              {' '}• {totaisMes.rejeitadasPendentes} rejeitada(s)/pendente(s)
+            </div>
+          </div>
+        </div>
         <div className="grid-3">
           <div className="field"><label>Ambiente</label>
             <select value={env} onChange={(e) => setEnv(e.target.value as 'producao' | 'homologacao')}>
@@ -304,6 +348,11 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
           <button className="btn secondary" disabled={busy === 'xmls'} onClick={() => void exportarXmls()}>
             {busy === 'xmls' ? 'Exportando…' : 'Baixar XMLs do mês'}
           </button>
+          {user.role === 'admin' && (
+            <button className="btn secondary" disabled={busy === 'sync-cancel'} onClick={() => void conferirCancelamentos()}>
+              {busy === 'sync-cancel' ? 'Conferindo cancelamentos…' : 'Conferir cancelamentos no sistema nacional'}
+            </button>
+          )}
           <button className="btn secondary" onClick={() => void reload()}>Atualizar</button>
         </div>
         {error && <p className="error">{error}</p>}
@@ -327,6 +376,7 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
               {i.accessKey && <><br />Chave: {i.accessKey}</>}
               <br />{i.description}
               {i.rejection && i.status !== 'autorizada' && <><br />{i.rejection}</>}
+              {i.status === 'cancelada' && i.cancelReason && <><br />Cancelamento: {i.cancelReason}</>}
             </p>
             <div className="actions">
               <button className="btn secondary" onClick={() => setOpenOrderId(openOrderId === i.orderId ? null : i.orderId)}>

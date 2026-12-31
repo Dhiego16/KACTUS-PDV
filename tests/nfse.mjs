@@ -606,4 +606,105 @@ await t('DANFSe no padrão nacional a partir do XML autorizado', () => {
   }
 });
 
+
+await t('conferir cancelamentos: portal cancela, PDV atualiza e OS libera', async () => {
+  const users = {
+    'u-admin': { id: 'u-admin', authUuid: '00000000-0000-4000-8000-000000000001', name: 'Dono', role: 'admin', active: true },
+    'u-caixa': { id: 'u-caixa', authUuid: '00000000-0000-4000-8000-000000000002', name: 'Atendente', role: 'caixa', active: true },
+  };
+  const rows = [
+    { id: 'i15', order_id: 'o15', environment: 'producao', status: 'autorizada', nfse_number: '15',
+      access_key: '1'.repeat(50), service_amount: 240, discount: 0, parts_amount: 0,
+      taker_name: 'Cliente', taker_doc: '', description: 'Serviço', nfse_xml: '<NFSe/>', event_xml: '',
+      cancel_reason: '', rejection: '', authorized_at: '2026-12-31T16:51:52Z',
+      created_at: '2026-12-31T16:51:36Z', updated_at: '2026-12-31T16:51:52Z' },
+    { id: 'i19', order_id: 'o19', environment: 'producao', status: 'autorizada', nfse_number: '19',
+      access_key: '2'.repeat(50), service_amount: 240, discount: 0, parts_amount: 0,
+      taker_name: 'Cliente', taker_doc: '', description: 'Serviço', nfse_xml: '<NFSe/>', event_xml: '',
+      cancel_reason: '', rejection: '', authorized_at: '2026-12-31T18:28:32Z',
+      created_at: '2026-12-31T18:28:20Z', updated_at: '2026-12-31T18:28:32Z' },
+  ];
+  const deps = {
+    jwtSecret: 'segredo-teste',
+    async rpc(name, args) {
+      if (name === 'auth_lookup_user_by_id') {
+        const user = users[args.p_user_id];
+        return user ? { user, credential: { tokenVersion: 1 } } : null;
+      }
+      throw new Error(name);
+    },
+    async rest(path, init = {}) {
+      if (path.startsWith('settings?')) return [{ cnpj: settings.cnpj, fiscal_config: { ...settings.fiscal, environment: 'producao', productionUnlocked: true } }];
+      if (path.startsWith('nfse_certificate?')) return [];
+      if (path.startsWith('nfse_invoices?status=eq.autorizada')) return rows.filter((r) => r.status === 'autorizada');
+      if (path.startsWith('nfse_invoices?id=') && init.method === 'PATCH') {
+        const row = rows.find((r) => path.includes(encodeURIComponent(r.id)));
+        Object.assign(row, init.body);
+        return [row];
+      }
+      throw new Error(path);
+    },
+  };
+  const eventXml = '<evento><infEvento><e101101><xDesc>Cancelamento de NFS-e</xDesc>'
+    + '<cMotivo>1</cMotivo><xMotivo>Cancelada no Portal Contribuinte pelo dono</xMotivo></e101101></infEvento></evento>';
+  const calls = [];
+  const fakeSefin = async (env, method, path) => {
+    calls.push(`${env} ${method} ${path}`);
+    if (path.includes('/eventos/101101/1') && path.includes('1'.repeat(50))) {
+      return { status: 200, networkError: false, json: { eventos: [{ tipoEvento: '101101', eventoXmlGZipB64: server.gzipB64(eventXml) }] } };
+    }
+    return { status: 404, networkError: false, json: null };
+  };
+  const pfx = makePfx();
+  const handler = handlerMod.createNfseHandler(deps, {
+    NFSE_ALLOW_PRODUCTION: '1',
+    NFSE_CERT_PFX_BASE64: pfx.toString('base64'),
+    NFSE_CERT_PASSWORD: 'senha-teste',
+  }, fakeSefin);
+  const call = async (user, body) => {
+    const { token } = supabaseMod.signStaffJwt(deps, user, 1);
+    let status = 0; let payload = null;
+    await handler(
+      { method: 'POST', headers: { authorization: `Bearer ${token}` }, body },
+      { status(c) { status = c; return this; }, json(b) { payload = b; } },
+    );
+    return { status, payload };
+  };
+  assert.equal((await call(users['u-caixa'], { action: 'syncCancellations' })).status, 403);
+  const sync = await call(users['u-admin'], { action: 'syncCancellations' });
+  assert.equal(sync.status, 200);
+  assert.equal(sync.payload.checked, 2);
+  assert.equal(sync.payload.updated.length, 1);
+  assert.equal(sync.payload.updated[0].nfseNumber, '15');
+  assert.equal(sync.payload.updated[0].status, 'cancelada');
+  assert.equal(sync.payload.unchanged, 1);
+  assert.equal(rows[0].status, 'cancelada');
+  assert.match(rows[0].cancel_reason, /Portal Contribuinte/);
+  assert.equal(rows[0].event_xml, eventXml);
+  assert.equal(rows[0].nfse_xml, '<NFSe/>'); // XML original preservado
+  assert.equal(rows[1].status, 'autorizada');
+  assert.ok(calls.some((c) => c.includes('/eventos/101101/1')));
+  // OS da nota cancelada volta a ficar sem nota viva (pode emitir nova).
+  assert.equal(front.nfseInvoiceFor(
+    rows.map((r) => ({ id: r.id, orderId: r.order_id, environment: r.environment, status: r.status })),
+    'o15', 'producao',
+  ), undefined);
+});
+
+
+await t('totais hoje/mês: lançadas, autorizadas, canceladas e valor sem cancelada', () => {
+  const mk = (status, valor, dia = '2026-12-31T18:00:00.000Z') => ({
+    id: Math.random().toString(), orderId: 'o', environment: 'producao', status,
+    serviceAmount: valor, discount: 0, authorizedAt: dia, createdAt: dia,
+  });
+  const rows = [mk('autorizada', 240), mk('cancelada', 240), mk('rejeitada', 180),
+    mk('rascunho', 100), mk('autorizada', 350, '2026-12-30T18:00:00.000Z')];
+  assert.deepEqual(front.nfseTotals(rows, '2026-12-31'), {
+    lancadas: 4, autorizadas: 1, canceladas: 1, rejeitadasPendentes: 2, valorAutorizado: 240,
+  });
+  assert.deepEqual(front.nfseTotals(rows, '2026-12'), {
+    lancadas: 5, autorizadas: 2, canceladas: 1, rejeitadasPendentes: 2, valorAutorizado: 590,
+  });
+});
+
 console.log(`nfse: ${n} testes ok`);
