@@ -6,7 +6,9 @@ import { dayISO, orderTotal } from './store';
  * - OS conta pela data de ENTRADA (createdAt) no período;
  * - dinheiro recebido conta pela data da VENDA no caixa (sales);
  * - OS histórica do SHOficina (legacyId) fica separada da lançada no
- *   PDV e nunca entra no caixa (não gerou venda);
+ *   PDV; a já PAGA lá entra no recebido do período pela data de
+ *   entrega/pagamento e pela forma registrada (31/12/2026), sem
+ *   duplicar OS cobrada por venda do PDV;
  * - aparelho lançado no PDV entra uma vez só, pela venda do caixa;
  *   aparelho importado do SHOficina fica no histórico sem caixa;
  * - lucro só onde há custo conhecido (custo lançado na peça da OS ou
@@ -157,6 +159,31 @@ function compute(db: DB, period: ReportPeriod) {
     && !deviceSaleIds.has(s.id)
     && s.items.some((i) => !i.orderId && !i.subscriptionId)).length;
   for (const b of Object.values(buckets)) b.total = r2(b.total);
+
+  // Importada já paga no SHOficina (31/12/2026): entra no recebido
+  // do período (data de entrega/pagamento) e nas formas, sem venda
+  // no PDV. Cobrada por venda aqui fica fora (já contou na venda).
+  const coveredBySale = new Set<string>();
+  for (const s of db.sales) {
+    if (s.orderId) coveredBySale.add(s.orderId);
+    for (const id of s.orderIds || []) coveredBySale.add(id);
+    for (const i of s.items) if (i.orderId) coveredBySale.add(i.orderId);
+  }
+  const importedPaid = db.orders.filter((o) => o.legacyId && o.paid
+    && (o.paymentMethod || '').trim() && o.paymentMethod.trim() !== 'Não informado'
+    && !coveredBySale.has(o.id)
+    && inPeriod(o.deliveredAt || o.statusChangedAt || '', period)
+    && orderTotal(o) > 0);
+  for (const o of importedPaid) {
+    const total = orderTotal(o);
+    recebidoCaixa += total;
+    buckets.os.total = r2(buckets.os.total + total);
+    osSaleIds.add(o.id);
+    const method = o.paymentMethod.trim();
+    payMap.set(method, (payMap.get(method) || 0) + total);
+    osPayMap.set(method, (osPayMap.get(method) || 0) + total);
+  }
+  buckets.os.count = osSaleIds.size;
 
   const historicoAparelho = db.deviceSales.filter((d) => d.legacyId && inPeriod(d.createdAt, period));
   const expenses = db.expenses.filter((e) => inPeriod(e.createdAt, period));
