@@ -2,7 +2,7 @@
 // que já existem (vendas, OS, despesas, sessões de caixa). Lógica pura
 // e testável; a tela é components/DayClose.tsx.
 import type { DB } from './types';
-import { brl, dayISO } from './store';
+import { brl, dayISO, orderTotal } from './store';
 
 export interface DayClose {
   date: string;
@@ -10,6 +10,11 @@ export interface DayClose {
   salesTotal: number;
   byMethod: { method: string; count: number; total: number }[];
   deliveredCount: number;
+  /** OS importadas do SHOficina já pagas lá, entregues/pagas no dia
+   * (31/12/2026): entram no relatório do dia pela forma registrada,
+   * sem duplicar OS cobrada por venda do PDV. */
+  importedPaidCount: number;
+  importedPaidTotal: number;
   /** Valor recebido de OS no dia (itens de OS nas vendas do dia). */
   osReceived: number;
   osReceivedCount: number;
@@ -34,6 +39,31 @@ export function computeDayClose(db: DB, date: string): DayClose {
     cur.total += s.total;
     byMethodMap.set(method, cur);
   }
+  const delivered = db.orders.filter((o) => o.deliveredAt && dayISO(o.deliveredAt) === date);
+
+  // Importada paga no SHOficina (31/12/2026): sem venda no PDV, mas o
+  // dinheiro/cartão entrou na loja naquele dia — entra no relatório
+  // pela data de entrega/pagamento. OS cobrada por venda do PDV fica
+  // fora daqui (já contou na venda, não duplica).
+  const coveredBySale = new Set<string>();
+  for (const s of db.sales) {
+    if (s.orderId) coveredBySale.add(s.orderId);
+    for (const id of s.orderIds || []) coveredBySale.add(id);
+    for (const i of s.items) if (i.orderId) coveredBySale.add(i.orderId);
+  }
+  const importedPaid = db.orders.filter((o) => o.legacyId && o.paid
+    && (o.paymentMethod || '').trim() && o.paymentMethod.trim() !== 'Não informado'
+    && !coveredBySale.has(o.id)
+    && dayISO(o.deliveredAt || o.statusChangedAt || '') === date
+    && orderTotal(o) > 0);
+  const importedPaidTotal = importedPaid.reduce((sum, o) => sum + orderTotal(o), 0);
+  for (const o of importedPaid) {
+    const method = o.paymentMethod.trim();
+    const cur = byMethodMap.get(method) || { method, count: 0, total: 0 };
+    cur.count += 1;
+    cur.total += orderTotal(o);
+    byMethodMap.set(method, cur);
+  }
   const order = ['Dinheiro', 'Pix', 'Cartão de crédito', 'Cartão de débito', 'Cartão'];
   const byMethod = [...byMethodMap.values()].sort((a, b) => {
     const ia = order.indexOf(a.method);
@@ -41,7 +71,6 @@ export function computeDayClose(db: DB, date: string): DayClose {
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || b.total - a.total;
   });
 
-  const delivered = db.orders.filter((o) => o.deliveredAt && dayISO(o.deliveredAt) === date);
 
   // Recebido de OS: itens marcados com orderId nas vendas do dia. Venda
   // antiga sem item marcado mas com orderId conta o total da venda.
@@ -62,6 +91,9 @@ export function computeDayClose(db: DB, date: string): DayClose {
     }
   }
 
+  osReceived += importedPaidTotal;
+  for (const o of importedPaid) osIds.add(o.id);
+
   const expenses = db.expenses.filter((e) => dayISO(e.createdAt) === date);
   const sumKind = (kind: string) =>
     expenses.filter((e) => e.kind === kind).reduce((sum, e) => sum + e.amount, 0);
@@ -78,15 +110,21 @@ export function computeDayClose(db: DB, date: string): DayClose {
   const openingBalance = session ? session.openingBalance : 0;
   const cashSales = sales
     .filter((s) => s.paymentMethod === 'Dinheiro')
-    .reduce((sum, s) => sum + s.total, 0);
+    .reduce((sum, s) => sum + s.total, 0)
+    // Importada paga só em dinheiro também está na gaveta; dividido
+    // não entra (o PDV não guarda quanto foi a parte em dinheiro).
+    + importedPaid.filter((o) => o.paymentMethod.trim() === 'Dinheiro')
+      .reduce((sum, o) => sum + orderTotal(o), 0);
   const expectedCash = openingBalance + cashSales + suprimentoTotal - expensesTotal - sangriaTotal;
 
   return {
     date,
     salesCount: sales.length,
-    salesTotal: sales.reduce((sum, s) => sum + s.total, 0),
+    salesTotal: sales.reduce((sum, s) => sum + s.total, 0) + importedPaidTotal,
     byMethod,
     deliveredCount: delivered.length,
+    importedPaidCount: importedPaid.length,
+    importedPaidTotal,
     osReceived,
     osReceivedCount: osIds.size,
     expensesTotal,
@@ -106,6 +144,7 @@ export function dayCloseText(close: DayClose, shopName: string): string {
     `Vendas: ${close.salesCount} • Total: ${brl(close.salesTotal)}`,
     ...close.byMethod.map((x) => `  ${x.method}: ${x.count}x • ${brl(x.total)}`),
     `OS entregues: ${close.deliveredCount}`,
+    ...(close.importedPaidCount ? [`OS importadas já pagas: ${close.importedPaidCount} • ${brl(close.importedPaidTotal)} (incluídas nas formas acima)`] : []),
     `Recebido de OS: ${brl(close.osReceived)} (${close.osReceivedCount} OS)`,
     `Despesas: ${brl(close.expensesTotal)}`,
     `Sangrias: ${brl(close.sangriaTotal)} • Suprimentos: ${brl(close.suprimentoTotal)}`,
