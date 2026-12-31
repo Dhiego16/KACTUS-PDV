@@ -11,7 +11,7 @@ export interface ApiResponse {
   status(code: number): ApiResponse;
   json(body: unknown): void;
   /** Opcional: cookie de renovação do login Supabase (Set-Cookie). */
-  setHeader?(name: string, value: string): void;
+  setHeader?(name: string, value: string | string[]): void;
 }
 
 export function send(res: ApiResponse, code: number, body: unknown): void {
