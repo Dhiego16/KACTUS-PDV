@@ -1,5 +1,6 @@
 import type { DB, OrderStatus } from './types';
 import { dayISO, orderTotal } from './store';
+import { importedPaidMethod, importedPaidOrders } from './importedPaid';
 
 /** Relatório financeiro do Dono (30/12/2026, pedido do Dhiego).
  * Critérios, rotulados na tela:
@@ -163,23 +164,13 @@ function compute(db: DB, period: ReportPeriod) {
   // Importada já paga no SHOficina (31/12/2026): entra no recebido
   // do período (data de entrega/pagamento) e nas formas, sem venda
   // no PDV. Cobrada por venda aqui fica fora (já contou na venda).
-  const coveredBySale = new Set<string>();
-  for (const s of db.sales) {
-    if (s.orderId) coveredBySale.add(s.orderId);
-    for (const id of s.orderIds || []) coveredBySale.add(id);
-    for (const i of s.items) if (i.orderId) coveredBySale.add(i.orderId);
-  }
-  const importedPaid = db.orders.filter((o) => o.legacyId && o.paid
-    && (o.paymentMethod || '').trim() && o.paymentMethod.trim() !== 'Não informado'
-    && !coveredBySale.has(o.id)
-    && inPeriod(o.deliveredAt || o.statusChangedAt || '', period)
-    && orderTotal(o) > 0);
+  const importedPaid = importedPaidOrders(db, (day) => !!day && day >= period.start && day <= period.end);
   for (const o of importedPaid) {
     const total = orderTotal(o);
     recebidoCaixa += total;
     buckets.os.total = r2(buckets.os.total + total);
     osSaleIds.add(o.id);
-    const method = o.paymentMethod.trim();
+    const method = importedPaidMethod(o);
     payMap.set(method, (payMap.get(method) || 0) + total);
     osPayMap.set(method, (osPayMap.get(method) || 0) + total);
   }
