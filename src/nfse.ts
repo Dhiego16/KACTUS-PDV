@@ -156,10 +156,21 @@ export function nfseDraftFromOrder(
   const device = `${order.deviceBrand} ${order.deviceModel}`.trim();
   const done = (order.serviceDone || '').trim();
   const items = (order.parts || []).map((p) => `${p.qty}x ${p.name}`).join(', ');
+  const diaBr = (raw?: string) => {
+    const dia = (raw || '').slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(dia) ? dia.split('-').reverse().join('/') : '';
+  };
+  const aberta = diaBr(order.createdAt);
+  const concluida = diaBr(order.deliveredAt || order.statusChangedAt);
+  const datas = [
+    aberta ? `OS aberta em ${aberta}` : '',
+    concluida ? `serviço concluído/entregue em ${concluida}` : '',
+  ].filter(Boolean).join('; ');
   const description = [
     `Serviço de conserto/manutenção${device ? ` — ${device}` : ''} (OS #${order.number})`,
     done || items,
-  ].filter(Boolean).join(': ').slice(0, 2000);
+    datas,
+  ].filter(Boolean).join(': ').replace(/: ([^:]*OS aberta)/, '. $1').slice(0, 2000);
   return {
     takerName: customer?.name || '',
     takerDoc: customer?.cpf || '',

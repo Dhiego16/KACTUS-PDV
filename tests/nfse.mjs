@@ -100,6 +100,7 @@ await t('peça do estoque fica fora; avulso e mão de obra são serviço', () =>
   assert.match(front.nfseDraftError({ ...draft, takerDoc: '11111111111' }), /inválido/);
   // Competência = saída/entrega da OS, não o dia de lançar a nota.
   assert.equal(draft.competenceDate, '2026-12-10');
+  assert.match(draft.description, /OS #1001.*OS aberta em 01\/12\/2026; serviço concluído\/entregue em 10\/12\/2026/);
   assert.equal(front.nfseCompetenceFromOrder({ ...order, deliveredAt: '', statusChangedAt: '2026-12-09T12:00:00Z' }), '2026-12-09');
   assert.match(front.nfseDraftError({ ...draft, takerName: '', competenceDate: '2999-01-01' }), /E0015|futura/);
   assert.match(front.nfseCompetenceWarning('2020-01-15') || '', /mês anterior.*DAS/);
