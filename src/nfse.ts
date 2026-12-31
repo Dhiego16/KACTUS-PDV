@@ -272,29 +272,37 @@ export interface DanfseData {
   chave: string; numero: string; dpsNumero: string; dpsSerie: string;
   competencia: string; emissao: string; emissaoDps: string; ambiente: string;
   prestadorNome: string; prestadorDoc: string; prestadorEndereco: string;
-  prestadorMunicipio: string; prestadorCep: string; prestadorFone: string; prestadorEmail: string;
+  prestadorMunicipio: string; prestadorIbge: string; prestadorCep: string; prestadorFone: string; prestadorEmail: string;
   tomadorNome: string; tomadorDoc: string;
-  tomadorEndereco: string; tomadorMunicipio: string; tomadorCep: string;
+  tomadorEndereco: string; tomadorMunicipio: string; tomadorIbge: string; tomadorCep: string;
   tomadorFone: string; tomadorEmail: string;
   ambienteGerador: string; bcIssqn: number | null; aliquotaIss: number | null;
   issRetido: boolean;
   codigoNacional: string; descricaoCodigo: string; nbs: string; descricaoNbs: string;
   localPrestacao: string; descricaoServico: string;
-  valorServico: number; desconto: number; valorLiquido: number;
-  percentualSimples: number; issApurado: number; retencaoIss: number;
+  valorServico: number; desconto: number; descontoCondicionado: number; valorLiquido: number;
+  percentualSimples: number; issApurado: number; retencaoIss: number; totalRetencoes: number;
+  exclusoesIbs: number | null;
   opSimpNac: string; regApTribSN: string;
 }
 
 const num = (v: string) => Number(String(v).replace(',', '.')) || 0;
 const dataBr = (iso: string) => {
   const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : '—';
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '-';
 };
 const dataHoraBr = (iso: string) => {
   const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
   return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}:${m[6]}` : dataBr(iso);
 };
-const chaveGrupos = (chave: string) => chave.replace(/(\d{4})(?=\d)/g, '$1 ');
+const municipioUf = (v: string) => {
+  const t = (v || '').trim();
+  if (!t) return '';
+  if (t === 'Senador Canedo') return 'Senador Canedo / GO';
+  if (t.includes('/')) return t;
+  const m = t.match(/^(.*?)\s*-\s*([A-Z]{2})$/);
+  return m ? `${m[1]} / ${m[2]}` : t;
+};
 
 export function danfseDataFromXml(xml: string, settings: Settings, invoice: NfseInvoice): DanfseData {
   const cfg = normalizeFiscalConfig(settings.fiscal);
@@ -309,21 +317,27 @@ export function danfseDataFromXml(xml: string, settings: Settings, invoice: Nfse
   const pAliq = xmlTag(xml, 'pAliq');
   const vIssqn = xmlTag(xml, 'vISSQN');
   const ambGer = xmlTag(xml, 'ambGer');
-  const enderecoXml = [xmlTag(ender, 'xLgr'), xmlTag(ender, 'nro') && `nº ${xmlTag(ender, 'nro')}`, xmlTag(ender, 'xBairro')]
+  const issRetido = xmlTag(xml, 'tpRetISSQN') === '2' || invoice.issRetention === 2;
+  const retencaoIss = issRetido && vIssqn ? num(vIssqn) : 0;
+  const desconto = xmlTag(xml, 'vDescIncond') ? num(xmlTag(xml, 'vDescIncond')) : invoice.discount;
+  const valorServico = num(xmlTag(xml, 'vServ')) || invoice.serviceAmount;
+  const enderecoXml = [xmlTag(ender, 'xLgr'), xmlTag(ender, 'nro'), xmlTag(ender, 'xBairro')]
     .filter(Boolean).join(', ');
+  const tomadorIbge = xmlTag(tomaEnderNac, 'cMun') || (invoice.takerAddress ? invoice.takerCityCode : '');
   return {
-    chave: invoice.accessKey || (xml.match(/Id="NFS(\d{50})"/)?.[1] ?? ''),
+    chave: invoice.accessKey || (xml.match(/Id="NFS([A-Za-z0-9]{50})"/)?.[1] ?? ''),
     numero: xmlTag(xml, 'nNFSe') || invoice.nfseNumber,
     dpsNumero: xmlTag(xml, 'nDPS') || String(invoice.dpsNumber ?? ''),
     dpsSerie: xmlTag(xml, 'serie') || String(invoice.dpsSeries ?? ''),
     competencia: dataBr(xmlTag(xml, 'dCompet') || invoice.authorizedAt || invoice.createdAt),
     emissao: dataHoraBr(xmlTag(xml, 'dhProc') || invoice.authorizedAt || invoice.createdAt),
     emissaoDps: dataHoraBr(xmlTag(xml, 'dhEmi') || invoice.createdAt),
-    ambiente: invoice.environment === 'producao' ? 'Produção' : 'Produção Restrita (homologação)',
+    ambiente: invoice.environment === 'producao' ? 'Produção' : 'Homologação',
     prestadorNome: xmlTag(emit, 'xNome') || settings.shopName,
     prestadorDoc: xmlTag(emit, 'CNPJ') || settings.cnpj || '',
     prestadorEndereco: enderecoXml || settings.address,
-    prestadorMunicipio: xmlTag(xml, 'xLocEmi') || 'Senador Canedo-GO',
+    prestadorMunicipio: municipioUf(xmlTag(xml, 'xLocEmi') || 'Senador Canedo-GO'),
+    prestadorIbge: xmlTag(ender, 'cMun') || '5220454',
     prestadorCep: xmlTag(ender, 'CEP'),
     prestadorFone: xmlTag(emit, 'fone') || settings.phone || '',
     prestadorEmail: xmlTag(emit, 'email'),
@@ -331,32 +345,36 @@ export function danfseDataFromXml(xml: string, settings: Settings, invoice: Nfse
     tomadorDoc: xmlTag(toma, 'CPF') || xmlTag(toma, 'CNPJ') || invoice.takerDoc,
     tomadorEndereco: [xmlTag(tomaEnd, 'xLgr'), xmlTag(tomaEnd, 'nro'), xmlTag(tomaEnd, 'xBairro')].filter(Boolean).join(', ')
       || [invoice.takerAddress, invoice.takerDistrict].filter(Boolean).join(', '),
-    tomadorMunicipio: xmlTag(xml, 'xLocPrestacao') && xmlTag(tomaEnderNac, 'cMun') === '5220454' ? 'Senador Canedo-GO' : (xmlTag(tomaEnderNac, 'cMun') || ''),
+    tomadorMunicipio: tomadorIbge === '5220454' ? 'Senador Canedo / GO' : tomadorIbge,
+    tomadorIbge,
     tomadorCep: xmlTag(tomaEnderNac, 'CEP') || invoice.takerCep || '',
     tomadorFone: xmlTag(toma, 'fone') || invoice.takerPhone || '',
     tomadorEmail: xmlTag(toma, 'email') || invoice.takerEmail || '',
-    // ambGer não é ambiente: 1 = Prefeitura, 2 = Sistema Nacional.
-    // Produção/homologação é o tpAmb. O portal rotula ambGer=2 como
-    // "Ambiente de Homologação" até em nota de produção (notas 11 e 15).
-    ambienteGerador: ambGer === '1' ? 'Prefeitura' : 'Sistema Nacional',
+    // Rótulo igual ao DANFSe do portal/manual 11: ambGer=2 sai como
+    // "Ambiente de Homologação" até em nota de produção. Quem diz se
+    // vale como nota é o Tipo de Ambiente (tpAmb), logo abaixo.
+    ambienteGerador: ambGer === '1' ? 'Prefeitura' : 'Ambiente de Homologação',
     bcIssqn: vBc ? num(vBc) : null,
     aliquotaIss: pAliq ? num(pAliq) : null,
-    issRetido: xmlTag(xml, 'tpRetISSQN') === '2' || invoice.issRetention === 2,
+    issRetido,
     codigoNacional: xmlTag(xml, 'cTribNac') || cfg.nationalCode,
     descricaoCodigo: xmlTag(xml, 'xTribNac') || 'Assistência técnica.',
     nbs: xmlTag(xml, 'cNBS') || cfg.nbs,
     descricaoNbs: xmlTag(xml, 'xNBS'),
-    localPrestacao: xmlTag(xml, 'xLocPrestacao') || 'Senador Canedo-GO',
+    localPrestacao: municipioUf(xmlTag(xml, 'xLocPrestacao') || 'Senador Canedo-GO'),
     descricaoServico: xmlTag(xml, 'xDescServ') || invoice.description,
-    valorServico: num(xmlTag(xml, 'vServ')) || invoice.serviceAmount,
-    desconto: invoice.discount,
-    valorLiquido: num(xmlTag(xml, 'vLiq')) || total,
+    valorServico,
+    desconto,
+    descontoCondicionado: num(xmlTag(xml, 'vDescCond')),
+    valorLiquido: num(xmlTag(xml, 'vLiq')) || Math.max(0, valorServico - desconto - retencaoIss) || total,
     percentualSimples: pct,
     // Só o que o XML autorizado traz: sem retenção no Simples a
     // Sefin não gera vBC/pAliq/vISSQN (pAliq proibida, E0625) e o
-    // DANFSe oficial mostra "—". Não inventar BC/alíquota/ISS.
+    // DANFSe oficial mostra "-". Não inventar BC/alíquota/ISS.
     issApurado: vIssqn ? num(vIssqn) : 0,
-    retencaoIss: xmlTag(xml, 'tpRetISSQN') === '2' && vIssqn ? num(vIssqn) : 0,
+    retencaoIss,
+    totalRetencoes: xmlTag(xml, 'vTotalRet') ? num(xmlTag(xml, 'vTotalRet')) : retencaoIss,
+    exclusoesIbs: issRetido ? retencaoIss : null,
     opSimpNac: xmlTag(xml, 'opSimpNac'),
     regApTribSN: xmlTag(xml, 'regApTribSN'),
   };
@@ -365,64 +383,85 @@ export function danfseDataFromXml(xml: string, settings: Settings, invoice: Nfse
 export function danfseHtml(settings: Settings, order: ServiceOrder, invoice: NfseInvoice, xml = ''): string {
   const cfg = normalizeFiscalConfig(settings.fiscal);
   const d = danfseDataFromXml(xml, settings, invoice);
-  const total = Math.max(0, d.valorServico - d.desconto);
   const pct = d.percentualSimples.toFixed(2).replace('.', ',');
-  const campo = (rotulo: string, valor: string) =>
-    `<div class="campo"><span>${esc(rotulo)}</span><strong>${esc(valor || '—')}</strong></div>`;
   const ibs = ibsCbsActive(cfg, (invoice.authorizedAt || invoice.createdAt || '').slice(0, 10));
+  const fone = (v: string) => {
+    const n = (v || '').replace(/\D/g, '');
+    if (n.length === 11) return `(${n.slice(0, 2)}) ${n.slice(2, 7)}-${n.slice(7)}`;
+    if (n.length === 10) return `(${n.slice(0, 2)}) ${n.slice(2, 6)}-${n.slice(6)}`;
+    return v || '-';
+  };
+  const cep = (v: string) => {
+    const n = (v || '').replace(/\D/g, '');
+    return n.length === 8 ? `${n.slice(0, 2)}.${n.slice(2, 5)}-${n.slice(5)}` : (v || '-');
+  };
+  const codigo = (v: string) => /^\d{6}$/.test(v) ? `${v.slice(0, 2)}.${v.slice(2, 4)}.${v.slice(4)}` : (v || '-');
+  const nbsFmt = (v: string) => /^\d{9}$/.test(v)
+    ? `${v[0]}.${v.slice(1, 5)}.${v.slice(5, 7)}.${v.slice(7)}` : (v || '-');
+  const ibgeCep = (ibge: string, cepV: string) => ibge || cepV ? `${ibge || '-'} / ${cep(cepV)}` : '-';
+  const campo = (rotulo: string, valor: string, classe = '') =>
+    `<div class="cell ${classe}"><span>${esc(rotulo)}</span><div>${esc(valor || '-')}</div></div>`;
+  const titulo = (rotulo: string) => `<div class="cell titulo">${esc(rotulo)}</div>`;
+  const money = (v: number) => brl(v).replace(/\u00a0/g, ' ');
+  const local = d.localPrestacao ? `${d.localPrestacao} / BR` : '-';
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>DANFSe NFS-e ${esc(d.numero)} OS #${order.number}</title>
 <style>
-@page{size:A4;margin:10mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:11px;background:#fff}
-.doc{border:1.5px solid #111}.topo{display:flex;justify-content:space-between;border-bottom:1.5px solid #111;padding:6px 8px;font-size:10px}
-h1{font-size:16px;text-align:center;margin:6px 0 2px}.sub{text-align:center;color:#333;margin-bottom:6px}
-.bloco{border-top:1px solid #111;padding:5px 8px}.bloco h2{font-size:11px;margin:0 0 4px;letter-spacing:.4px}
-.grade{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 10px}.grade3{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 10px}
-.grade2{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}
-.campo span{display:block;font-size:9px;color:#444;text-transform:uppercase}.campo strong{font-size:11px;word-break:break-word}
-.chave{font-size:12px;letter-spacing:.5px}.qr{float:right;text-align:center;margin:0 0 6px 12px;font-size:9px;color:#333}
-.warn{border:2px solid #b00;color:#b00;padding:8px;font-weight:bold;text-align:center;margin:6px}
-.canhoto{display:flex;justify-content:space-between;border-top:1px dashed #111;padding:6px 8px;font-size:10px}
-@media print{body{margin:0}}
+@page{size:A4;margin:8mm}*{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;color:#000;margin:0;font-size:10px;background:#fff}
+.doc{border:1px solid #000;height:280mm;display:flex;flex-direction:column}
+.topo{display:grid;grid-template-columns:28% 44% 28%;background:#f0f0f0;border-bottom:1px solid #000;align-items:center;padding:4px 6px}
+.logo{font-size:26px;font-weight:800;line-height:.9}.logo .n{color:#1b7a43}.logo .f{color:#f2b705}.logo .s{color:#145da0}.logo .e{color:#7a9e43;font-size:24px}
+.logo small{display:block;font-size:8px;font-weight:400;color:#555;margin-top:2px}
+.topo h1{font-size:13px;text-align:center;margin:0;line-height:1.25}.topo .dir{text-align:left;font-size:10px;line-height:1.45}
+.warn{color:#b00;font-weight:bold;text-align:center;padding:3px;border-bottom:1px solid #000}
+.row{display:grid;border-bottom:1px solid #000}.c2{grid-template-columns:31% 69%}.c3{grid-template-columns:31% 27% 42%}
+.c4{grid-template-columns:31% 27% 27% 15%}.c4b{grid-template-columns:31% 27% 27% 15%}
+.cell{padding:1px 4px 2px;min-height:20px}.cell span{display:block;font-weight:bold;font-size:8.5px;line-height:1.2}
+.cell div{font-size:10px;line-height:1.25;word-break:break-word}.titulo{font-weight:bold;font-size:10px;background:#f0f0f0}
+.cinza{background:#f0f0f0}.centro{text-align:center}
+.ident{display:grid;grid-template-columns:82% 18%;border-bottom:1px solid #000}.ident .lado{border-left:0}
+.qr{text-align:center;padding:3px 2px;font-size:8px;line-height:1.25}.qr svg{width:80px;height:80px}
+.chave{font-size:11px}.info{flex:1}.canhoto{display:grid;grid-template-columns:31% 27% 42%;border-top:1px solid #000}
+.canhoto .cell{min-height:34px;border-right:1px solid #000}.canhoto .cell:last-child{border-right:0}
+@media print{body{margin:0}.doc{height:280mm}}
 </style></head><body><div class="doc">
-<div class="topo"><span>Município: Senador Canedo-GO</span><span>Ambiente Gerador: ${esc(d.ambienteGerador)}</span><span>DANFSe v2.0</span><span>Tipo de Ambiente: ${esc(d.ambiente)}</span></div>
-<h1>Documento Auxiliar da NFS-e</h1><div class="sub">Nota Fiscal de Serviços Eletrônica — padrão nacional</div>
+<div class="topo"><div class="logo"><span class="n">N</span><span class="f">F</span><span class="s">S</span><span class="e">e</span><small>Nota Fiscal de<br>Serviço Eletrônica</small></div>
+<h1>DANFSe v2.0<br>Documento Auxiliar da NFS-e</h1>
+<div class="dir">Município: Senador Canedo - GO<br>Ambiente Gerador: ${esc(d.ambienteGerador)}<br>Tipo de Ambiente: ${esc(d.ambiente)}</div></div>
 ${invoice.environment !== 'producao' ? '<div class="warn">NFS-e SEM VALIDADE JURÍDICA — homologação, documento de teste.</div>' : ''}
 ${invoice.status === 'cancelada' ? '<div class="warn">NFS-e CANCELADA.</div>' : ''}
-<div class="bloco">${d.chave ? `<div class="qr">${qrSvg(d.chave, 28)}<div>A autenticidade pode ser verificada<br>pela leitura do QR ou pela chave<br>no portal nacional da NFS-e.</div></div>` : ''}
-<div class="campo"><span>Chave de acesso da NFS-e</span><strong class="chave">${esc(chaveGrupos(d.chave))}</strong></div>
-<div class="grade" style="margin-top:5px">${campo('Número da NFS-e', d.numero)}${campo('Competência da NFS-e', d.competencia)}${campo('Data e hora da emissão da NFS-e', d.emissao)}${campo('Situação da NFS-e', invoice.status === 'cancelada' ? 'Cancelada' : '100 - NFS-e Autorizada')}
-${campo('Número da DPS', d.dpsNumero)}${campo('Série da DPS', d.dpsSerie)}${campo('Data e hora da emissão da DPS', d.emissaoDps)}${campo('Finalidade', '0 - NFS-e normal')}
-${campo('Emitente da NFS-e', '1 - Prestador')}</div></div>
-<div class="bloco"><h2>PRESTADOR / FORNECEDOR</h2><div class="grade">
-${campo('Nome / Nome Empresarial', d.prestadorNome)}${campo('CNPJ / CPF / NIF', formatCpfCnpj(d.prestadorDoc))}${campo('Indicador Municipal (Inscrição)', cfg.municipalRegistration)}${campo('Telefone', d.prestadorFone)}
-${campo('Endereço', d.prestadorEndereco)}${campo('Município / Sigla UF', d.prestadorMunicipio)}${campo('CEP', d.prestadorCep)}${campo('E-mail', d.prestadorEmail)}
-${campo('Simples Nacional na data de competência', d.opSimpNac === '3' || cfg.regime === 'simples' ? '3 - Optante ME/EPP' : d.opSimpNac)}${campo('Regime de apuração tributária pelo SN', d.regApTribSN === '1' ? '1 - Regime de Caixa' : d.regApTribSN)}</div></div>
-<div class="bloco"><h2>TOMADOR / ADQUIRENTE</h2><div class="grade">
-${campo('Nome / Nome Empresarial', d.tomadorNome || 'Não identificado')}${campo('CNPJ / CPF / NIF', d.tomadorDoc ? formatCpfCnpj(d.tomadorDoc) : '')}${campo('Indicador Municipal (Inscrição)', '')}${campo('Telefone', d.tomadorFone)}
-${campo('Endereço', d.tomadorEndereco)}${campo('Município / Sigla UF', d.tomadorMunicipio)}${campo('CEP', d.tomadorCep)}${campo('E-mail', d.tomadorEmail)}</div></div>
-<div class="bloco"><h2>DESTINATÁRIO DA OPERAÇÃO</h2><div>DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e</div></div>
-<div class="bloco"><h2>INTERMEDIÁRIO DA OPERAÇÃO</h2><div>INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e</div></div>
-<div class="bloco"><h2>SERVIÇO PRESTADO</h2><div class="grade">
-${campo('Código de tributação nacional / municipal', d.codigoNacional)}${campo('Descrição do código', d.descricaoCodigo)}${campo('Código do NBS', d.nbs)}${campo('Local da prestação / UF / País', d.localPrestacao)}
-</div><div style="margin-top:4px">${campo('Descrição do serviço', d.descricaoServico)}</div></div>
-<div class="bloco"><h2>TRIBUTAÇÃO MUNICIPAL (ISSQN)</h2><div class="grade">
-${campo('Tipo de tributação do ISSQN', '1 - Operação Tributável')}${campo('Município / UF / País de incidência do ISSQN', d.localPrestacao)}${campo('Regime especial de tributação do ISSQN', '0 - Nenhum')}${campo('Suspensão da exigibilidade do ISSQN', '')}
-${campo('BC ISSQN (R$)', d.bcIssqn == null ? '—' : brl(d.bcIssqn))}${campo('Total deduções/reduções (R$)', brl(0))}${campo('Desconto incondicionado (R$)', brl(d.desconto))}${campo('Alíquota aplicada (%)', d.aliquotaIss == null ? '—' : d.aliquotaIss.toFixed(2).replace('.', ','))}
-${campo('Retenção do ISSQN', d.issRetido ? `Retido pelo tomador (${brl(d.retencaoIss)})` : 'Não retido')}${campo('ISSQN apurado (R$)', d.bcIssqn == null ? '—' : brl(d.issApurado))}</div></div>
-<div class="bloco"><h2>TRIBUTAÇÃO FEDERAL (EXCETO CBS)</h2><div class="grade">
-${campo('IRRF (R$)', brl(0))}${campo('Contribuição previdenciária retida (R$)', brl(0))}${campo('Contribuições sociais retidas (R$)', brl(0))}${campo('Descrição contrib. sociais retidas', '0 - Não Retido')}
-${campo('PIS débito apuração própria (R$)', brl(0))}${campo('COFINS débito apuração própria (R$)', brl(0))}</div></div>
-<div class="bloco"><h2>TRIBUTAÇÃO IBS / CBS</h2><div class="grade">
-${ibs ? `${campo('CST / cClassTrib', `${cfg.ibsCbsCst} / ${cfg.ibsCbsClassTrib}`)}${campo('Indicador de operação', cfg.ibsCbsIndOp)}${campo('Base de cálculo (R$)', brl(total))}${campo('Total IBS/CBS (R$)', brl(0))}`
-  : `${campo('CST / cClassTrib', '— / —')}${campo('Indicador de operação', '')}${campo('Base de cálculo (R$)', brl(0))}${campo('Total IBS/CBS (R$)', brl(0))}`}
-</div></div>
-<div class="bloco"><h2>VALOR TOTAL DA NFS-e</h2><div class="grade">
-${campo('Valor da operação / serviço (R$)', brl(d.valorServico))}${campo('Desconto incondicionado (R$)', brl(d.desconto))}${campo('Desconto condicionado (R$)', brl(0))}${campo('Total das retenções (ISSQN + federais) (R$)', brl(d.retencaoIss))}
-${campo('Valor líquido da NFS-e (R$)', brl(d.valorLiquido))}${campo('Total de IBS/CBS (R$)', brl(0))}${campo('Valor líquido + IBS/CBS (R$)', brl(d.valorLiquido))}</div></div>
-<div class="bloco"><h2>INFORMAÇÕES COMPLEMENTARES</h2>
-<div>Totais aproximados dos tributos cfe. Lei nº 12.741/2012. Alíquota no Simples Nacional: ${pct}%.</div>
-<div>OS #${order.number} do PDV da loja. O arquivo XML autorizado é o documento fiscal; este DANFSe é a representação impressa dele.</div></div>
-<div class="canhoto"><span>DATA CIENTIFICAÇÃO: ____/____/________</span><span>IDENTIFICAÇÃO E ASSINATURA</span><span>Nº NFS-e / CHAVE: ${esc(d.numero)} / ${esc(chaveGrupos(d.chave))}</span></div>
+<div class="ident"><div>
+<div class="row" style="border-bottom:0">${campo('CHAVE DE ACESSO DA NFS-E', d.chave, 'chave')}</div>
+<div class="row c3" style="border-bottom:0">${campo('NÚMERO DA NFS-E', d.numero)}${campo('COMPETÊNCIA DA NFS-E', d.competencia)}${campo('DATA E HORA DA EMISSÃO DA NFS-E', d.emissao)}</div>
+<div class="row c3" style="border-bottom:0">${campo('NÚMERO DA DPS', d.dpsNumero)}${campo('SÉRIE DA DPS', d.dpsSerie)}${campo('DATA E HORA DA EMISSÃO DA DPS', d.emissaoDps)}</div>
+<div class="row c3 cinza" style="border-bottom:0">${campo('EMITENTE DA NFS-e', 'Prestador')}${campo('SITUAÇÃO DA NFS-e', invoice.status === 'cancelada' ? 'NFS-e Cancelada' : 'NFS-e Regular')}${campo('FINALIDADE', '-')}</div>
+</div><div class="qr">${d.chave ? qrSvg(d.chave, 28) : ''}<div>A autenticidade desta NFS-e pode ser verificada pela leitura deste código QR ou pela consulta da chave de acesso no portal nacional da NFS-e</div></div></div>
+<div class="row c4">${titulo('PRESTADOR / FORNECEDOR')}${campo('CNPJ / CPF / NIF', formatCpfCnpj(d.prestadorDoc))}${campo('Indicador Municipal (Inscrição)', cfg.municipalRegistration)}${campo('Telefone', fone(d.prestadorFone))}</div>
+<div class="row c4">${campo('Nome / Nome Empresarial', d.prestadorNome)}<div></div>${campo('Município / Sigla UF', d.prestadorMunicipio)}${campo('Código IBGE / CEP', ibgeCep(d.prestadorIbge, d.prestadorCep))}</div>
+<div class="row c2">${campo('Endereço', d.prestadorEndereco)}${campo('E-mail', d.prestadorEmail)}</div>
+<div class="row c2">${campo('Simples Nacional na Data de Competência', d.opSimpNac === '3' || cfg.regime === 'simples' ? '3 - Optante - ME/EPP' : d.opSimpNac)}${campo('Regime de Apuração Tributária pelo SN', d.regApTribSN === '1' ? '1 - Regime de apuração dos tributos federais e municipal pelo SN' : d.regApTribSN)}</div>
+<div class="row c4">${titulo('TOMADOR / ADQUIRENTE')}${campo('CNPJ / CPF / NIF', d.tomadorDoc ? formatCpfCnpj(d.tomadorDoc) : '-')}${campo('Indicador Municipal (Inscrição)', '-')}${campo('Telefone', fone(d.tomadorFone))}</div>
+<div class="row c4">${campo('Nome / Nome Empresarial', d.tomadorNome)}<div></div>${campo('Município / Sigla UF', d.tomadorMunicipio)}${campo('Código IBGE / CEP', ibgeCep(d.tomadorIbge, d.tomadorCep))}</div>
+<div class="row c2">${campo('Endereço', d.tomadorEndereco)}${campo('E-mail', d.tomadorEmail)}</div>
+<div class="row centro"><div class="cell">DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e</div></div>
+<div class="row centro"><div class="cell">INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e</div></div>
+<div class="row c4">${titulo('SERVIÇO PRESTADO')}${campo('Código de Tributação Nacional / Municipal', codigo(d.codigoNacional))}${campo('Código da NBS', nbsFmt(d.nbs))}${campo('Local da Prestação / Sigla UF / País', local)}</div>
+<div class="row"><div class="cell cinza"><div>${esc(d.descricaoCodigo)}</div><span>Descrição do Serviço</span><div>${esc(d.descricaoServico || '-')}</div></div></div>
+<div class="row c3">${titulo('TRIBUTAÇÃO MUNICIPAL (ISSQN)')}${campo('Tipo de Tributação do ISSQN', 'Operação Tributável')}${campo('Município / Sigla UF / País de Incidência do ISSQN', local)}</div>
+<div class="row c4">${campo('Regime Especial de Tributação do ISSQN', 'Nenhum')}${campo('Tipo de Imunidade do ISSQN', '-')}${campo('Suspensão da Exigibilidade do ISSQN', '-')}${campo('Número Processo Suspensão', '-')}</div>
+<div class="row c4">${campo('Benefício Municipal', '-')}${campo('Cálculo do BM', '-')}${campo('Total Deduções/Reduções', d.desconto ? money(d.desconto) : '-')}${campo('Desconto Incondicionado', d.desconto ? money(d.desconto) : '-')}</div>
+<div class="row c4">${campo('BC ISSQN', d.bcIssqn == null ? '-' : money(d.bcIssqn))}${campo('Alíquota Aplicada', d.aliquotaIss == null ? '-' : d.aliquotaIss.toFixed(2).replace('.', ','))}${campo('Retenção do ISSQN', d.issRetido ? 'Retido pelo Tomador' : 'Não Retido')}${campo('ISSQN Apurado', d.bcIssqn == null ? '-' : money(d.issApurado))}</div>
+<div class="row c4">${titulo('TRIBUTAÇÃO FEDERAL (EXCETO CBS)')}${campo('IRRF', '-')}${campo('Contribuição Previdenciária - Retida', '-')}${campo('Contribuições Sociais - Retidas', '-')}</div>
+<div class="row c3">${campo('PIS - Débito Apuração Própria', '-')}${campo('COFINS - Débito Apuração Própria', '-')}${campo('Descrição Contrib. Sociais - Retidas', d.issRetido ? 'PIS/COFINS/CSLL Não Retidos' : '-')}</div>
+<div class="row c3">${titulo('TRIBUTAÇÃO IBS / CBS')}${campo('CST / cClassTrib', ibs ? `${cfg.ibsCbsCst} / ${cfg.ibsCbsClassTrib}` : '-')}${campo('Indicador de Operação / Código IBGE Incidência / Município Incidência / Sigla UF', ibs ? cfg.ibsCbsIndOp : '-')}</div>
+<div class="row c4">${campo('Exclusões e Reduções da Base de Cálculo', d.exclusoesIbs == null ? '-' : money(d.exclusoesIbs))}${campo('Base de Cálculo Após Exclusões e Reduções', '-')}${campo('Red. Alíquota IBS / Red. Alíquota CBS', '-')}${campo('Alíquota IBS UF / IBS Mun', '-')}</div>
+<div class="row c4">${campo('Alíq. Efetiva Municipal - IBS', '-')}${campo('Valor Apurado Municipal - IBS', '-')}${campo('Alíq. Efetiva Estadual - IBS', '-')}${campo('Valor Apurado Estadual - IBS', '-')}</div>
+<div class="row c4">${campo('Valor Total Apurado - IBS', '-')}${campo('Alíquota - CBS', '-')}${campo('Alíquota Efetiva - CBS', '-')}${campo('Valor Total Apurado - CBS', '-')}</div>
+<div class="row c4">${titulo('VALOR TOTAL DA NFS-E')}${campo('VALOR DA OPERAÇÃO / SERVIÇO', money(d.valorServico))}${campo('Desconto Incondicionado', d.desconto ? money(d.desconto) : '-')}${campo('Desconto Condicionado', d.descontoCondicionado ? money(d.descontoCondicionado) : '-')}</div>
+<div class="row c4">${campo('Total das Retenções (ISSQN / Federais)', d.totalRetencoes ? money(d.totalRetencoes) : '-')}${campo('VALOR LÍQUIDO DA NFS-e', money(d.valorLiquido), 'cinza')}${campo('Total do IBS/CBS', '-')}${campo('VALOR LÍQUIDO DA NFS-e + IBS/CBS', '-', 'cinza')}</div>
+<div class="row info"><div class="cell"><span>INFORMAÇÕES COMPLEMENTARES</span>
+<div style="margin-top:10px">Totais aproximados dos Tributos cfe. Lei nº 12.741/2012: Federais: R$ 0,00; Estaduais: R$ 0,00; Municipais: R$ 0,00;</div>
+<div>Alíquota no Simples Nacional: ${pct}%.</div></div></div>
+<div class="canhoto"><div class="cell"><span>DATA CIENTIFICAÇÃO:</span></div><div class="cell"><span>IDENTIFICAÇÃO E ASSINATURA</span></div><div class="cell"><span>Nº NFS-e / CHAVE NFS-e</span><div>${esc(d.numero)} / ${esc(d.chave)}</div></div></div>
 </div><script>window.onload=()=>window.print()</script></body></html>`;
 }
 

@@ -539,13 +539,30 @@ await t('DANFSe no padrão nacional a partir do XML autorizado', () => {
   const html = front.danfseHtml(settings, { number: 123 }, invoice, xml);
   for (const trecho of ['Documento Auxiliar da NFS-e', 'DANFSe v2.0', 'PRESTADOR / FORNECEDOR',
     'TOMADOR / ADQUIRENTE', 'DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO',
-    'INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO', 'SERVIÇO PRESTADO', '140201', '120017000',
+    'INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO', 'SERVIÇO PRESTADO', '14.02.01', '1.2001.70.00',
     'TRIBUTAÇÃO MUNICIPAL (ISSQN)', 'TRIBUTAÇÃO FEDERAL (EXCETO CBS)', 'TRIBUTAÇÃO IBS / CBS',
-    'VALOR TOTAL DA NFS-e', 'INFORMAÇÕES COMPLEMENTARES', 'Alíquota no Simples Nacional: 2,09%', 'Ambiente Gerador: Sistema Nacional', 'BC ISSQN (R$)',
-    'SEM VALIDADE JURÍDICA', '3 - Optante ME/EPP', '1 - Regime de Caixa']) {
+    'VALOR TOTAL DA NFS-E', 'INFORMAÇÕES COMPLEMENTARES', 'Alíquota no Simples Nacional: 2,09%', 'Ambiente Gerador: Ambiente de Homologação', 'BC ISSQN', 'Não Retido', 'NFS-e Regular', '5220454 / 75.261-208', '(62) 9128-2841',
+    'SEM VALIDADE JURÍDICA', '3 - Optante - ME/EPP', '1 - Regime de apuração dos tributos federais e municipal pelo SN']) {
     assert.match(html, new RegExp(trecho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), trecho);
   }
   assert.doesNotMatch(html, /Signature|X509Certificate/);
+  // Com retenção pelo tomador, igual à manual 11: BC, alíquota,
+  // ISS apurado, total de retenções e líquido menor.
+  const xmlRetida = xml
+    .replace('<toma><CPF>11144477735</CPF><xNome>CLIENTE TESTE</xNome></toma>',
+      '<toma><CPF>11144477735</CPF><xNome>CLIENTE TESTE</xNome>'
+      + '<end><endNac><cMun>5220454</cMun><CEP>75250335</CEP></endNac>'
+      + '<xLgr>R JC 8</xLgr><nro>SN</nro><xBairro>RESIDENCIAL JARDIM CANEDO II</xBairro></end></toma>')
+    .replace('<vLiq>300.00</vLiq>', '<vLiq>293.73</vLiq>')
+    .replace('<trib><totTrib>', '<trib><tribMun><tpRetISSQN>2</tpRetISSQN><pAliq>2.09</pAliq>'
+      + '<vBC>300.00</vBC><vISSQN>6.27</vISSQN></tribMun><totTrib>');
+  const htmlRetida = front.danfseHtml(settings, { number: 124 },
+    { ...invoice, issRetention: 2, takerAddress: 'R JC 8, SN', takerDistrict: 'RESIDENCIAL JARDIM CANEDO II', takerCep: '75250335' },
+    xmlRetida);
+  for (const trecho of ['Retido pelo Tomador', 'R$ 300,00', '2,09', 'R$ 6,27', 'R$ 293,73',
+    'Senador Canedo / GO', '5220454 / 75.250-335', 'PIS/COFINS/CSLL Não Retidos']) {
+    assert.match(htmlRetida, new RegExp(trecho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), trecho);
+  }
 });
 
 console.log(`nfse: ${n} testes ok`);

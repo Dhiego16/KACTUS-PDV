@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DB, User } from '../types';
 import { brl, formatCpfCnpj } from '../store';
+import { alertPopup, confirmPopup } from '../popupQueue';
 import NfsePanel from './NfsePanel';
 import {
   nfseCompetence,
+  nfseDraftError,
   nfseDraftFromOrder,
+  nfseEmit,
   nfseEligibleAuto,
   nfseEligibleManual,
   nfseInvoiceFor,
@@ -142,6 +145,54 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
     }
   }
 
+  const producaoPausada = cfg.environment !== 'producao' || !cfg.productionUnlocked;
+
+  async function emitirProvas() {
+    if (cfg.environment !== 'homologacao') {
+      setError('As provas só saem com o ambiente em homologação.');
+      return;
+    }
+    const candidatos = semNota.slice(0, 2);
+    if (candidatos.length < 2) {
+      setError('Preciso de duas OS prontas/pagas sem nota de homologação para as provas.');
+      return;
+    }
+    const ok = await confirmPopup(
+      'Emitir duas notas de PROVA em homologação (sem validade fiscal), uma sem retenção e uma com retenção do ISS pelo tomador, para conferir o DANFSe?',
+      'Emitir provas',
+    );
+    if (!ok) return;
+    setBusy('provas');
+    setError('');
+    try {
+      const resultados: string[] = [];
+      for (const [idx, order] of candidatos.entries()) {
+        const base = nfseDraftFromOrder(order, customerById.get(order.customerId), db.products);
+        const draft = {
+          ...base,
+          takerAddress: '', takerDistrict: '', takerCep: '',
+          issRetention: idx === 1 ? 2 : 1,
+          serviceAmount: base.serviceAmount > 0 ? base.serviceAmount : 300,
+          discount: 0,
+          description: `PROVA DE HOMOLOGAÇÃO ${idx === 1 ? 'COM' : 'SEM'} RETENÇÃO — ${base.description}`.slice(0, 2000),
+        };
+        const draftError = nfseDraftError(draft);
+        if (draftError) throw new Error(`OS #${order.number}: ${draftError}`);
+        const invoice = await nfseEmit(order.id, draft);
+        resultados.push(`OS #${order.number}: ${invoice.status}${invoice.nfseNumber ? ` nº ${invoice.nfseNumber}` : ''}`);
+      }
+      setEnv('homologacao');
+      setFilter('autorizadas');
+      await reload();
+      void alertPopup(`Provas de homologação: ${resultados.join('; ')}. Abra cada nota e confira o DANFSe A4.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Falha ao emitir as provas de homologação.');
+      await reload().catch(() => undefined);
+    } finally {
+      setBusy('');
+    }
+  }
+
   const statusLabel = (i: NfseInvoice) => (
     i.status === 'rascunho' ? 'Aguardando confirmação'
       : i.status === 'enviando' ? 'Enviando/consultar'
@@ -157,6 +208,19 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
           OS entregue e paga gera o rascunho sozinha e cai aqui aguardando confirmação — nada emite sem você conferir e tocar em emitir.
           Configuração fiscal em Avisos → Dados da loja → Nota fiscal de serviço.
         </p>
+        {producaoPausada && (
+          <div className="empty">
+            <strong>Produção pausada para conferência.</strong> Emissão só em homologação
+            (teste, sem validade fiscal), até você aprovar a prova do DANFSe.
+            {user.role === 'admin' && cfg.environment === 'homologacao' && (
+              <div className="actions" style={{ justifyContent: 'center' }}>
+                <button className="btn" disabled={busy === 'provas'} onClick={() => void emitirProvas()}>
+                  {busy === 'provas' ? 'Emitindo provas…' : 'Emitir provas de homologação (sem e com retenção)'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         {!cfg.enabled && <div className="empty">Emissão de NFS-e desligada na configuração (só o Dono liga em Dados da loja).</div>}
         {new Date().toISOString().slice(0, 7) >= '2027-01' && new Date().toISOString().slice(0, 7) <= '2027-02' && (
           <div className="empty">
