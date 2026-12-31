@@ -849,7 +849,7 @@ export default function Notifications({
           <button className="btn" onClick={salvarImpressoras}>Salvar impressoras</button>
           {printerStatus && <p className="small" style={{ marginTop: 10 }}>{printerStatus}</p>}
           <p className="muted small">
-            O programinha se atualiza sozinho: confere ao abrir e a cada 30 minutos. O botão
+            O programinha se atualiza sozinho: confere ao abrir e a cada 15 minutos. O botão
             "Verificar atualização agora" força a conferência na hora, quando avisarmos que saiu correção.
             A chave do programa é a mesma do WhatsApp automático (aba Avisos, neste aparelho).
             No celular o automático não liga: lá continua a impressão manual.
