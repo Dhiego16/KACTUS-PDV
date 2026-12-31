@@ -108,7 +108,7 @@ export interface ResultadoAtualizacaoPrograma {
 /**
  * Botão "Verificar atualização agora" (pedido do Dhiego em 30/12/2026):
  * manda o programinha conferir na hora se saiu versão nova, em vez de
- * esperar a checagem automática (ao abrir e a cada 30 minutos).
+ * esperar a checagem automática (ao abrir e a cada 15 minutos).
  */
 export async function verificarAtualizacaoPrograma(cfg: WhatsappLocalConfig): Promise<ResultadoAtualizacaoPrograma> {
   const res = await chamar(cfg, '/atualizar/verificar', { method: 'POST', body: '{}' }, 90000);
