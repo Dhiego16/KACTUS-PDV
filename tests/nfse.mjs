@@ -83,7 +83,11 @@ await t('peça do estoque fica fora; avulso e mão de obra são serviço', () =>
   assert.equal(draft.partsAmount, 300);
   assert.equal(draft.hasStockParts, true);
   assert.match(front.nfseDraftError(draft), /nome.*CPF\/CNPJ|CPF\/CNPJ.*nome/);
-  assert.equal(front.nfseDraftError({ ...draft, takerName: '' }), null);
+  // Todas com retenção (decisão do Dono 31/12/2026): rascunho nasce
+  // retido e retenção exige tomador identificado.
+  assert.equal(draft.issRetention, 2);
+  assert.match(front.nfseDraftError({ ...draft, takerName: '' }), /Retenção do ISS pelo tomador exige/);
+  assert.equal(front.nfseDraftError({ ...draft, takerName: '', issRetention: 1 }), null);
   assert.match(front.nfseDraftError({ ...draft, serviceAmount: 0 }), /valor do serviço/);
   assert.match(front.nfseDraftError({ ...draft, takerDoc: '11111111111' }), /inválido/);
 });
@@ -110,7 +114,7 @@ await t('DPS 1.02 monta na ordem, assina e compacta; cancelamento e101101', () =
   const inf = server.buildInfDps({
     environment: 'homologacao', cnpj: '11222333000181', series: 900, number: 7,
     issuedAt: '2026-12-31T12:00:00-03:00', competence: '2026-12-31', config: cfg,
-    takerName: 'Maria & Filhos', takerDoc: '52998224725',
+    takerName: 'Maria & Filhos', takerDoc: '52998224725', issRetention: 1,
     description: 'Conserto <tela>', serviceAmount: 130, discount: 10,
   });
   assert.equal(inf.id.length, 45);
@@ -133,7 +137,16 @@ await t('DPS 1.02 monta na ordem, assina e compacta; cancelamento e101101', () =
     takerCep: '75250335', takerCityCode: '5220454', issRetention: 2,
     description: 'Conserto', serviceAmount: 900, discount: 0,
   });
-  assert.match(retida.xml, /<pAliq>/);
+  assert.match(retida.xml, /<pAliq>2\.09<\/pAliq>/);
+  // Sem informar retenção, o padrão da loja é retido pelo tomador.
+  const padrao = server.buildInfDps({
+    environment: 'homologacao', cnpj: '11222333000181', series: 900, number: 10,
+    issuedAt: '2026-12-31T12:00:00-03:00', competence: '2026-12-31', config: cfg,
+    takerName: 'Cliente Teste', takerDoc: '52998224725',
+    description: 'Conserto', serviceAmount: 300, discount: 0,
+  });
+  assert.match(padrao.xml, /<tpRetISSQN>2<\/tpRetISSQN>/);
+  assert.match(padrao.xml, /<pAliq>2\.09<\/pAliq>/);
   assert.match(retida.xml, /<tpRetISSQN>2<\/tpRetISSQN>/);
   assert.match(retida.xml, /<end><endNac><cMun>5220454<\/cMun><CEP>75250335<\/CEP><\/endNac><xLgr>Rua JC 8<\/xLgr><nro>SN<\/nro><xBairro>Centro<\/xBairro><\/end>/);
   assert.match(retida.xml, /<fone>62999998888<\/fone><email>cliente@teste\.com<\/email>/);
@@ -157,6 +170,7 @@ await t('DPS 1.02 monta na ordem, assina e compacta; cancelamento e101101', () =
 await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não emite', async () => {
   const users = {
     'u-admin': { id: 'u-admin', authUuid: '00000000-0000-4000-8000-000000000001', name: 'Dono', role: 'admin', active: true },
+    'u-caixa': { id: 'u-caixa', authUuid: '00000000-0000-4000-8000-000000000002', name: 'Atendente', role: 'caixa', active: true },
     'u-tecnico': { id: 'u-tecnico', authUuid: '00000000-0000-4000-8000-000000000003', name: 'Técnico', role: 'tecnico', active: true },
   };
   const invoices = [];
@@ -208,7 +222,21 @@ await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não 
   const first = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft });
   const second = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft });
   assert.equal(first.status, 200);
+  assert.equal(first.payload.invoice.issRetention, 2); // nasce com retenção
   assert.equal(second.payload.invoice.id, first.payload.invoice.id);
+  // Sem retenção: sem confirmação barra; atendente não libera nem
+  // confirmando; Dono confirmando passa (exceção registrada na chamada).
+  const semRet = { ...draft, issRetention: 1 };
+  const barrado = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft: semRet });
+  assert.equal(barrado.status, 400);
+  assert.match(barrado.payload.error, /todas as notas são com retenção/);
+  const caixa = await call(users['u-caixa'], { action: 'draft', orderId: 'o1', draft: semRet, confirmNoRetention: true });
+  assert.equal(caixa.status, 400);
+  const excecao = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft: semRet, confirmNoRetention: true });
+  assert.equal(excecao.status, 200);
+  assert.equal(excecao.payload.invoice.issRetention, 1);
+  // Volta ao padrão retido para o restante do teste.
+  await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft });
   assert.equal(invoices.length, 1);
   const emit = await call(users['u-admin'], { action: 'emit', orderId: 'o1', draft });
   assert.equal(emit.status, 400);

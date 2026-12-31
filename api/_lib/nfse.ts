@@ -247,7 +247,9 @@ export function buildInfDps(input: DpsInput): { id: string; xml: string } {
   ].join('');
   const serv = `<serv><locPrest>${tag('cLocPrestacao', SENADOR_CANEDO_IBGE)}</locPrest><cServ>${cServ}</cServ></serv>`;
 
-  const issRetention = input.issRetention === 2 ? 2 : 1;
+  // Padrão da loja: retenção pelo tomador em todas as notas.
+  // Sem retenção só quando vier explícito (1), confirmado pelo Dono.
+  const issRetention = input.issRetention === 1 ? 1 : 2;
   const tribMun = [
     tag('tribISSQN', 1),
     // pAliq: proibida no Simples ME/EPP com ISS pelo DAS e SEM

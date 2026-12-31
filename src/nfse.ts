@@ -137,7 +137,10 @@ export function nfseDraftFromOrder(
     takerDistrict: '',
     takerCep: '',
     takerCityCode: '5220454',
-    issRetention: 1,
+    // Decisão do Dono (31/12/2026): TODAS as notas com retenção
+    // do ISS pelo tomador, igual à nota manual. Sem retenção é
+    // exceção que só o Dono confirma na tela e o servidor exige.
+    issRetention: 2,
     description,
     serviceAmount: service,
     partsAmount: parts,
@@ -216,13 +219,17 @@ export async function nfseOrderState(orderId: string): Promise<NfseServerState> 
   };
 }
 
-export async function nfseSaveDraft(orderId: string, draft: NfseDraftInput): Promise<NfseInvoice> {
-  const data = await nfseCall({ action: 'draft', orderId, draft });
+export async function nfseSaveDraft(
+  orderId: string, draft: NfseDraftInput, confirmNoRetention = false,
+): Promise<NfseInvoice> {
+  const data = await nfseCall({ action: 'draft', orderId, draft, confirmNoRetention });
   return data.invoice as NfseInvoice;
 }
 
-export async function nfseEmit(orderId: string, draft: NfseDraftInput): Promise<NfseInvoice> {
-  const data = await nfseCall({ action: 'emit', orderId, draft });
+export async function nfseEmit(
+  orderId: string, draft: NfseDraftInput, confirmNoRetention = false,
+): Promise<NfseInvoice> {
+  const data = await nfseCall({ action: 'emit', orderId, draft, confirmNoRetention });
   return data.invoice as NfseInvoice;
 }
 

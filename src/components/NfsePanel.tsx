@@ -36,6 +36,7 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
   const [error, setError] = useState('');
   const [cancelCode, setCancelCode] = useState(1);
   const [cancelReason, setCancelReason] = useState('');
+  const [noRetentionConfirmed, setNoRetentionConfirmed] = useState(false);
 
   const invoice: NfseInvoice | undefined = state?.invoices.find(
     (i) => i.environment === cfg.environment
@@ -104,9 +105,33 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
     }
   }
 
+  // Todas as notas com retenção (decisão do Dono). Sem retenção é
+  // exceção: só o Dono confirma, e a confirmação vai ao servidor.
+  async function ensureRetentionOk(): Promise<boolean> {
+    if (draft.issRetention === 2 || noRetentionConfirmed) return true;
+    if (user.role !== 'admin') {
+      setError('Nesta loja todas as notas são com retenção do ISS pelo tomador. Nota sem retenção só o Dono pode confirmar.');
+      return false;
+    }
+    const ok = await confirmPopup(
+      'Emitir esta nota SEM retenção do ISS? O padrão da loja é todas com retenção pelo tomador, igual à nota manual.',
+      'Confirmar sem retenção',
+    );
+    if (ok) setNoRetentionConfirmed(true);
+    return ok;
+  }
+
+  async function saveDraft() {
+    const draftError = nfseDraftError(draft);
+    if (draftError) { setError(draftError); return; }
+    if (!(await ensureRetentionOk())) return;
+    await run('draft', () => nfseSaveDraft(order.id, draft, draft.issRetention === 1));
+  }
+
   async function emit() {
     const draftError = nfseDraftError(draft);
     if (draftError) { setError(draftError); return; }
+    if (!(await ensureRetentionOk())) return;
     const total = Math.max(0, draft.serviceAmount - draft.discount);
     const ok = await confirmPopup(
       cfg.environment === 'producao'
@@ -115,7 +140,7 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
       'Emitir NFS-e',
     );
     if (!ok) return;
-    await run('emit', () => nfseEmit(order.id, draft));
+    await run('emit', () => nfseEmit(order.id, draft, draft.issRetention === 1));
   }
 
   async function cancel() {
@@ -181,9 +206,13 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
           <input value={draft.takerEmail} disabled={locked} onChange={(e) => setDraft({ ...draft, takerEmail: e.target.value })} />
         </div>
         <div className="field"><label>Retenção do ISS</label>
-          <select value={draft.issRetention} disabled={locked} onChange={(e) => setDraft({ ...draft, issRetention: Number(e.target.value) })}>
-            <option value={1}>Não retido (padrão)</option>
-            <option value={2}>Retido pelo tomador</option>
+          <select value={draft.issRetention} disabled={locked} onChange={(e) => {
+            const v = Number(e.target.value);
+            if (v === 2) setNoRetentionConfirmed(false);
+            setDraft({ ...draft, issRetention: v });
+          }}>
+            <option value={2}>Retido pelo tomador (padrão da loja)</option>
+            <option value={1}>Não retido (exceção, só o Dono confirma)</option>
           </select>
         </div>
       </div>
@@ -198,8 +227,10 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
           <input value={draft.takerCep} disabled={locked} onChange={(e) => setDraft({ ...draft, takerCep: e.target.value })} placeholder="Só com bairro e CEP o endereço vai na nota" />
         </div>
       </div>
-      {draft.issRetention === 2 && (
-        <p className="muted small">Com retenção, a alíquota efetiva do Simples ({String(cfg.issRate).replace('.', ',')}%) vai na nota e o cliente desconta o ISS do pagamento. Só marque se o tomador realmente for reter.</p>
+      {draft.issRetention === 2 ? (
+        <p className="muted small">Todas as notas da loja são com retenção: a alíquota efetiva do Simples ({String(cfg.issRate).replace('.', ',')}%) vai na nota, a base e o ISS apurado aparecem no DANFSe e o cliente desconta o ISS do pagamento.</p>
+      ) : (
+        <p className="muted small">Sem retenção é exceção ao padrão da loja: base, alíquota e ISS apurado não aparecem na nota. Só o Dono confirma, ao salvar/emitir.</p>
       )}
       <div className="field"><label>Descrição do serviço</label>
         <textarea rows={2} value={draft.description} disabled={locked} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
@@ -218,7 +249,19 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
             onChange={(e) => setDraft({ ...draft, discount: Number(e.target.value) })} />
         </div>
       </div>
-      <p className="small">Total da nota: <strong>{brl(Math.max(0, draft.serviceAmount - draft.discount))}</strong></p>
+      {(() => {
+        const total = Math.max(0, draft.serviceAmount - draft.discount);
+        const iss = draft.issRetention === 2 ? Math.round(total * cfg.issRate) / 100 : 0;
+        return (
+          <p className="small">
+            Total da nota: <strong>{brl(total)}</strong>
+            {draft.issRetention === 2 && (
+              <> • Base do ISS: <strong>{brl(total)}</strong> • Alíquota: <strong>{String(cfg.issRate).replace('.', ',')}%</strong>
+              {' '}• ISS retido pelo tomador: <strong>{brl(iss)}</strong> • Valor líquido a receber: <strong>{brl(total - iss)}</strong></>
+            )}
+          </p>
+        );
+      })()}
       {invoice && (invoice.status === 'autorizada' || invoice.status === 'cancelada') && (
         <p className="muted small">O XML é o arquivo fiscal, para baixar e enviar ao contador — ele não se imprime. A folha A4 para imprimir ou salvar em PDF é o DANFSe, no mesmo padrão nacional do sistema do gov, gerado aqui a partir do XML autorizado.</p>
       )}
@@ -227,7 +270,7 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
       <div className="actions">
         {!locked && (
           <>
-            <button className="btn secondary" disabled={busy !== ''} onClick={() => { const e = nfseDraftError(draft); if (e) { setError(e); return; } void run('draft', () => nfseSaveDraft(order.id, draft)); }}>
+            <button className="btn secondary" disabled={busy !== ''} onClick={() => void saveDraft()}>
               {busy === 'draft' ? 'Salvando…' : 'Salvar rascunho'}
             </button>
             <button className="btn" disabled={busy !== '' || missing.length > 0} onClick={() => void emit()}>

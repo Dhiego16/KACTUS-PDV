@@ -120,7 +120,9 @@ function parseDraft(raw: unknown, strict = true): Draft | null {
     takerDistrict: str(d.takerDistrict).trim().slice(0, 60),
     takerCep: str(d.takerCep).replace(/\D/g, '').slice(0, 8),
     takerCityCode: str(d.takerCityCode).replace(/\D/g, '').slice(0, 7) || '5220454',
-    issRetention: num(d.issRetention) === 2 ? 2 : 1,
+    // Sem o campo = retenção (padrão da loja). Explícito 1 é exceção
+    // e a trava abaixo exige confirmação do Dono.
+    issRetention: num(d.issRetention) === 1 ? 1 : 2,
     description: str(d.description).trim().slice(0, 2000),
     serviceAmount: Math.round(num(d.serviceAmount) * 100) / 100,
     partsAmount: Math.round(num(d.partsAmount) * 100) / 100,
@@ -355,6 +357,15 @@ export function createNfseHandler(
         if (!draft) {
           return send(res, 400, {
             error: 'Confira a prévia: descrição e valor do serviço são obrigatórios, desconto não pode passar do serviço e CPF/CNPJ precisa ser válido ou ficar em branco.',
+          });
+        }
+        // Decisão do Dono (31/12/2026): todas as NFS-e com retenção
+        // do ISS pelo tomador. Sem retenção só com confirmação
+        // expressa do Dono nesta chamada — atendente não libera.
+        if (draft.issRetention === 1
+          && !(body.confirmNoRetention === true && caller.user.role === 'admin')) {
+          return send(res, 400, {
+            error: 'Nesta loja todas as notas são com retenção do ISS pelo tomador. Nota sem retenção é exceção e só o Dono pode confirmar.',
           });
         }
         const orderRows = (await deps.rest(
