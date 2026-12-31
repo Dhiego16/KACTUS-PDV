@@ -33,8 +33,9 @@ type Filter = 'pendentes' | 'autorizadas' | 'rejeitadas' | 'canceladas' | 'dupli
 
 /**
  * Aba Notas fiscais (31/12/2026): operação diária da NFS-e.
- * Semiautomático: OS entregue e paga a partir da ativação gera
- * rascunho sozinha e cai em "Aguardando confirmação"; emitir é
+ * Semiautomático: OS entregue e paga no cartão a partir da ativação
+ * gera rascunho sozinha e cai em "Aguardando confirmação" (dinheiro/
+ * Pix só manual em "OS sem nota"); emitir é
  * sempre toque humano, conferindo no painel da OS. Configuração
  * fiscal continua em Dados da loja.
  */
@@ -361,7 +362,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
         <h2>Notas fiscais</h2>
         <p className="muted small">O XML é o arquivo fiscal para baixar/enviar ao contador (não se imprime). Para imprimir ou salvar em PDF, abra a nota e use o DANFSe A4, no padrão nacional.</p>
         <p className="muted small">
-          OS entregue e paga gera o rascunho sozinha e cai aqui aguardando confirmação — nada emite sem você conferir e tocar em emitir.
+          OS entregue e paga no cartão gera o rascunho sozinha e cai aqui aguardando confirmação — nada emite sem você conferir e tocar em emitir. Paga em dinheiro ou Pix não gera sozinha: fica em “OS sem nota” para gerar manual quando quiser.
           Configuração fiscal em Avisos → Dados da loja → Nota fiscal de serviço.
         </p>
         {producaoPausada && (
