@@ -669,8 +669,8 @@ export default function Notifications({
                 <option value="normal">Regime normal</option>
               </select>
             </div>
-            <div className="field"><label>Inscrição municipal</label>
-              <input value={fiscal.municipalRegistration} onChange={(e) => setFiscal({ ...fiscal, municipalRegistration: e.target.value })} placeholder="Se a prefeitura tiver fornecido" />
+            <div className="field"><label>Inscrição municipal (opcional — deixar em branco)</label>
+              <input value={fiscal.municipalRegistration} onChange={(e) => setFiscal({ ...fiscal, municipalRegistration: e.target.value })} placeholder="Em branco: a nota real da loja saiu sem inscrição municipal" />
             </div>
             <div className="field"><label>Código de tributação nacional</label>
               <input value={fiscal.nationalCode} onChange={(e) => setFiscal({ ...fiscal, nationalCode: e.target.value })} placeholder="140201 = assistência técnica (nota real da loja)" />
