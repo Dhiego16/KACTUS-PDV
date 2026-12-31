@@ -20,7 +20,7 @@ import { normalizeFiscalConfig, type FiscalConfig } from '../fiscalConfig';
 import NfseCertificate from './NfseCertificate';
 import WhatsappOfficial from './WhatsappOfficial';
 import PasskeyOwner from './PasskeyOwner';
-import { normalizeWhatsappOfficialConfig } from '../whatsappOfficial';
+import { normalizeWhatsappOfficialConfig, WHATSAPP_OFFICIAL_ENABLED } from '../whatsappOfficial';
 import {
   listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, verificarAtualizacaoPrograma, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
   type InstalledPrinter, type PrinterKind,
@@ -667,7 +667,7 @@ export default function Notifications({
 
       {tab === 'loja' && isAdmin && <PasskeyOwner />}
 
-      {tab === 'loja' && isAdmin && (
+      {tab === 'loja' && isAdmin && WHATSAPP_OFFICIAL_ENABLED && (
         <WhatsappOfficial
           config={normalizeWhatsappOfficialConfig(db.settings.whatsappOfficial)}
           osThisMonth={db.orders.filter((o) => o.createdAt?.slice(0, 7) === todayISO().slice(0, 7)).length}
