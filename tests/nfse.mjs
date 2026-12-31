@@ -498,4 +498,40 @@ await t('IBS/CBS 2027: fora antes de 01/03, dentro depois e no manual', () => {
   assert.equal(front.ibsCbsActive ? front.ibsCbsActive(frontCfg, '2027-03-01') : true, true);
 });
 
+
+await t('DANFSe no padrão nacional a partir do XML autorizado', () => {
+  const xml = '<NFSe><infNFSe Id="NFS52204541122233300018100090000000000126010100000001">'
+    + '<xLocEmi>Senador Canedo - GO</xLocEmi><xLocPrestacao>Senador Canedo - GO</xLocPrestacao>'
+    + '<nNFSe>1</nNFSe><xTribNac>Assistência técnica.</xTribNac><xNBS>Serviços de manutenção</xNBS>'
+    + '<dhProc>2026-12-31T13:27:00-03:00</dhProc>'
+    + '<emit><CNPJ>11222333000181</CNPJ><xNome>LOJA TESTE LTDA</xNome>'
+    + '<enderNac><xLgr>RUA 23</xLgr><nro>130</nro><xBairro>CONJUNTO UIRAPURU</xBairro><CEP>75261208</CEP></enderNac>'
+    + '<fone>6291282841</fone><email>loja@teste.com</email></emit><vLiq>300.00</vLiq>'
+    + '<DPS><infDPS><dhEmi>2026-12-31T13:26:00-03:00</dhEmi><serie>900</serie><nDPS>1</nDPS>'
+    + '<dCompet>2026-12-31</dCompet><prest><regTrib><opSimpNac>3</opSimpNac><regApTribSN>1</regApTribSN></regTrib></prest>'
+    + '<toma><CPF>11144477735</CPF><xNome>CLIENTE TESTE</xNome></toma>'
+    + '<serv><cServ><cTribNac>140201</cTribNac><cNBS>120017000</cNBS><xDescServ>Conserto de tela</xDescServ></cServ></serv>'
+    + '<valores><vServPrest><vServ>300.00</vServ></vServPrest>'
+    + '<trib><totTrib><pTotTribSN>2.09</pTotTribSN></totTrib></trib></valores>'
+    + '</infDPS></DPS></infNFSe></NFSe>';
+  const invoice = {
+    id: 'i1', orderId: 'o1', environment: 'homologacao', status: 'autorizada',
+    takerName: 'CLIENTE TESTE', takerDoc: '11144477735', description: 'Conserto de tela',
+    serviceAmount: 300, partsAmount: 0, discount: 0, dpsSeries: 900, dpsNumber: 1,
+    dpsId: '', accessKey: '52204541122233300018100090000000000126010100000001',
+    nfseNumber: '1', rejection: '', cancelReason: '', hasXml: true,
+    createdAt: '2026-12-31T16:26:00Z', updatedAt: '', authorizedAt: '2026-12-31T16:27:00Z',
+  };
+  const html = front.danfseHtml(settings, { number: 123 }, invoice, xml);
+  for (const trecho of ['Documento Auxiliar da NFS-e', 'DANFSe v2.0', 'PRESTADOR / FORNECEDOR',
+    'TOMADOR / ADQUIRENTE', 'DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO',
+    'INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO', 'SERVIÇO PRESTADO', '140201', '120017000',
+    'TRIBUTAÇÃO MUNICIPAL (ISSQN)', 'TRIBUTAÇÃO FEDERAL (EXCETO CBS)', 'TRIBUTAÇÃO IBS / CBS',
+    'VALOR TOTAL DA NFS-e', 'INFORMAÇÕES COMPLEMENTARES', 'Simples Nacional: 2,09%',
+    'SEM VALIDADE JURÍDICA', '3 - Optante ME/EPP', '1 - Regime de Caixa']) {
+    assert.match(html, new RegExp(trecho.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), trecho);
+  }
+  assert.doesNotMatch(html, /Signature|X509Certificate/);
+});
+
 console.log(`nfse: ${n} testes ok`);

@@ -13,6 +13,7 @@ import {
   nfseSaveDraft,
   normalizeFiscalConfig,
   printDanfse,
+  downloadDanfsePdf,
   type NfseDraftInput,
   type NfseInvoice,
   type NfseServerState,
@@ -183,6 +184,9 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
         </div>
       </div>
       <p className="small">Total da nota: <strong>{brl(Math.max(0, draft.serviceAmount - draft.discount))}</strong></p>
+      {invoice && (invoice.status === 'autorizada' || invoice.status === 'cancelada') && (
+        <p className="muted small">O XML é o arquivo fiscal, para baixar e enviar ao contador — ele não se imprime. A folha A4 para imprimir ou salvar em PDF é o DANFSe, no mesmo padrão nacional do sistema do gov, gerado aqui a partir do XML autorizado.</p>
+      )}
       {error && <p className="error">{error}</p>}
 
       <div className="actions">
@@ -198,13 +202,16 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
         )}
         {invoice?.hasXml && (
           <button className="btn secondary" disabled={busy !== ''} onClick={() => void nfseDownloadXml(invoice.id).catch((e) => setError(e instanceof Error ? e.message : 'Falha no XML.'))}>
-            Baixar XML
+            Baixar XML (arquivo do contador)
           </button>
         )}
         {invoice && (invoice.status === 'autorizada' || invoice.status === 'cancelada') && (
           <>
-            <button className="btn secondary" onClick={() => { try { printDanfse(db.settings, order, invoice); } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao imprimir.'); } }}>
+            <button className="btn secondary" onClick={() => void printDanfse(db.settings, order, invoice).catch((e) => setError(e instanceof Error ? e.message : 'Falha ao imprimir.'))}>
               Imprimir DANFSe A4
+            </button>
+            <button className="btn secondary" onClick={() => void downloadDanfsePdf(db.settings, order, invoice).catch((e) => setError(e instanceof Error ? e.message : 'Falha ao gerar o PDF.'))}>
+              Baixar DANFSe PDF
             </button>
             {customer?.phone && invoice.status === 'autorizada' && (
               <button className="btn secondary" onClick={sendToCustomer}>Enviar ao cliente no WhatsApp</button>

@@ -152,6 +152,7 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
     <div>
       <div className="panel">
         <h2>Notas fiscais</h2>
+        <p className="muted small">O XML é o arquivo fiscal para baixar/enviar ao contador (não se imprime). Para imprimir ou salvar em PDF, abra a nota e use o DANFSe A4, no padrão nacional.</p>
         <p className="muted small">
           OS entregue e paga gera o rascunho sozinha e cai aqui aguardando confirmação — nada emite sem você conferir e tocar em emitir.
           Configuração fiscal em Avisos → Dados da loja → Nota fiscal de serviço.

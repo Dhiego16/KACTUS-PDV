@@ -217,52 +217,183 @@ export async function nfseDownloadXml(invoiceId: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------
-// DANFSe imprimível (A4). A API oficial de PDF foi suspensa em
-// 03/08/2026 (NT 008/2026): quem emite renderiza o documento auxiliar
-// a partir dos dados autorizados. Isto é esse documento, gerado aqui.
+// DANFSe imprimível (A4), no padrão nacional (NT SE/CGNFS-e 008,
+// v1.03.01): a API oficial de PDF do Ambiente de Dados Nacional foi
+// suspensa em 03/08/2026, então quem emite gera o documento auxiliar
+// a partir do XML autorizado — é o que o PDV faz aqui, com os mesmos
+// blocos do DANFSe que sai no sistema nacional. O XML em si é arquivo
+// para baixar/enviar ao contador; a folha imprimível é o DANFSe.
 // ---------------------------------------------------------------------
 
 function esc(v: string): string {
   return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-export function danfseHtml(settings: Settings, order: ServiceOrder, invoice: NfseInvoice): string {
-  const cfg = normalizeFiscalConfig(settings.fiscal);
-  const total = Math.max(0, invoice.serviceAmount - invoice.discount);
-  const rows: [string, string][] = [
-    ['Número da NFS-e', invoice.nfseNumber || '—'],
-    ['Chave de acesso', invoice.accessKey || '—'],
-    ['Ambiente', invoice.environment === 'producao' ? 'Produção' : 'Homologação (sem validade fiscal)'],
-    ['Situação', invoice.status],
-    ['Prestador', `${settings.shopName} — CNPJ ${formatCpfCnpj(settings.cnpj || '')}`],
-    ['Endereço do prestador', settings.address],
-    ['Inscrição municipal', cfg.municipalRegistration || '—'],
-    ['Tomador', invoice.takerDoc ? `${invoice.takerName} — ${formatCpfCnpj(invoice.takerDoc)}` : 'Não identificado'],
-    ['Ordem de serviço', `#${order.number}`],
-    ['Código de tributação nacional', cfg.nationalCode],
-    ['Descrição do serviço', invoice.description],
-    ['Valor do serviço', brl(invoice.serviceAmount)],
-    ['Desconto', brl(invoice.discount)],
-    ['Valor total da nota', brl(total)],
-    ...(ibsCbsActive(cfg, (invoice.authorizedAt || invoice.createdAt || '').slice(0, 10))
-      ? [['IBS/CBS (2027)', `CST ${cfg.ibsCbsCst} • cClassTrib ${cfg.ibsCbsClassTrib} • cIndOp ${cfg.ibsCbsIndOp} • NBS ${cfg.nbs}`] as [string, string]]
-      : []),
-  ];
-  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>DANFSe OS #${order.number}</title>
-<style>body{font-family:Arial,sans-serif;color:#111;margin:32px}h1{font-size:20px;margin:0 0 4px}.sub{color:#444;margin-bottom:20px}table{width:100%;border-collapse:collapse}td{border:1px solid #bbb;padding:8px;vertical-align:top}td:first-child{width:240px;font-weight:bold;background:#f2f2f2}.warn{border:2px solid #b00;color:#b00;padding:10px;font-weight:bold;margin-bottom:16px}@media print{body{margin:12mm}}</style></head>
-<body><h1>Documento Auxiliar da NFS-e (DANFSe)</h1><div class="sub">Nota Fiscal de Serviços Eletrônica — padrão nacional</div>
-${invoice.environment !== 'producao' ? '<div class="warn">NFS-e SEM VALIDADE JURÍDICA — homologação, documento de teste.</div>' : ''}
-${invoice.status === 'cancelada' ? '<div class="warn">NFS-e CANCELADA.</div>' : ''}
-${invoice.accessKey ? `<div style="float:right;margin:0 0 12px 16px;text-align:center">${qrSvg(invoice.accessKey, 32)}<div style="font-size:11px">Chave de acesso</div></div>` : ''}<table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>
-<p>Confira a autenticidade pela chave de acesso no Portal Nacional da NFS-e (nfse.gov.br).</p>
-<script>window.onload=()=>window.print()</script></body></html>`;
+/** Extrai um campo simples do XML autorizado (sem expor assinatura). */
+function xmlTag(xml: string, tag: string): string {
+  const m = xml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`));
+  return m ? m[1].trim() : '';
 }
 
-export function printDanfse(settings: Settings, order: ServiceOrder, invoice: NfseInvoice): void {
+function xmlBlock(xml: string, tag: string): string {
+  const m = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`));
+  return m ? m[1] : '';
+}
+
+export interface DanfseData {
+  chave: string; numero: string; dpsNumero: string; dpsSerie: string;
+  competencia: string; emissao: string; emissaoDps: string; ambiente: string;
+  prestadorNome: string; prestadorDoc: string; prestadorEndereco: string;
+  prestadorMunicipio: string; prestadorCep: string; prestadorFone: string; prestadorEmail: string;
+  tomadorNome: string; tomadorDoc: string;
+  codigoNacional: string; descricaoCodigo: string; nbs: string; descricaoNbs: string;
+  localPrestacao: string; descricaoServico: string;
+  valorServico: number; desconto: number; valorLiquido: number;
+  percentualSimples: number; issApurado: number; retencaoIss: number;
+  opSimpNac: string; regApTribSN: string;
+}
+
+const num = (v: string) => Number(String(v).replace(',', '.')) || 0;
+const dataBr = (iso: string) => {
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '—';
+};
+const dataHoraBr = (iso: string) => {
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}:${m[6]}` : dataBr(iso);
+};
+const chaveGrupos = (chave: string) => chave.replace(/(\d{4})(?=\d)/g, '$1 ');
+
+export function danfseDataFromXml(xml: string, settings: Settings, invoice: NfseInvoice): DanfseData {
+  const cfg = normalizeFiscalConfig(settings.fiscal);
+  const emit = xmlBlock(xml, 'emit');
+  const ender = xmlBlock(emit, 'enderNac');
+  const toma = xmlBlock(xml, 'toma');
+  const total = Math.max(0, invoice.serviceAmount - invoice.discount);
+  const pct = num(xmlTag(xml, 'pTotTribSN')) || cfg.totalTaxPercent;
+  const enderecoXml = [xmlTag(ender, 'xLgr'), xmlTag(ender, 'nro') && `nº ${xmlTag(ender, 'nro')}`, xmlTag(ender, 'xBairro')]
+    .filter(Boolean).join(', ');
+  return {
+    chave: invoice.accessKey || (xml.match(/Id="NFS(\d{50})"/)?.[1] ?? ''),
+    numero: xmlTag(xml, 'nNFSe') || invoice.nfseNumber,
+    dpsNumero: xmlTag(xml, 'nDPS') || String(invoice.dpsNumber ?? ''),
+    dpsSerie: xmlTag(xml, 'serie') || String(invoice.dpsSeries ?? ''),
+    competencia: dataBr(xmlTag(xml, 'dCompet') || invoice.authorizedAt || invoice.createdAt),
+    emissao: dataHoraBr(xmlTag(xml, 'dhProc') || invoice.authorizedAt || invoice.createdAt),
+    emissaoDps: dataHoraBr(xmlTag(xml, 'dhEmi') || invoice.createdAt),
+    ambiente: invoice.environment === 'producao' ? 'Produção' : 'Produção Restrita (homologação)',
+    prestadorNome: xmlTag(emit, 'xNome') || settings.shopName,
+    prestadorDoc: xmlTag(emit, 'CNPJ') || settings.cnpj || '',
+    prestadorEndereco: enderecoXml || settings.address,
+    prestadorMunicipio: xmlTag(xml, 'xLocEmi') || 'Senador Canedo-GO',
+    prestadorCep: xmlTag(ender, 'CEP'),
+    prestadorFone: xmlTag(emit, 'fone') || settings.phone || '',
+    prestadorEmail: xmlTag(emit, 'email'),
+    tomadorNome: xmlTag(toma, 'xNome') || invoice.takerName,
+    tomadorDoc: xmlTag(toma, 'CPF') || xmlTag(toma, 'CNPJ') || invoice.takerDoc,
+    codigoNacional: xmlTag(xml, 'cTribNac') || cfg.nationalCode,
+    descricaoCodigo: xmlTag(xml, 'xTribNac') || 'Assistência técnica.',
+    nbs: xmlTag(xml, 'cNBS') || cfg.nbs,
+    descricaoNbs: xmlTag(xml, 'xNBS'),
+    localPrestacao: xmlTag(xml, 'xLocPrestacao') || 'Senador Canedo-GO',
+    descricaoServico: xmlTag(xml, 'xDescServ') || invoice.description,
+    valorServico: num(xmlTag(xml, 'vServ')) || invoice.serviceAmount,
+    desconto: invoice.discount,
+    valorLiquido: num(xmlTag(xml, 'vLiq')) || total,
+    percentualSimples: pct,
+    issApurado: Math.round(total * pct) / 100,
+    retencaoIss: 0,
+    opSimpNac: xmlTag(xml, 'opSimpNac'),
+    regApTribSN: xmlTag(xml, 'regApTribSN'),
+  };
+}
+
+export function danfseHtml(settings: Settings, order: ServiceOrder, invoice: NfseInvoice, xml = ''): string {
+  const cfg = normalizeFiscalConfig(settings.fiscal);
+  const d = danfseDataFromXml(xml, settings, invoice);
+  const total = Math.max(0, d.valorServico - d.desconto);
+  const pct = d.percentualSimples.toFixed(2).replace('.', ',');
+  const campo = (rotulo: string, valor: string) =>
+    `<div class="campo"><span>${esc(rotulo)}</span><strong>${esc(valor || '—')}</strong></div>`;
+  const ibs = ibsCbsActive(cfg, (invoice.authorizedAt || invoice.createdAt || '').slice(0, 10));
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>DANFSe NFS-e ${esc(d.numero)} OS #${order.number}</title>
+<style>
+@page{size:A4;margin:10mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:11px;background:#fff}
+.doc{border:1.5px solid #111}.topo{display:flex;justify-content:space-between;border-bottom:1.5px solid #111;padding:6px 8px;font-size:10px}
+h1{font-size:16px;text-align:center;margin:6px 0 2px}.sub{text-align:center;color:#333;margin-bottom:6px}
+.bloco{border-top:1px solid #111;padding:5px 8px}.bloco h2{font-size:11px;margin:0 0 4px;letter-spacing:.4px}
+.grade{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 10px}.grade3{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 10px}
+.grade2{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}
+.campo span{display:block;font-size:9px;color:#444;text-transform:uppercase}.campo strong{font-size:11px;word-break:break-word}
+.chave{font-size:12px;letter-spacing:.5px}.qr{float:right;text-align:center;margin:0 0 6px 12px;font-size:9px;color:#333}
+.warn{border:2px solid #b00;color:#b00;padding:8px;font-weight:bold;text-align:center;margin:6px}
+.canhoto{display:flex;justify-content:space-between;border-top:1px dashed #111;padding:6px 8px;font-size:10px}
+@media print{body{margin:0}}
+</style></head><body><div class="doc">
+<div class="topo"><span>Município: Senador Canedo-GO</span><span>Ambiente Gerador: Sistema Nacional</span><span>DANFSe v2.0</span><span>Tipo de Ambiente: ${esc(d.ambiente)}</span></div>
+<h1>Documento Auxiliar da NFS-e</h1><div class="sub">Nota Fiscal de Serviços Eletrônica — padrão nacional</div>
+${invoice.environment !== 'producao' ? '<div class="warn">NFS-e SEM VALIDADE JURÍDICA — homologação, documento de teste.</div>' : ''}
+${invoice.status === 'cancelada' ? '<div class="warn">NFS-e CANCELADA.</div>' : ''}
+<div class="bloco">${d.chave ? `<div class="qr">${qrSvg(d.chave, 28)}<div>A autenticidade pode ser verificada<br>pela leitura do QR ou pela chave<br>no portal nacional da NFS-e.</div></div>` : ''}
+<div class="campo"><span>Chave de acesso da NFS-e</span><strong class="chave">${esc(chaveGrupos(d.chave))}</strong></div>
+<div class="grade" style="margin-top:5px">${campo('Número da NFS-e', d.numero)}${campo('Competência da NFS-e', d.competencia)}${campo('Data e hora da emissão da NFS-e', d.emissao)}${campo('Situação da NFS-e', invoice.status === 'cancelada' ? 'Cancelada' : '100 - NFS-e Autorizada')}
+${campo('Número da DPS', d.dpsNumero)}${campo('Série da DPS', d.dpsSerie)}${campo('Data e hora da emissão da DPS', d.emissaoDps)}${campo('Finalidade', '0 - NFS-e normal')}
+${campo('Emitente da NFS-e', '1 - Prestador')}</div></div>
+<div class="bloco"><h2>PRESTADOR / FORNECEDOR</h2><div class="grade">
+${campo('Nome / Nome Empresarial', d.prestadorNome)}${campo('CNPJ / CPF / NIF', formatCpfCnpj(d.prestadorDoc))}${campo('Indicador Municipal (Inscrição)', cfg.municipalRegistration)}${campo('Telefone', d.prestadorFone)}
+${campo('Endereço', d.prestadorEndereco)}${campo('Município / Sigla UF', d.prestadorMunicipio)}${campo('CEP', d.prestadorCep)}${campo('E-mail', d.prestadorEmail)}
+${campo('Simples Nacional na data de competência', d.opSimpNac === '3' || cfg.regime === 'simples' ? '3 - Optante ME/EPP' : d.opSimpNac)}${campo('Regime de apuração tributária pelo SN', d.regApTribSN === '1' ? '1 - Regime de Caixa' : d.regApTribSN)}</div></div>
+<div class="bloco"><h2>TOMADOR / ADQUIRENTE</h2><div class="grade">
+${campo('Nome / Nome Empresarial', d.tomadorNome || 'Não identificado')}${campo('CNPJ / CPF / NIF', d.tomadorDoc ? formatCpfCnpj(d.tomadorDoc) : '')}${campo('Indicador Municipal (Inscrição)', '')}${campo('Telefone', '')}
+${campo('Endereço', '')}${campo('Município / Sigla UF', '')}${campo('CEP', '')}${campo('E-mail', '')}</div></div>
+<div class="bloco"><h2>DESTINATÁRIO DA OPERAÇÃO</h2><div>DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e</div></div>
+<div class="bloco"><h2>INTERMEDIÁRIO DA OPERAÇÃO</h2><div>INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e</div></div>
+<div class="bloco"><h2>SERVIÇO PRESTADO</h2><div class="grade">
+${campo('Código de tributação nacional / municipal', d.codigoNacional)}${campo('Descrição do código', d.descricaoCodigo)}${campo('Código do NBS', d.nbs)}${campo('Local da prestação / UF / País', d.localPrestacao)}
+</div><div style="margin-top:4px">${campo('Descrição do serviço', d.descricaoServico)}</div></div>
+<div class="bloco"><h2>TRIBUTAÇÃO MUNICIPAL (ISSQN)</h2><div class="grade">
+${campo('Tipo de tributação do ISSQN', '1 - Operação Tributável')}${campo('Município / UF / País de incidência do ISSQN', d.localPrestacao)}${campo('Regime especial de tributação do ISSQN', '0 - Nenhum')}${campo('Suspensão da exigibilidade do ISSQN', '')}
+${campo('BC ISSQN (R$)', brl(total))}${campo('Total deduções/reduções (R$)', brl(0))}${campo('Desconto incondicionado (R$)', brl(d.desconto))}${campo('Alíquota aplicada (%)', pct)}
+${campo('Retenção do ISSQN (R$)', brl(d.retencaoIss))}${campo('ISSQN apurado (R$)', brl(d.issApurado))}</div></div>
+<div class="bloco"><h2>TRIBUTAÇÃO FEDERAL (EXCETO CBS)</h2><div class="grade">
+${campo('IRRF (R$)', brl(0))}${campo('Contribuição previdenciária retida (R$)', brl(0))}${campo('Contribuições sociais retidas (R$)', brl(0))}${campo('Descrição contrib. sociais retidas', '0 - Não Retido')}
+${campo('PIS débito apuração própria (R$)', brl(0))}${campo('COFINS débito apuração própria (R$)', brl(0))}</div></div>
+<div class="bloco"><h2>TRIBUTAÇÃO IBS / CBS</h2><div class="grade">
+${ibs ? `${campo('CST / cClassTrib', `${cfg.ibsCbsCst} / ${cfg.ibsCbsClassTrib}`)}${campo('Indicador de operação', cfg.ibsCbsIndOp)}${campo('Base de cálculo (R$)', brl(total))}${campo('Total IBS/CBS (R$)', brl(0))}`
+  : `${campo('CST / cClassTrib', '— / —')}${campo('Indicador de operação', '')}${campo('Base de cálculo (R$)', brl(0))}${campo('Total IBS/CBS (R$)', brl(0))}`}
+</div></div>
+<div class="bloco"><h2>VALOR TOTAL DA NFS-e</h2><div class="grade">
+${campo('Valor da operação / serviço (R$)', brl(d.valorServico))}${campo('Desconto incondicionado (R$)', brl(d.desconto))}${campo('Desconto condicionado (R$)', brl(0))}${campo('Total das retenções (ISSQN + federais) (R$)', brl(d.retencaoIss))}
+${campo('Valor líquido da NFS-e (R$)', brl(d.valorLiquido))}${campo('Total de IBS/CBS (R$)', brl(0))}${campo('Valor líquido + IBS/CBS (R$)', brl(d.valorLiquido))}</div></div>
+<div class="bloco"><h2>INFORMAÇÕES COMPLEMENTARES</h2>
+<div>Totais aproximados dos tributos cfe. Lei nº 12.741/2012. Simples Nacional: ${pct}%.</div>
+<div>OS #${order.number} do PDV da loja. O arquivo XML autorizado é o documento fiscal; este DANFSe é a representação impressa dele.</div></div>
+<div class="canhoto"><span>DATA CIENTIFICAÇÃO: ____/____/________</span><span>IDENTIFICAÇÃO E ASSINATURA</span><span>Nº NFS-e / CHAVE: ${esc(d.numero)} / ${esc(chaveGrupos(d.chave))}</span></div>
+</div><script>window.onload=()=>window.print()</script></body></html>`;
+}
+
+export async function nfseFetchXml(invoiceId: string): Promise<string> {
+  const data = await nfseCall({ action: 'xml', invoiceId });
+  return typeof data.xml === 'string' ? data.xml : '';
+}
+
+async function openDanfse(settings: Settings, order: ServiceOrder, invoice: NfseInvoice): Promise<void> {
   const win = window.open('', '_blank');
   if (!win) throw new Error('O navegador bloqueou a janela de impressão. Libere pop-up para o PDV e tente de novo.');
-  win.document.write(danfseHtml(settings, order, invoice));
+  let xml = '';
+  try { xml = invoice.hasXml ? await nfseFetchXml(invoice.id) : ''; } catch { xml = ''; }
+  win.document.write(danfseHtml(settings, order, invoice, xml));
   win.document.close();
+}
+
+/** Imprime a folha A4 do DANFSe (a representação impressa do XML). */
+export function printDanfse(settings: Settings, order: ServiceOrder, invoice: NfseInvoice): Promise<void> {
+  return openDanfse(settings, order, invoice);
+}
+
+/** Abre o DANFSe para salvar em PDF pela janela de impressão. */
+export function downloadDanfsePdf(settings: Settings, order: ServiceOrder, invoice: NfseInvoice): Promise<void> {
+  return openDanfse(settings, order, invoice);
 }
 
 // ---------------------------------------------------------------------
