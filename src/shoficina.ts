@@ -801,6 +801,10 @@ function decidirSync(args: {
   if (!args.existe) return 'novo';
   if (args.forcar) return 'aplicar';
   if (args.alias) return 'alias';
+  // PDV já igual ao pacote (ex.: forma de pagamento preenchida do
+  // backup atual antes da sincronização da loja, 31/12/2026): aceita
+  // o baseline novo sem conflito — não há nada para sobrescrever.
+  if (args.pdvHash === args.builtHash) return 'baseline';
   if (args.baseline) {
     if (args.shofHash === args.baseline.shof) return 'nada';
     return args.pdvHash === args.baseline.pdv ? 'aplicar' : 'conflito';
