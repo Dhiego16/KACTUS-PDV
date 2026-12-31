@@ -1,0 +1,67 @@
+import { buildSync } from 'esbuild';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+buildSync({ entryPoints: ['api/passkey.ts', 'api/_lib/supabase.ts'], bundle: true, format: 'esm', platform: 'node', outdir: tmpdir(), outExtension: { '.js': '.mjs' } });
+const api = await import(join(tmpdir(), 'passkey.mjs') + '?v=' + Date.now());
+const sb = await import(join(tmpdir(), '_lib/supabase.mjs') + '?v=' + Date.now());
+assert.equal(api.rpIdFromHost('kactus-pdv.vercel.app:443'), 'kactus-pdv.vercel.app');
+
+const creds = [];
+const challenges = [];
+const deps = {
+  jwtSecret: 'segredo-de-teste',
+  async rpc(name, args) {
+    if (name === 'auth_lookup_user_by_id') return { user: { id: 'u-admin', authUuid: 'uuid-1', name: 'Dono', role: 'admin', active: true }, credential: { tokenVersion: 1, mustChangePin: false } };
+    if (name === 'auth_record_login_success') return { tokenVersion: 1 };
+    return null;
+  },
+  async rest(path, init = {}) {
+    if (path.startsWith('passkey_credentials?select')) return creds.filter((c) => !c.revoked_at);
+    if (path === 'passkey_credentials' && init.method === 'POST') { creds.push(init.body); return null; }
+    if (path.startsWith('passkey_credentials?credential_id') && init.method === 'PATCH') {
+      const c = creds.find((x) => path.includes(encodeURIComponent(x.credential_id)));
+      if (c) Object.assign(c, init.body);
+      return null;
+    }
+    if (path === 'passkey_challenges' && init.method === 'POST') { challenges.push({ id: String(challenges.length + 1), ...init.body }); return null; }
+    if (path.startsWith('passkey_challenges?select')) return challenges.filter((c) => !c.consumed_at).slice(-1).reverse();
+    if (path.startsWith('passkey_challenges?id') && init.method === 'PATCH') return null;
+    return null;
+  },
+};
+function fakeRes() { return { code: 0, body: null, headers: {}, status(c) { this.code = c; return this; }, json(b) { this.body = b; }, setHeader(k, v) { this.headers[k] = v; } }; }
+const handler = api.createPasskeyHandler(deps);
+const req = (body, headers = {}) => ({ method: 'POST', headers: { host: 'kactus-pdv.vercel.app', ...headers }, body });
+
+// Sem chave cadastrada: login Face ID explica e PIN segue reserva.
+let res = fakeRes(); await handler(req({ action: 'loginOptions' }), res);
+assert.equal(res.code, 404); assert.match(res.body.error, /PIN/);
+// Listar sem login: 401.
+res = fakeRes(); await handler(req({ action: 'list' }), res);
+assert.equal(res.code, 401);
+// Dono logado gera opções de cadastro com UV obrigatório e desafio guardado.
+const { token } = sb.signStaffJwt(deps, { id: 'u-admin', authUuid: 'uuid-1', role: 'admin' }, 1);
+res = fakeRes(); await handler(req({ action: 'registerOptions' }, { authorization: `Bearer ${token}` }), res);
+assert.equal(res.code, 200);
+assert.equal(res.body.options.rp.id, 'kactus-pdv.vercel.app');
+assert.equal(res.body.options.authenticatorSelection.userVerification, 'required');
+assert.equal(challenges.length, 1); assert.equal(challenges[0].purpose, 'register');
+// Revogar marca revoked_at.
+creds.push({ credential_id: 'cred-1', user_id: 'u-admin', public_key: 'x', counter: 0, transports: [], name: 'iPhone', created_at: new Date().toISOString(), last_used_at: null, revoked_at: null });
+res = fakeRes(); await handler(req({ action: 'revoke', credentialId: 'cred-1' }, { authorization: `Bearer ${token}` }), res);
+assert.equal(res.code, 200); assert.ok(creds[0].revoked_at);
+// Login com chave revogada/desconhecida não entra.
+res = fakeRes(); await handler(req({ action: 'loginVerify', response: { id: 'cred-1' } }), res);
+assert.equal(res.code, 401);
+
+const mig = readFileSync('supabase/migrations/20261231000018_passkey_dono.sql', 'utf8');
+assert.match(mig, /passkey_credentials/); assert.match(mig, /revoke all/); assert.match(mig, /service_role/);
+const app = readFileSync('src/App.tsx', 'utf8');
+assert.match(app, /Entrar como Dono com Face ID/);
+const notif = readFileSync('src/components/Notifications.tsx', 'utf8');
+assert.match(notif, /PasskeyOwner/);
+const cert = readFileSync('src/components/NfseCertificate.tsx', 'utf8');
+assert.match(cert, /confirmOwnerPasskey/);
+console.log('passkey: ok');

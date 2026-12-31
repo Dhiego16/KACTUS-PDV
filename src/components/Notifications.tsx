@@ -19,6 +19,7 @@ import { unitvStatus, type UnitvStatus } from '../unitvSync';
 import { normalizeFiscalConfig, type FiscalConfig } from '../fiscalConfig';
 import NfseCertificate from './NfseCertificate';
 import WhatsappOfficial from './WhatsappOfficial';
+import PasskeyOwner from './PasskeyOwner';
 import { normalizeWhatsappOfficialConfig } from '../whatsappOfficial';
 import {
   listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, verificarAtualizacaoPrograma, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
@@ -641,6 +642,8 @@ export default function Notifications({
         </div>
       )}
 
+
+      {tab === 'loja' && isAdmin && <PasskeyOwner />}
 
       {tab === 'loja' && isAdmin && (
         <WhatsappOfficial

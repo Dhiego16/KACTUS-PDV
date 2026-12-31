@@ -956,6 +956,19 @@ export default function App() {
             {loginError && <p className="error">{loginError}</p>}
             <button className="btn block" type="submit" disabled={loggingIn || restoring}>{restoring ? 'Verificando sessão…' : loggingIn ? 'Entrando…' : 'Entrar'}</button>
           </form>
+          <button className="btn secondary block" disabled={loggingIn || restoring} onClick={async () => {
+            if (loggingIn) return;
+            setLoggingIn(true); setLoginError('');
+            try {
+              const { loginWithPasskey } = await import('./passkey');
+              const data = await loginWithPasskey();
+              const { loginWithCustomToken } = await import('./cloud');
+              await loginWithCustomToken(data.token);
+              enterApp(data.user as User, data.mustChangePin === true);
+            } catch (err) {
+              setLoginError(err instanceof Error ? err.message : 'Não foi possível entrar com Face ID. Entre com o PIN.');
+            } finally { setLoggingIn(false); }
+          }}>Entrar como Dono com Face ID</button>
           <button className="link-btn" onClick={() => setShowLookup(true)}>Consultar o status do meu aparelho</button>
         </div>
         </div>

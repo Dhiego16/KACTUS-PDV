@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getIdToken } from '../cloud';
 import { fmtDate } from '../store';
 import { alertPopup, confirmPopup } from '../popupQueue';
+import { confirmOwnerPasskey } from '../passkey';
 
 /**
  * Instalação segura do certificado A1 (31/12/2026), só do Dono.
@@ -103,6 +104,10 @@ export default function NfseCertificate() {
       );
       if (!ok) return;
     }
+    if (await confirmOwnerPasskey() === 'cancelled') {
+      void alertPopup('Confirmação do Dono não concluída. Nada foi instalado.');
+      return;
+    }
     setBusy(true);
     try {
       const pfxBase64 = await fileToBase64(file);
@@ -139,6 +144,10 @@ export default function NfseCertificate() {
       'Remover certificado',
     );
     if (!ok) return;
+    if (await confirmOwnerPasskey() === 'cancelled') {
+      void alertPopup('Confirmação do Dono não concluída. Certificado mantido.');
+      return;
+    }
     setBusy(true);
     const r = await callCert({ action: 'certRemove', confirm: true });
     setBusy(false);

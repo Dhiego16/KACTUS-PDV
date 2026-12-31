@@ -1,0 +1,224 @@
+// POST /api/passkey — chave de acesso (WebAuthn/passkey) SÓ do Dono.
+// Face ID no iPhone, QR do iPhone ou Windows Hello no PC. PIN continua
+// reserva; atendente/técnico não mudam. Desafios de uso único (5 min)
+// e chaves públicas ficam em tabelas fechadas (só service_role).
+import {
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
+} from '@simplewebauthn/server';
+import { bearerToken, clientIp, readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
+import { rateLimited } from './_lib/rateLimit.js';
+import { resolveBackend } from './_lib/backend.js';
+import {
+  asAuthLookup, getSupabaseDeps, newRefreshToken, refreshExpiresAt,
+  setRefreshCookie, signStaffJwt, SUPABASE_MISSING_ERROR, verifyStaffJwt,
+  type SupabaseDeps,
+} from './_lib/supabase.js';
+import { dbErrorMessage } from './_lib/dbError.js';
+
+export const RP_NAME = "Kactu's PDV";
+export function rpIdFromHost(host: string): string {
+  return host.split(':')[0].toLowerCase();
+}
+export function originFromReq(req: ApiRequest): { rpID: string; origin: string } {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'kactus-pdv.vercel.app').split(',')[0].trim();
+  const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+  return { rpID: rpIdFromHost(host), origin: `${proto}://${host}` };
+}
+
+interface CredRow {
+  credential_id: string; user_id: string; public_key: string; counter: number;
+  transports: string[]; device_type: string; backed_up: boolean; name: string;
+  created_at: string; last_used_at: string | null; revoked_at: string | null;
+}
+const enc = encodeURIComponent;
+
+async function activeCreds(deps: SupabaseDeps, userId?: string): Promise<CredRow[]> {
+  const q = userId ? `&user_id=eq.${enc(userId)}` : '';
+  const rows = await deps.rest(`passkey_credentials?select=*&revoked_at=is.null${q}`);
+  return Array.isArray(rows) ? (rows as CredRow[]) : [];
+}
+async function saveChallenge(deps: SupabaseDeps, purpose: string, challenge: string, userId: string | null) {
+  await deps.rest('passkey_challenges', {
+    method: 'POST',
+    body: { purpose, challenge, user_id: userId, expires_at: new Date(Date.now() + 5 * 60_000).toISOString() },
+  });
+}
+/** Consome (uso único) o desafio aberto mais recente do propósito/usuário. */
+async function consumeChallenge(deps: SupabaseDeps, purpose: string, userId: string | null): Promise<string | null> {
+  const q = userId ? `&user_id=eq.${enc(userId)}` : '';
+  const rows = (await deps.rest(
+    `passkey_challenges?select=id,challenge&purpose=eq.${purpose}&consumed_at=is.null&expires_at=gt.${enc(new Date().toISOString())}${q}&order=created_at.desc&limit=1`,
+  )) as Array<{ id: string; challenge: string }> | null;
+  const row = Array.isArray(rows) ? rows[0] : undefined;
+  if (!row) return null;
+  await deps.rest(`passkey_challenges?id=eq.${enc(row.id)}`, {
+    method: 'PATCH', body: { consumed_at: new Date().toISOString() },
+  });
+  return row.challenge;
+}
+async function requireAdmin(deps: SupabaseDeps, req: ApiRequest) {
+  const token = bearerToken(req);
+  const claims = token ? verifyStaffJwt(deps, token) : null;
+  if (!claims) return null;
+  const caller = asAuthLookup(await deps.rpc('auth_lookup_user_by_id', { p_user_id: claims.appUserId }));
+  if (!caller || caller.user.active === false || caller.user.role !== 'admin' ||
+      caller.user.role !== claims.appRole || caller.credential?.tokenVersion !== claims.tokenVersion) return null;
+  return caller;
+}
+
+export function createPasskeyHandler(deps: SupabaseDeps | null) {
+  return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
+    if (req.method !== 'POST') return send(res, 405, { error: 'Método não permitido.' });
+    if (!deps) return send(res, 503, { error: SUPABASE_MISSING_ERROR });
+    const body = readJsonBody(req);
+    const action = typeof body.action === 'string' ? body.action : '';
+    const { rpID, origin } = originFromReq(req);
+    try {
+      // ---- Entrar como Dono com Face ID (sem PIN) ----
+      if (action === 'loginOptions') {
+        if (rateLimited(`passkey:${clientIp(req)}`, 20, 15 * 60_000)) {
+          return send(res, 429, { error: 'Muitas tentativas. Aguarde um pouco ou entre com o PIN.' });
+        }
+        const creds = await activeCreds(deps);
+        if (!creds.length) return send(res, 404, { error: 'Nenhuma chave de acesso cadastrada ainda. Entre com o PIN e cadastre em Dados da loja.' });
+        const options = await generateAuthenticationOptions({
+          rpID, userVerification: 'required',
+          allowCredentials: creds.map((c) => ({ id: c.credential_id, transports: c.transports as never })),
+        });
+        await saveChallenge(deps, 'login', options.challenge, null);
+        return send(res, 200, { options });
+      }
+      if (action === 'loginVerify' || action === 'stepupVerify') {
+        const response = body.response as { id?: string } | undefined;
+        if (!response?.id) return send(res, 400, { error: 'Resposta da chave de acesso inválida.' });
+        const creds = await activeCreds(deps);
+        const cred = creds.find((c) => c.credential_id === response.id);
+        if (!cred) return send(res, 401, { error: 'Chave de acesso não reconhecida ou revogada. Entre com o PIN.' });
+        const purpose = action === 'loginVerify' ? 'login' : 'stepup';
+        const challenge = await consumeChallenge(deps, purpose, purpose === 'stepup' ? cred.user_id : null);
+        if (!challenge) return send(res, 401, { error: 'Tempo esgotado. Toque de novo para confirmar com Face ID.' });
+        let verification;
+        try {
+          verification = await verifyAuthenticationResponse({
+            response: response as never, expectedChallenge: challenge,
+            expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
+            credential: {
+              id: cred.credential_id,
+              publicKey: Buffer.from(cred.public_key, 'base64url'),
+              counter: Number(cred.counter) || 0,
+              transports: cred.transports as never,
+            },
+          });
+        } catch { return send(res, 401, { error: 'Não foi possível confirmar a chave de acesso. Entre com o PIN.' }); }
+        if (!verification.verified) return send(res, 401, { error: 'Não foi possível confirmar a chave de acesso. Entre com o PIN.' });
+        await deps.rest(`passkey_credentials?credential_id=eq.${enc(cred.credential_id)}`, {
+          method: 'PATCH',
+          body: { counter: verification.authenticationInfo.newCounter, last_used_at: new Date().toISOString() },
+        });
+        const lookup = asAuthLookup(await deps.rpc('auth_lookup_user_by_id', { p_user_id: cred.user_id }));
+        if (!lookup || lookup.user.active === false || lookup.user.role !== 'admin') {
+          return send(res, 401, { error: 'Chave de acesso não reconhecida ou revogada. Entre com o PIN.' });
+        }
+        if (purpose === 'stepup') return send(res, 200, { ok: true, confirmedAt: new Date().toISOString() });
+        const mustChangePin = lookup.credential?.mustChangePin === true;
+        const success = (await deps.rpc('auth_record_login_success', {
+          p_user_id: lookup.user.id, p_salt: null, p_must_change_pin: mustChangePin,
+        })) as { tokenVersion?: number } | null;
+        const tokenVersion = typeof success?.tokenVersion === 'number' ? success.tokenVersion : lookup.credential?.tokenVersion ?? 1;
+        const refresh = newRefreshToken();
+        await deps.rpc('auth_create_refresh_token', {
+          p_user_id: lookup.user.id, p_token_hash: refresh.hash,
+          p_family_id: refresh.familyId, p_expires_at: refreshExpiresAt(),
+        });
+        setRefreshCookie(res, refresh.token);
+        const { token, expiresAt } = signStaffJwt(deps, lookup.user, tokenVersion);
+        return send(res, 200, { token, expiresAt, mustChangePin, user: { id: lookup.user.id, name: lookup.user.name, role: lookup.user.role } });
+      }
+
+      // ---- Daqui em diante: só Dono logado (com PIN ou Face ID) ----
+      const admin = await requireAdmin(deps, req);
+      if (!admin) return send(res, 401, { error: 'Não autorizado. Entre como Dono.' });
+      const userId = admin.user.id;
+
+      if (action === 'list') {
+        const creds = await activeCreds(deps, userId);
+        return send(res, 200, { credentials: creds.map((c) => ({
+          id: c.credential_id, name: c.name, deviceType: c.device_type, backedUp: c.backed_up,
+          createdAt: c.created_at, lastUsedAt: c.last_used_at,
+        })) });
+      }
+      if (action === 'registerOptions') {
+        const creds = await activeCreds(deps, userId);
+        const options = await generateRegistrationOptions({
+          rpName: RP_NAME, rpID, userName: admin.user.name, userDisplayName: admin.user.name,
+          userID: Buffer.from(userId),
+          attestationType: 'none',
+          excludeCredentials: creds.map((c) => ({ id: c.credential_id, transports: c.transports as never })),
+          authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+        });
+        await saveChallenge(deps, 'register', options.challenge, userId);
+        return send(res, 200, { options });
+      }
+      if (action === 'registerVerify') {
+        const challenge = await consumeChallenge(deps, 'register', userId);
+        if (!challenge) return send(res, 401, { error: 'Tempo esgotado. Toque em cadastrar de novo.' });
+        let verification;
+        try {
+          verification = await verifyRegistrationResponse({
+            response: body.response as never, expectedChallenge: challenge,
+            expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
+          });
+        } catch { return send(res, 400, { error: 'Não foi possível cadastrar esta chave. Tente de novo neste aparelho.' }); }
+        if (!verification.verified || !verification.registrationInfo) {
+          return send(res, 400, { error: 'Não foi possível cadastrar esta chave. Tente de novo neste aparelho.' });
+        }
+        const info = verification.registrationInfo;
+        const name = (typeof body.name === 'string' && body.name.trim()) || 'Aparelho do dono';
+        await deps.rest('passkey_credentials', {
+          method: 'POST', prefer: 'resolution=merge-duplicates',
+          body: {
+            credential_id: info.credential.id, user_id: userId,
+            public_key: Buffer.from(info.credential.publicKey).toString('base64url'),
+            counter: info.credential.counter, transports: info.credential.transports ?? [],
+            device_type: info.credentialDeviceType, backed_up: info.credentialBackedUp,
+            name: name.slice(0, 60), revoked_at: null,
+          },
+        });
+        return send(res, 200, { ok: true });
+      }
+      if (action === 'stepupOptions') {
+        const creds = await activeCreds(deps, userId);
+        if (!creds.length) return send(res, 404, { error: 'Nenhuma chave de acesso cadastrada.' });
+        const options = await generateAuthenticationOptions({
+          rpID, userVerification: 'required',
+          allowCredentials: creds.map((c) => ({ id: c.credential_id, transports: c.transports as never })),
+        });
+        await saveChallenge(deps, 'stepup', options.challenge, userId);
+        return send(res, 200, { options });
+      }
+      if (action === 'revoke') {
+        const id = typeof body.credentialId === 'string' ? body.credentialId : '';
+        if (!id) return send(res, 400, { error: 'Informe a chave.' });
+        await deps.rest(`passkey_credentials?credential_id=eq.${enc(id)}&user_id=eq.${enc(userId)}`, {
+          method: 'PATCH', body: { revoked_at: new Date().toISOString() },
+        });
+        return send(res, 200, { ok: true });
+      }
+      if (action === 'revokeSessions') {
+        await deps.rpc('auth_revoke_refresh_tokens', { p_user_id: userId });
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 400, { error: 'Ação desconhecida.' });
+    } catch (err) {
+      return send(res, 503, { error: dbErrorMessage(err) });
+    }
+  };
+}
+
+export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
+  if (!resolveBackend(req, res)) return;
+  return createPasskeyHandler(getSupabaseDeps())(req, res);
+}
