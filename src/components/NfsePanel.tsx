@@ -189,7 +189,7 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
   }
 
   return (
-    <div className="panel" style={{ marginTop: 14 }}>
+    <div className="panel nfse-panel" style={{ marginTop: 14 }}>
       <h3>Nota fiscal de serviço (NFS-e)</h3>
       <p className="muted small">
         Ambiente: <strong>{cfg.environment === 'producao' ? 'Produção (vale como nota)' : 'Homologação (teste, sem validade fiscal)'}</strong>.
@@ -209,7 +209,7 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
           Situação: <strong>{invoice.status}</strong>
           {invoice.nfseNumber && <> • NFS-e nº {invoice.nfseNumber}</>}
           {invoice.dpsNumber != null && <> • DPS série {invoice.dpsSeries} nº {invoice.dpsNumber}</>}
-          {invoice.accessKey && <> • Chave: {invoice.accessKey}</>}
+          {invoice.accessKey && <> • Chave: <span className="nfse-key">{invoice.accessKey}</span></>}
           {invoice.rejection && invoice.status !== 'autorizada' && <><br />{invoice.rejection}</>}
         </p>
       )}
@@ -235,8 +235,8 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
             if (v === 2) setNoRetentionConfirmed(false);
             setDraft({ ...draft, issRetention: v });
           }}>
-            <option value={2}>Retido pelo tomador (cliente CNPJ)</option>
-            <option value={1}>Não retido (cliente CPF ou sem documento)</option>
+            <option value={2}>Retido pelo tomador (CNPJ)</option>
+            <option value={1}>Não retido (CPF/sem documento)</option>
           </select>
         </div>
       </div>

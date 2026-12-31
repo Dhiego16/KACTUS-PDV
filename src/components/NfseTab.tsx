@@ -329,7 +329,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
   );
 
   return (
-    <div>
+    <div className="nfse-tab">
       <div className="panel">
         <h2>Notas fiscais</h2>
         <p className="muted small">O XML é o arquivo fiscal para baixar/enviar ao contador (não se imprime). Para imprimir ou salvar em PDF, abra a nota e use o DANFSe A4, no padrão nacional.</p>
@@ -452,7 +452,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
       {filter !== 'sem-nota' && visibleInvoices.map((i) => {
         const order = orderById.get(i.orderId);
         return (
-          <div className="panel" key={i.id} id={`nfse-os-${i.orderId}`} style={{ marginTop: 12 }}>
+          <div className="panel nfse-card" key={i.id} id={`nfse-os-${i.orderId}`} style={{ marginTop: 12 }}>
             <p className="small" style={{ margin: 0 }}>
               <strong>OS #{order?.number ?? '—'}</strong> • {i.takerName || 'Cliente não identificado'}
               {i.takerDoc && <> • {formatCpfCnpj(i.takerDoc)}</>}
@@ -463,7 +463,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
               <strong>{statusLabel(i)}</strong>
               {i.nfseNumber && <> • NFS-e nº {i.nfseNumber}</>}
               {' '}• competência {nfseCompetence(i) || '—'}
-              {i.accessKey && <><br />Chave: {i.accessKey}</>}
+              {i.accessKey && <><br />Chave: <span className="nfse-key">{i.accessKey}</span></>}
               <br />{i.description}
               {i.rejection && i.status !== 'autorizada' && <><br />{i.rejection}</>}
               {i.status === 'cancelada' && i.cancelReason && <><br />Cancelamento: {i.cancelReason}</>}
@@ -497,7 +497,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
       )}
 
       {filter === 'sem-nota' && visibleSemNota.map((o) => (
-        <div className="panel" key={o.id} style={{ marginTop: 12 }}>
+        <div className="panel nfse-card" key={o.id} style={{ marginTop: 12 }}>
           <p className="small" style={{ margin: 0 }}>
             <strong>OS #{o.number}</strong> • {customerById.get(o.customerId)?.name || 'Cliente'}
             {' '}• {o.status} • {o.paid ? 'paga' : 'não paga'} • {brl(orderTotal(o))}

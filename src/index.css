@@ -179,8 +179,8 @@ a { color: var(--blue-text); }
   height: 100vh;
 }
 .sidebar .brand { padding: 18px 16px 12px; border-bottom: 1px solid rgba(255,255,255,.15); }
-.sidebar .brand img { width: 100%; border-radius: 8px; display: block; }
-.sidebar .brand .who { margin-top: 10px; font-size: 14px; line-height: 1.4; }
+.sidebar .brand img { width: 100%; height: auto; border-radius: 8px; display: block; }
+.sidebar .brand .who { margin-top: 10px; font-size: 14px; line-height: 1.4; min-width: 0; overflow-wrap: break-word; }
 .sidebar nav { padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
 .sidebar nav button {
   text-align: left;
@@ -639,12 +639,12 @@ kbd {
     box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
   }
   .sidebar .brand { display: flex; align-items: center; gap: 12px; padding: 10px 14px 4px; border-bottom: none; }
-  .sidebar .brand img { width: 92px; flex: 0 0 92px; }
+  .sidebar .brand img { width: 92px; flex: 0 0 92px; max-height: 56px; object-fit: contain; }
   .sidebar .brand .who { margin-top: 0; }
   /* No celular quem navega é a barrinha inferior; a lateral some. */
   .sidebar nav, .sidebar .foot { display: none; }
   .sidebar .brand { padding: 10px 14px; }
-  .main { padding: 16px 12px 118px; }
+  .main { padding: 16px 12px calc(132px + env(safe-area-inset-bottom)); }
   /* Cápsula liquid glass: a barra e o “Mais” são a mesma peça de
      vidro. Expandir é morph elástico (spring com overshoot leve),
      itens em cascata, lente deslizando entre as abas. Só transform,
@@ -890,4 +890,51 @@ kbd {
 .device-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @media screen and (max-width: 820px) {
   .device-actions .btn { flex: 1 1 auto; }
+}
+
+/* ---------- Notas fiscais (NFS-e): responsivo ----------
+   Conferência visual de 31/12/2026: botões colados (.actions fora de
+   modal não tinha CSS), chave de acesso estourando a largura no
+   celular, grades espremendo/truncando campos em largura média e
+   cartão aberto escondido atrás do cabeçalho fixo ao rolar para ele.
+   Tudo escopado na aba/painel da nota; regra fiscal não muda. */
+@media screen {
+  .nfse-tab, .nfse-panel { min-width: 0; overflow-wrap: break-word; }
+  .nfse-tab .panel, .nfse-panel { min-width: 0; }
+  .nfse-tab .grid-2, .nfse-panel .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nfse-tab .grid-3, .nfse-panel .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .nfse-tab .field, .nfse-panel .field { min-width: 0; }
+  .nfse-tab .field label, .nfse-panel .field label { overflow-wrap: break-word; }
+  .nfse-tab .field input, .nfse-tab .field select, .nfse-tab .field textarea,
+  .nfse-panel .field input, .nfse-panel .field select, .nfse-panel .field textarea {
+    min-width: 0; max-width: 100%;
+  }
+  .nfse-tab p, .nfse-panel p, .nfse-tab .empty, .nfse-panel .empty {
+    overflow-wrap: break-word;
+  }
+  .nfse-key { overflow-wrap: anywhere; word-break: break-all; }
+  .nfse-tab .empty, .nfse-panel .empty { padding: 16px 18px; }
+  .nfse-tab .actions, .nfse-panel .actions {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px;
+  }
+  .nfse-tab .actions .btn, .nfse-panel .actions .btn {
+    max-width: 100%; white-space: normal; text-align: center; line-height: 1.25;
+  }
+  .nfse-card { scroll-margin-top: 16px; }
+}
+/* Largura média (PC estreito/tablet): com a lateral de 248px o
+   conteúdo fica curto para 3 colunas — 2 colunas sem truncar. */
+@media screen and (max-width: 1100px) {
+  .nfse-tab .grid-3, .nfse-panel .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media screen and (max-width: 820px) {
+  .nfse-tab .grid-2, .nfse-tab .grid-3,
+  .nfse-panel .grid-2, .nfse-panel .grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .nfse-tab .panel, .nfse-panel { padding: 14px; }
+  .nfse-panel { margin-left: -4px; margin-right: -4px; }
+  .nfse-tab .actions .btn, .nfse-panel .actions .btn { flex: 1 1 150px; }
+  .nfse-tab .empty, .nfse-panel .empty { padding: 14px; }
+  /* Cabeçalho fixo do celular: rolar para a nota aberta sem ela
+     ficar escondida atrás da logo/nome. */
+  .nfse-card { scroll-margin-top: 96px; }
 }
