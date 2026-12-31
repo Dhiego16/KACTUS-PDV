@@ -3,7 +3,7 @@
 
 export type NfseEnvironment = 'homologacao' | 'producao';
 export type NfseRegime = '' | 'mei' | 'simples' | 'normal';
-export type NfseStatus = 'rascunho' | 'enviando' | 'autorizada' | 'rejeitada' | 'cancelada';
+export type NfseStatus = 'rascunho' | 'enviando' | 'autorizada' | 'rejeitada' | 'cancelada' | 'descartado';
 
 export interface FiscalConfig {
   /** Liga o botão na OS. Desligado = módulo invisível para a equipe. */
