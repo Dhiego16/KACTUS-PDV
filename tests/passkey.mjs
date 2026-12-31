@@ -9,13 +9,18 @@ const sb = await import(join(tmpdir(), '_lib/supabase.mjs') + '?v=' + Date.now()
 assert.equal(api.rpIdFromHost('kactus-pdv.vercel.app:443'), 'kactus-pdv.vercel.app');
 
 const creds = [];
+let approval = null;
 const challenges = [];
 const deps = {
   jwtSecret: 'segredo-de-teste',
   async rpc(name, args) {
     if (name === 'auth_lookup_user_by_id') return { user: { id: 'u-admin', authUuid: 'uuid-1', name: 'Dono', role: 'admin', active: true }, credential: { tokenVersion: 1, hash: 'h', salt: 's', mustChangePin: false } };
-    if (name === 'auth_record_login_success') return { tokenVersion: 1 };
+    if (name === 'auth_record_login_success' || name === 'auth_create_trusted_device') return name === 'auth_create_trusted_device' ? true : { tokenVersion: 1 };
     if (name === 'consume_rate_limit' || name === 'auth_begin_login_attempt') return true;
+    if (name === 'auth_create_passkey_approval') { approval = { id: '123e4567-e89b-12d3-a456-426614174099', user: args.p_user_id, hash: args.p_secret_hash, status: 'pending' }; return approval.id; }
+    if (name === 'auth_passkey_approval_status') return approval && args.p_id === approval.id && args.p_user_id === approval.user ? approval.status : null;
+    if (name === 'auth_consume_passkey_approval') { if (approval?.status === 'approved') { approval.status = 'consumed'; return true; } return false; }
+    if (name === 'auth_approve_passkey_approval') { if (approval?.status === 'pending' && args.p_secret_hash === approval.hash) { approval.status = 'approved'; return true; } return false; }
     return null;
   },
   async rest(path, init = {}) {
@@ -64,6 +69,11 @@ assert.doesNotMatch(app, /Entrar como Dono com Face ID/, 'sem botão de Face ID 
 assert.match(app, /requiresPasskey/, 'Face ID só em segundo plano após o PIN');
 const notif = readFileSync('src/components/Notifications.tsx', 'utf8');
 assert.match(notif, /PasskeyOwner/);
+// Tentativas recentes recolhidas: mostra 3 e botão para ver tudo/menos.
+const passkeyOwner = readFileSync('src/components/PasskeyOwner.tsx', 'utf8');
+assert.match(passkeyOwner, /attempts\.slice\(0, 3\)/, 'histórico recolhido mostra só 3');
+assert.match(passkeyOwner, /Ver tudo/, 'botão para abrir o histórico todo');
+assert.match(passkeyOwner, /Mostrar menos/, 'botão para recolher de novo');
 const cert = readFileSync('src/components/NfseCertificate.tsx', 'utf8');
 assert.match(cert, /confirmOwnerPasskey/);
 // Trava PIN+Face ID: Dono com chave cadastrada, PIN certo em aparelho
@@ -126,4 +136,29 @@ assert.match(mig2, /passkey_login_attempts/); assert.match(mig2, /auth_refresh_t
 const mig3 = readFileSync('supabase/migrations/20261231000023_faceid_aparelho_confiavel.sql', 'utf8');
 assert.match(mig3, /trusted_devices/); assert.match(mig3, /auth_rotate_trusted_device/);
 assert.match(mig3, /auth_revoke_trusted_devices/); assert.match(mig3, /service_role/);
+assert.ok(res.body.pendingToken, 'PIN certo emite token pendente curto');
+assert.equal(sb.verifyStaffJwt(deps, res.body.pendingToken), null, 'token pendente nao e sessao');
+assert.equal(sb.verifyPasskeyPending(deps, res.body.pendingToken)?.appUserId, 'u-admin');
+// QR de aprovacao: cria, poll pendente, aprova (segredo certo), poll emite sessao 1x.
+res = fakeRes(); await handler(req({ action: 'approvalCreate', pendingToken: 'lixo' }), res);
+assert.equal(res.code, 401, 'sem PIN conferido nao gera QR');
+const pendingToken = sb.signPasskeyPending(deps, 'u-admin', 1);
+res = fakeRes(); await handler(req({ action: 'approvalCreate', pendingToken }), res);
+assert.equal(res.code, 200); assert.ok(res.body.approvalId && res.body.secret);
+const approvalId = res.body.approvalId;
+res = fakeRes(); await handler(req({ action: 'approvalPoll', pendingToken, approvalId }), res);
+assert.equal(res.body.status, 'pending'); assert.equal(res.body.token, undefined);
+// segredo errado nao aprova
+assert.equal(await deps.rpc('auth_approve_passkey_approval', { p_id: approvalId, p_secret_hash: sb.sha256Hex('errado'), p_user_id: 'u-admin' }), false);
+assert.equal(await deps.rpc('auth_approve_passkey_approval', { p_id: approvalId, p_secret_hash: approval.hash, p_user_id: 'u-admin' }), true);
+res = fakeRes(); await handler(req({ action: 'approvalPoll', pendingToken, approvalId }), res);
+assert.ok(res.body.token, 'aprovado emite sessao no PC');
+const approvalCookies = [].concat(res.headers['Set-Cookie'] || []).join('\n');
+assert.match(approvalCookies, /pdv_trusted=/, 'PC vira aparelho confiavel');
+res = fakeRes(); await handler(req({ action: 'approvalPoll', pendingToken, approvalId }), res);
+assert.equal(res.code, 410, 'QR e uso unico');
+const mig5 = readFileSync('supabase/migrations/20261231000025_passkey_aprovacao_qr.sql', 'utf8');
+assert.match(mig5, /passkey_approvals/); assert.match(mig5, /auth_consume_passkey_approval/); assert.match(mig5, /service_role/);
+assert.match(app, /approvalQr/, 'tela mostra QR de aprovacao');
+assert.match(app, /aprovar/, 'iPhone abre tela de confirmacao');
 console.log('passkey: ok');
