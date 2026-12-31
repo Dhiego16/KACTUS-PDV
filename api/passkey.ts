@@ -12,8 +12,9 @@ import { bearerToken, clientIp, q, readJsonBody, send, type ApiRequest, type Api
 import { rateLimited } from './_lib/rateLimit.js';
 import { resolveBackend } from './_lib/backend.js';
 import {
-  asAuthLookup, getSupabaseDeps, newRefreshToken, refreshExpiresAt,
-  setRefreshCookie, signStaffJwt, SUPABASE_MISSING_ERROR, verifyStaffJwt,
+  asAuthLookup, getSupabaseDeps, newRefreshToken, newTrustedToken,
+  refreshExpiresAt, setRefreshCookie, setTrustedCookie, signStaffJwt,
+  SUPABASE_MISSING_ERROR, trustedExpiresAt, verifyStaffJwt,
   type SupabaseDeps,
 } from './_lib/supabase.js';
 import { dbErrorMessage } from './_lib/dbError.js';
@@ -64,6 +65,16 @@ async function persistentRate(deps: SupabaseDeps, req: ApiRequest, action: strin
     p_key: `passkey-${action}:${sha256Hex(clientIp(req))}`, p_limit: 20, p_window_seconds: 900,
   }).catch(() => null);
   return ok === true;
+}
+// Face ID confirmado neste aparelho: emite o cookie de aparelho
+// confiável (30 dias, separado da sessão) para o PIN entrar direto
+// da próxima vez, mesmo depois de Sair/trocar de usuário.
+async function trustThisDevice(deps: SupabaseDeps, res: ApiResponse, userId: string): Promise<void> {
+  const trusted = newTrustedToken();
+  const ok = await deps.rpc('auth_create_trusted_device', {
+    p_user_id: userId, p_token_hash: trusted.hash, p_expires_at: trustedExpiresAt(),
+  }).catch(() => null);
+  if (ok === true) setTrustedCookie(res, trusted.token);
 }
 async function requireAdmin(deps: SupabaseDeps, req: ApiRequest) {
   const token = bearerToken(req);
@@ -147,6 +158,7 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
           p_family_id: refresh.familyId, p_expires_at: refreshExpiresAt(),
         });
         setRefreshCookie(res, refresh.token);
+        await trustThisDevice(deps, res, lookup.user.id);
         const { token, expiresAt } = signStaffJwt(deps, lookup.user, tokenVersion);
         return send(res, 200, { token, expiresAt, mustChangePin, user: { id: lookup.user.id, name: lookup.user.name, role: lookup.user.role } });
       }
@@ -200,6 +212,7 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
             name: name.slice(0, 60), revoked_at: null,
           },
         });
+        await trustThisDevice(deps, res, userId);
         return send(res, 200, { ok: true });
       }
       if (action === 'stepupOptions') {
@@ -218,6 +231,7 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         await deps.rest(`passkey_credentials?credential_id=eq.${enc(id)}&user_id=eq.${enc(userId)}`, {
           method: 'PATCH', body: { revoked_at: new Date().toISOString() },
         });
+        await deps.rpc('auth_revoke_trusted_devices', { p_user_id: userId }).catch(() => null);
         return send(res, 200, { ok: true });
       }
       if (action === 'attempts') {
