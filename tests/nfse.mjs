@@ -32,10 +32,10 @@ const settings = {
   },
 };
 
-await t('configuração completa passa; sem contador/regime/certificado trava', () => {
+await t('configuração completa passa; sem conferência do Dono/regime/certificado trava', () => {
   assert.deepEqual(front.fiscalConfigMissing(settings), []);
   const semContador = { ...settings, fiscal: { ...settings.fiscal, accountantConfirmed: false } };
-  assert.match(front.fiscalConfigMissing(semContador).join(' '), /contador/);
+  assert.match(front.fiscalConfigMissing(semContador).join(' '), /confirmação do Dono/);
   const producao = { ...settings, fiscal: { ...settings.fiscal, environment: 'producao' } };
   assert.match(front.fiscalConfigMissing(producao).join(' '), /produção/);
   assert.equal(server.certificateInstalled({}), false);
@@ -52,6 +52,7 @@ await t('padrões da nota real da loja, sem liberar produção', () => {
   assert.equal(d.nationalCode, '140201');
   assert.equal(d.municipalCode, '');
   assert.equal(d.issRate, 2.09);
+  assert.equal(d.totalTaxPercent, 2.09);
   assert.equal(d.nbs, '120017000');
   assert.ok(d.series >= 1 && d.series <= 49999);
   // Configuração antiga não confirmada migra a sugestão errada.
@@ -59,6 +60,9 @@ await t('padrões da nota real da loja, sem liberar produção', () => {
   assert.equal(antiga.nationalCode, '140201');
   assert.equal(antiga.issRate, 2.09);
   assert.equal(antiga.regime, 'simples');
+  assert.equal(antiga.totalTaxPercent, 2.09);
+  assert.equal(server.parseFiscalConfig({ totalTaxPercent: 0 }).totalTaxPercent, 2.09);
+  assert.equal(front.normalizeFiscalConfig({ totalTaxPercent: 5 }).totalTaxPercent, 5);
   // Código municipal de 6 dígitos trava: na DPS são 3 ou branco.
   const mun = { ...settings, fiscal: { ...settings.fiscal, municipalCode: '140201' } };
   assert.match(front.fiscalConfigMissing(mun).join(' '), /3 dígitos/);

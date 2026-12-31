@@ -27,14 +27,14 @@ export function fiscalConfigMissing(settings: Settings): string[] {
   if (cnpj.length !== 14 || !isValidCpfCnpj(settings.cnpj || '')) {
     missing.push('CNPJ válido da loja em Dados da loja');
   }
-  if (!cfg.regime) missing.push('regime tributário (MEI, Simples Nacional ou regime normal) — confira na Consulta Optantes do Simples ou com o contador');
+  if (!cfg.regime) missing.push('regime tributário (MEI, Simples Nacional ou regime normal) — confira na Consulta Optantes do Simples ou na nota da loja');
   if (!/^\d{6}$/.test(cfg.nationalCode)) missing.push('código de tributação nacional de 6 dígitos (nota real da loja: 140201, assistência técnica)');
   if (cfg.municipalCode && !/^\d{3}$/.test(cfg.municipalCode)) missing.push('código municipal da DPS com 3 dígitos ou em branco (140201 é o nacional, não vai no municipal)');
   if (cfg.regime !== 'mei' && !(cfg.totalTaxPercent > 0)) {
-    missing.push('percentual aproximado total de tributos (pTotTribSN no Simples) informado pelo contador');
+    missing.push('percentual aproximado total de tributos (pré-preenchido em 2,09% da nota real; revisar se a faixa mudar)');
   }
   if ((cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) && !(cfg.issRate > 0)) missing.push('alíquota do ISS do município');
-  if (!cfg.accountantConfirmed) missing.push('confirmação do contador sobre código, regime e alíquotas (marcar em Dados da loja → Nota fiscal de serviço)');
+  if (!cfg.accountantConfirmed) missing.push('confirmação do Dono de que conferiu código, regime e alíquotas na nota/emissor (marcar em Dados da loja → Nota fiscal de serviço)');
   if (cfg.environment === 'producao' && !cfg.productionUnlocked) {
     missing.push('liberação de produção pelo Dono (comece em homologação, que não vale como nota)');
   }
@@ -80,7 +80,7 @@ const money = (v: number) => Math.round((Number(v) || 0) * 100) / 100;
  * Separação inicial peça x serviço da OS. Peça do estoque NÃO entra
  * como serviço (14.01 exclui peças, que são ICMS): só mão de obra
  * legada e item avulso (serviço fora do estoque) nascem como serviço.
- * A prévia é editável e avisa para conferir com o contador, porque o
+ * A prévia é editável e avisa para conferir a separação, porque o
  * preço da OS já inclui mão de obra no valor da peça.
  */
 export function nfseDraftFromOrder(
@@ -122,7 +122,7 @@ export function nfseDraftFromOrder(
 export function nfseDraftError(draft: NfseDraftInput): string | null {
   if (!draft.description.trim()) return 'Descreva o serviço da nota.';
   if (!(draft.serviceAmount > 0)) {
-    return 'Informe o valor do serviço (mão de obra). Peça do estoque não entra na nota de serviço — se o preço da OS já inclui a mão de obra na peça, separe o valor do serviço e confira com o contador.';
+    return 'Informe o valor do serviço (mão de obra). Peça do estoque não entra na nota de serviço — se o preço da OS já inclui a mão de obra na peça, separe o valor do serviço antes de emitir.';
   }
   if (draft.discount < 0 || draft.discount > draft.serviceAmount) {
     return 'O desconto não pode ser maior que o valor do serviço.';

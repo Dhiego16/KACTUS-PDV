@@ -21,11 +21,11 @@ export interface FiscalConfig {
   /** Apuração do Simples pelo regime de caixa (nota real da loja).
    * Informativo para conferência: não é campo da DPS. */
   simplesCashBasis: boolean;
-  /** regEspTrib: 0 nenhum (padrão), demais só com o contador. */
+  /** regEspTrib: 0 nenhum (padrão), demais só se a loja tiver regime especial. */
   specialRegime: number;
   /** cTribNac, 6 dígitos. Nota real da loja (30/11/2026): 140201
-   * (assistência técnica). Só vale depois de o contador confirmar
-   * (accountantConfirmed). */
+   * (assistência técnica), conferido na nota real e no Emissor
+   * Nacional pelo Dono (accountantConfirmed, nome antigo do campo). */
   nationalCode: string;
   /** cTribMun: na DPS nacional são 3 dígitos, opcional. O DANFSe
    * municipal mostrava 140201 também como municipal, mas esse valor
@@ -34,15 +34,17 @@ export interface FiscalConfig {
   municipalCode: string;
   /** Percentual efetivo aplicado na nota real: 2,09% na competência
    * de 11/2026. Não é ISS municipal fixo: no Simples varia com
-   * faixa/receita e o contador confirma a competência atual.
+   * faixa/receita; revisar se a faixa/receita mudar.
    * No Simples sem retenção ela NÃO vai na DPS (regra E0625). */
   issRate: number;
   /** Enviar pAliq na DPS. Padrão desligado: município parametrizado
-   * fornece a alíquota; só ligar se contador/Sefin exigir (E0619). */
+   * fornece a alíquota; só ligar se a Sefin exigir (E0619). */
   sendIssRate: boolean;
-  /** pTotTribSN (% aproximado total de tributos do Simples) ou
-   * percentual total no regime normal. Obrigatório na DPS para
-   * ME/EPP e normal (indTotTrib só serve ao MEI). */
+  /** pTotTribSN (% aproximado total de tributos do Simples): 2,09%
+   * na nota real da loja ("Totais Aproximados dos Tributos...
+   * Simples Nacional: 2,09%") e na tela do Emissor Nacional.
+   * Pré-preenchido e editável; pode variar por faixa/receita,
+   * revisar se mudar. Obrigatório na DPS para ME/EPP e normal. */
   totalTaxPercent: number;
   /** Série própria do PDV (aplicativo próprio/API: 1–49999). A nota
    * real saiu na série 70000, faixa do emissor web/municipal: copiar
@@ -55,12 +57,13 @@ export interface FiscalConfig {
   firstDpsNumber: number;
   /** cNBS opcional (obrigatório se informar IBS/CBS). */
   nbs: string;
-  /** IBS/CBS (reforma): só preenche com o contador; vazio = grupo fora
+  /** IBS/CBS (reforma): vazio = grupo fora
    * da DPS enquanto a obrigatoriedade não alcança a loja. */
   ibsCbsIndOp: string;
   ibsCbsCst: string;
   ibsCbsClassTrib: string;
-  /** Dono/contador confirmou código, regime e alíquotas. Sem isso o
+  /** Dono conferiu código, regime e alíquotas na nota real/emissor.
+   * Nome antigo do campo mantido por compatibilidade. Sem isso o
    * botão explica e não emite — código fiscal não se chuta. */
   accountantConfirmed: boolean;
 }
@@ -80,7 +83,7 @@ export function defaultFiscalConfig(): FiscalConfig {
     municipalCode: '',
     issRate: 2.09,
     sendIssRate: false,
-    totalTaxPercent: 0,
+    totalTaxPercent: 2.09,
     series: 900,
     firstDpsNumber: 1,
     nbs: '120017000',
@@ -114,7 +117,9 @@ export function normalizeFiscalConfig(raw: unknown): FiscalConfig {
     municipalCode: String(r.municipalCode || '').trim(),
     issRate: Math.max(0, Math.min(100, !confirmed && issRate === 3 ? 2.09 : issRate)),
     sendIssRate: r.sendIssRate === true,
-    totalTaxPercent: Math.max(0, Math.min(100, num(r.totalTaxPercent, 0))),
+    // 0/branco em config antiga = ainda não preenchido: usa os
+    // 2,09% da nota real/emissor. Valor positivo editado manda.
+    totalTaxPercent: Math.max(0, Math.min(100, num(r.totalTaxPercent, 0) || 2.09)),
     series: Math.max(1, Math.min(49999, Math.trunc(num(r.series, 900)) || 900)),
     firstDpsNumber: Math.max(1, Math.trunc(num(r.firstDpsNumber, 1)) || 1),
     nbs: String(r.nbs || '').replace(/\D/g, '') || '120017000',

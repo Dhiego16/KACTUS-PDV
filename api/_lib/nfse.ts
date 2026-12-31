@@ -71,7 +71,7 @@ export function parseFiscalConfig(raw: unknown): FiscalServerConfig {
     municipalCode: str(r.municipalCode),
     issRate: Math.max(0, Math.min(100, !confirmed && issRate === 3 ? 2.09 : issRate)),
     sendIssRate: r.sendIssRate === true,
-    totalTaxPercent: Math.max(0, Math.min(100, num(r.totalTaxPercent, 0))),
+    totalTaxPercent: Math.max(0, Math.min(100, num(r.totalTaxPercent, 0) || 2.09)),
     series: Math.max(1, Math.min(49999, Math.trunc(num(r.series, 900)) || 900)),
     firstDpsNumber: Math.max(1, Math.trunc(num(r.firstDpsNumber, 1)) || 1),
     nbs: str(r.nbs).replace(/\D/g, '') || '120017000',
@@ -90,9 +90,9 @@ export function fiscalMissing(cfg: FiscalServerConfig, cnpjDigits: string): stri
   if (!cfg.regime) missing.push('regime tributário (MEI, Simples Nacional ou regime normal)');
   if (!/^\d{6}$/.test(cfg.nationalCode)) missing.push('código de tributação nacional de 6 dígitos');
   if (cfg.municipalCode && !/^\d{3}$/.test(cfg.municipalCode)) missing.push('código municipal da DPS com 3 dígitos ou em branco (140201 é o nacional, não vai no municipal)');
-  if (cfg.regime !== 'mei' && !(cfg.totalTaxPercent > 0)) missing.push('percentual aproximado total de tributos do contador');
+  if (cfg.regime !== 'mei' && !(cfg.totalTaxPercent > 0)) missing.push('percentual aproximado total de tributos (pré-preenchido em 2,09% da nota real; revisar se a faixa mudar)');
   if ((cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) && !(cfg.issRate > 0)) missing.push('alíquota do ISS do município');
-  if (!cfg.accountantConfirmed) missing.push('confirmação do contador sobre código, regime e alíquotas');
+  if (!cfg.accountantConfirmed) missing.push('confirmação do Dono de que conferiu código, regime e alíquotas na nota/emissor');
   if (cfg.environment === 'producao' && !cfg.productionUnlocked) missing.push('liberação de produção pelo Dono');
   return missing;
 }
@@ -217,7 +217,7 @@ export function buildInfDps(input: DpsInput): { id: string; xml: string } {
   const tribMun = [
     tag('tribISSQN', 1),
     // Município parametrizado fornece a alíquota: pAliq só quando o
-    // Dono/contador ligar sendIssRate, ou Simples com ISS fora do DAS.
+    // Dono ligar sendIssRate, ou Simples com ISS fora do DAS.
     // No Simples comum sem retenção, informar pAliq rejeita (E0625).
     ...((cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) ? [tag('pAliq', money2(cfg.issRate))] : []),
     tag('tpRetISSQN', 1),
@@ -232,7 +232,7 @@ export function buildInfDps(input: DpsInput): { id: string; xml: string } {
   }<trib><tribMun>${tribMun}</tribMun>${totTrib}</trib></valores>`;
 
   // IBS/CBS: grupo opcional no esquema; só entra com os três códigos
-  // configurados pelo contador (obrigatoriedade por data/regime).
+  // configurados quando a obrigatoriedade alcançar a loja.
   const ibsCbs = cfg.ibsCbsCst && cfg.ibsCbsClassTrib
     ? `<IBSCBS>${tag('indFinal', 0)}${cfg.ibsCbsIndOp ? tag('cIndOp', cfg.ibsCbsIndOp) : ''}<valores><trib>${tag('CST', cfg.ibsCbsCst)}${tag('cClassTrib', cfg.ibsCbsClassTrib)}</trib></valores></IBSCBS>`
     : '';
@@ -389,5 +389,5 @@ export function sefinErrorText(json: Record<string, unknown> | null, status: num
     return '';
   }).filter(Boolean);
   if (parts.length) return parts.join(' | ').slice(0, 1000);
-  return `A Sefin Nacional recusou sem detalhe (HTTP ${status}). Confira a configuração fiscal com o contador e tente de novo — o rascunho ficou guardado.`;
+  return `A Sefin Nacional recusou sem detalhe (HTTP ${status}). Confira a configuração fiscal e tente de novo — o rascunho ficou guardado.`;
 }

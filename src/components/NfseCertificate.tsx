@@ -119,7 +119,7 @@ export default function NfseCertificate() {
         setCert(installed);
         clearForm();
         void alertPopup(
-          `Certificado instalado: ${installed.subject}, ${installed.holderKind === 'cpf' ? 'CPF' : 'CNPJ'} ${installed.cnpjMasked}, válido até ${fmtDate(installed.validTo)}.${installed.relationshipWarning ? ` ${installed.relationshipWarning}` : ''}${installed.chainWarning ? ` Atenção: ${installed.chainWarning}` : ''} Agora é conferir a configuração com o contador e fazer a primeira nota em homologação.`,
+          `Certificado instalado: ${installed.subject}, ${installed.holderKind === 'cpf' ? 'CPF' : 'CNPJ'} ${installed.cnpjMasked}, válido até ${fmtDate(installed.validTo)}.${installed.relationshipWarning ? ` ${installed.relationshipWarning}` : ''}${installed.chainWarning ? ` Atenção: ${installed.chainWarning}` : ''} Agora é conferir a configuração, marcar a sua conferência e fazer a primeira nota em homologação.`,
         );
       } else {
         void alertPopup(String(r.data.error || 'O servidor recusou o certificado. Confira arquivo e senha e tente de novo.'));

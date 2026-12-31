@@ -646,8 +646,8 @@ export default function Notifications({
           <p className="muted">
             Emissão direto no padrão nacional, sem mensalidade. Comece em <strong>homologação</strong>
             (teste, sem validade fiscal). O certificado A1 é instalado só aqui, pelo formulário
-            seguro abaixo — nunca pelo chat. Sem certificado instalado e sem a confirmação
-            do contador, o botão na OS explica o que falta e não emite.
+            seguro abaixo — nunca pelo chat. Sem certificado instalado e sem a sua
+            conferência marcada abaixo, o botão na OS explica o que falta e não emite.
           </p>
           <NfseCertificate />
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12 }}>
@@ -663,7 +663,7 @@ export default function Notifications({
             </div>
             <div className="field"><label>Regime tributário</label>
               <select value={fiscal.regime} onChange={(e) => setFiscal({ ...fiscal, regime: e.target.value as FiscalConfig['regime'], crt: e.target.value === 'simples' ? '1' : e.target.value === 'mei' ? '4' : e.target.value === 'normal' ? '3' : '' })}>
-                <option value="">— conferir com o contador —</option>
+                <option value="">— conferir na nota/emissor —</option>
                 <option value="simples">Simples Nacional (ME/EPP)</option>
                 <option value="mei">MEI</option>
                 <option value="normal">Regime normal</option>
@@ -682,7 +682,7 @@ export default function Notifications({
               <input type="number" min={0} max={100} step="0.01" value={fiscal.issRate} onChange={(e) => setFiscal({ ...fiscal, issRate: Number(e.target.value) })} />
             </div>
             <div className="field"><label>% aproximado total de tributos (Simples)</label>
-              <input type="number" min={0} max={100} step="0.01" value={fiscal.totalTaxPercent || ''} onChange={(e) => setFiscal({ ...fiscal, totalTaxPercent: Number(e.target.value) })} placeholder="Contador informa (pTotTribSN)" />
+              <input type="number" min={0} max={100} step="0.01" value={fiscal.totalTaxPercent || ''} onChange={(e) => setFiscal({ ...fiscal, totalTaxPercent: Number(e.target.value) })} placeholder="2,09% na nota real da loja" />
             </div>
             <div className="field"><label>Apuração do Simples</label>
               <select value={fiscal.simplesApuracao} onChange={(e) => setFiscal({ ...fiscal, simplesApuracao: Number(e.target.value) })}>
@@ -703,15 +703,15 @@ export default function Notifications({
           </div>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
             <input type="checkbox" checked={fiscal.simplesCashBasis} onChange={(e) => setFiscal({ ...fiscal, simplesCashBasis: e.target.checked })} />
-            Simples apurado pelo regime de caixa (como na nota real da loja; conferir com o contador)
+            Simples apurado pelo regime de caixa (como na nota real da loja)
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
             <input type="checkbox" checked={fiscal.sendIssRate} onChange={(e) => setFiscal({ ...fiscal, sendIssRate: e.target.checked })} />
-            Enviar a alíquota do ISS dentro da DPS (normalmente desligado: o município parametrizado já fornece; só ligar se o contador/Sefin pedir)
+            Enviar a alíquota do ISS dentro da DPS (normalmente desligado: o município parametrizado já fornece; só ligar se a Sefin pedir)
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
             <input type="checkbox" checked={fiscal.accountantConfirmed} onChange={(e) => setFiscal({ ...fiscal, accountantConfirmed: e.target.checked })} />
-            O contador confirmou código, regime e alíquotas
+            Conferi código, regime e alíquotas na nota da loja e no Emissor Nacional
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12 }}>
             <input type="checkbox" checked={fiscal.productionUnlocked} onChange={(e) => setFiscal({ ...fiscal, productionUnlocked: e.target.checked })} />
@@ -720,9 +720,10 @@ export default function Notifications({
           <button className="btn" onClick={saveSettings}>Salvar nota fiscal</button>
           <p className="muted small">
             Pré-preenchido da nota real da loja de 30/11/2026: Simples Nacional ME/EPP, regime de caixa,
-            código nacional 140201 (assistência técnica), NBS 120017000 e 2,09% efetivo naquela competência.
-            Esse percentual não é ISS fixo: no Simples varia com faixa/receita, então o contador confirma
-            o da competência atual e o % total de tributos antes de ligar. A nota real saiu pelo sistema
+            código nacional 140201 (assistência técnica), NBS 120017000 e 2,09% — o mesmo percentual
+            dos totais aproximados de tributos da nota real e da alíquota na tela do Emissor Nacional,
+            já pré-preenchido no % total acima. Esse percentual não é ISS fixo: no Simples pode variar
+            com faixa/receita, então revise os dois campos se a faixa mudar. A nota real saiu pelo sistema
             municipal na série 70000, faixa do emissor web; o PDV emite por API em série própria de
             1 a 49999, por isso a série aqui não é 70000 e o próximo número é o desta série do PDV,
             sem misturar com a numeração do emissor web. Desde 15/12/2026 Senador Canedo autoriza

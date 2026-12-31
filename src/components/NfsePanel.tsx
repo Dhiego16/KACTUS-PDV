@@ -137,7 +137,7 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
       <p className="muted small">
         Ambiente: <strong>{cfg.environment === 'producao' ? 'Produção (vale como nota)' : 'Homologação (teste, sem validade fiscal)'}</strong>.
         Peça do estoque não entra na nota de serviço — só o valor do serviço/mão de obra.
-        {initial.hasStockParts && ' Esta OS tem peça do estoque: confira a separação com o contador, porque o preço da OS já inclui a mão de obra.'}
+        {initial.hasStockParts && ' Esta OS tem peça do estoque: confira a separação, porque o preço da OS já inclui a mão de obra.'}
       </p>
 
       {missing.length > 0 && (
