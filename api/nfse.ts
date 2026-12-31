@@ -120,9 +120,10 @@ function parseDraft(raw: unknown, strict = true): Draft | null {
     takerDistrict: str(d.takerDistrict).trim().slice(0, 60),
     takerCep: str(d.takerCep).replace(/\D/g, '').slice(0, 8),
     takerCityCode: str(d.takerCityCode).replace(/\D/g, '').slice(0, 7) || '5220454',
-    // Sem o campo = retenção (padrão da loja). Explícito 1 é exceção
-    // e a trava abaixo exige confirmação do Dono.
-    issRetention: num(d.issRetention) === 1 ? 1 : 2,
+    // Sem o campo: CNPJ nasce com retenção, CPF/sem documento sem.
+    issRetention: d.issRetention === undefined
+      ? (str(d.takerDoc).replace(/\D/g, '').length === 14 ? 2 : 1)
+      : (num(d.issRetention) === 1 ? 1 : 2),
     description: str(d.description).trim().slice(0, 2000),
     serviceAmount: Math.round(num(d.serviceAmount) * 100) / 100,
     partsAmount: Math.round(num(d.partsAmount) * 100) / 100,
@@ -359,13 +360,14 @@ export function createNfseHandler(
             error: 'Confira a prévia: descrição e valor do serviço são obrigatórios, desconto não pode passar do serviço e CPF/CNPJ precisa ser válido ou ficar em branco.',
           });
         }
-        // Decisão do Dono (31/12/2026): todas as NFS-e com retenção
-        // do ISS pelo tomador. Sem retenção só com confirmação
-        // expressa do Dono nesta chamada — atendente não libera.
+        // Retenção é do tomador CNPJ responsável. CPF ou sem
+        // documento emite sem retenção normalmente; CNPJ sem
+        // retenção é exceção e só o Dono confirma nesta chamada.
         if (draft.issRetention === 1
+          && draft.takerDoc.replace(/\D/g, '').length === 14
           && !(body.confirmNoRetention === true && caller.user.role === 'admin')) {
           return send(res, 400, {
-            error: 'Nesta loja todas as notas são com retenção do ISS pelo tomador. Nota sem retenção é exceção e só o Dono pode confirmar.',
+            error: 'Cliente CNPJ: a nota da loja é com retenção do ISS pelo tomador. Nota sem retenção para CNPJ é exceção e só o Dono pode confirmar.',
           });
         }
         const orderRows = (await deps.rest(
@@ -447,6 +449,17 @@ export function createNfseHandler(
           }
         }
 
+        // E0237: retenção pelo tomador exige endereço nacional
+        // completo do cliente na DPS. Barra antes de enviar, com
+        // o rascunho guardado para completar o endereço.
+        if (action === 'emit' && draft.issRetention === 2
+          && !(draft.takerAddress && draft.takerDistrict
+            && draft.takerCep.replace(/\D/g, '').length === 8
+            && draft.takerCityCode.replace(/\D/g, '').length === 7)) {
+          return send(res, 400, {
+            error: 'Nota com retenção do ISS exige o endereço completo do cliente (rua e número, bairro e CEP) — o sistema nacional rejeita sem ele (E0237). O rascunho ficou guardado: complete o endereço e emita de novo.',
+          });
+        }
         if (action === 'draft') return send(res, 200, { invoice: publicInvoice(invoice) });
         if (str(invoice.status) === 'autorizada') {
           return send(res, 200, { invoice: publicInvoice(invoice) });

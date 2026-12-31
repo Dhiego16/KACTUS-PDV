@@ -137,10 +137,12 @@ export function nfseDraftFromOrder(
     takerDistrict: '',
     takerCep: '',
     takerCityCode: '5220454',
-    // Decisão do Dono (31/12/2026): TODAS as notas com retenção
-    // do ISS pelo tomador, igual à nota manual. Sem retenção é
-    // exceção que só o Dono confirma na tela e o servidor exige.
-    issRetention: 2,
+    // Regra conferida 31/12/2026: retenção do ISS é do tomador
+    // pessoa jurídica responsável (LC 116 art. 6º; 14.02 não está
+    // na lista obrigatória e Senador Canedo não tem retenção
+    // parametrizada além da LC). CNPJ nasce com retenção (igual à
+    // manual); CPF ou sem documento nasce sem retenção, sem travar.
+    issRetention: (customer?.cpf || '').replace(/\D/g, '').length === 14 ? 2 : 1,
     description,
     serviceAmount: service,
     partsAmount: parts,
@@ -163,8 +165,15 @@ export function nfseDraftError(draft: NfseDraftInput): string | null {
   if (!doc && draft.takerName.trim()) return 'A NFS-e nacional não aceita tomador só com nome: informe o CPF/CNPJ junto do nome, ou apague o nome para emitir sem identificar o cliente.';
   if (draft.issRetention === 2 && !doc) return 'Retenção do ISS pelo tomador exige cliente identificado com CPF/CNPJ.';
   if (draft.takerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.takerEmail.trim())) return 'E-mail do cliente inválido. Confira ou deixe em branco.';
-  if ((draft.takerAddress || draft.takerDistrict || draft.takerCep)
-    && !(draft.takerAddress.trim() && draft.takerDistrict.trim() && draft.takerCep.replace(/\D/g, '').length === 8)) {
+  const enderecoCompleto = draft.takerAddress.trim() && draft.takerDistrict.trim()
+    && draft.takerCep.replace(/\D/g, '').length === 8
+    && draft.takerCityCode.replace(/\D/g, '').length === 7;
+  // E0237 (prova de homologação 31/12/2026): com retenção pelo
+  // tomador, o endereço nacional do cliente é obrigatório na DPS.
+  if (draft.issRetention === 2 && !enderecoCompleto) {
+    return 'Nota com retenção do ISS exige o endereço completo do cliente (rua e número, bairro e CEP) — o sistema nacional rejeita sem ele (E0237). Preencha o endereço do cliente antes de emitir.';
+  }
+  if ((draft.takerAddress || draft.takerDistrict || draft.takerCep) && !enderecoCompleto) {
     return 'Endereço do cliente na nota precisa de rua/número, bairro e CEP de 8 dígitos — ou apague os três para emitir sem endereço.';
   }
   return null;

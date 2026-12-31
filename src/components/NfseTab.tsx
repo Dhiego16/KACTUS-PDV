@@ -152,13 +152,38 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
       setError('As provas só saem com o ambiente em homologação.');
       return;
     }
-    const candidatos = semNota.slice(0, 2);
-    if (candidatos.length < 2) {
-      setError('Preciso de duas OS prontas/pagas sem nota de homologação para as provas.');
-      return;
+    // E0237: com retenção, o endereço nacional do tomador é
+    // obrigatório. A prova com retenção usa endereço completo de
+    // teste (homologação, sem validade fiscal); a sem retenção vai
+    // sem endereço, como na nota manual sem retenção.
+    const enderecoProva = {
+      takerAddress: 'Rua 23, 130', takerDistrict: 'Conjunto Uirapuru',
+      takerCep: '75261208', takerCityCode: '5220454',
+    };
+    // Se a prova com retenção já rejeitou, reemite a mesma OS
+    // (nova tentativa guardada) em vez de consumir outra OS.
+    const rejeitadaRetencao = invoices.find((i) => i.environment === 'homologacao'
+      && i.status === 'rejeitada' && i.issRetention === 2 && orderById.has(i.orderId));
+    const semRetencaoOk = invoices.some((i) => i.environment === 'homologacao'
+      && i.status === 'autorizada' && i.issRetention === 1);
+    type Prova = { orderId: string; retention: number };
+    let provas: Prova[];
+    if (rejeitadaRetencao && semRetencaoOk) {
+      provas = [{ orderId: rejeitadaRetencao.orderId, retention: 2 }];
+    } else {
+      const candidatos = semNota
+        .filter((o) => (customerById.get(o.customerId)?.cpf || '').replace(/\D/g, '').length >= 11)
+        .slice(0, 2);
+      if (candidatos.length < 2) {
+        setError('Preciso de duas OS prontas/pagas sem nota de homologação, com CPF/CNPJ do cliente, para as provas.');
+        return;
+      }
+      provas = candidatos.map((o, idx) => ({ orderId: o.id, retention: idx === 1 ? 2 : 1 }));
     }
     const ok = await confirmPopup(
-      'Emitir duas notas de PROVA em homologação (sem validade fiscal), uma sem retenção e uma com retenção do ISS pelo tomador, para conferir o DANFSe?',
+      provas.length === 1
+        ? 'Reemitir a prova de homologação COM retenção do ISS pelo tomador (sem validade fiscal), agora com o endereço completo do cliente que o sistema nacional exige?'
+        : 'Emitir duas notas de PROVA em homologação (sem validade fiscal), uma sem retenção e uma com retenção do ISS pelo tomador, para conferir o DANFSe?',
       'Emitir provas',
     );
     if (!ok) return;
@@ -166,20 +191,29 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
     setError('');
     try {
       const resultados: string[] = [];
-      for (const [idx, order] of candidatos.entries()) {
+      for (const prova of provas) {
+        const order = orderById.get(prova.orderId);
+        if (!order) continue;
         const base = nfseDraftFromOrder(order, customerById.get(order.customerId), db.products);
         const draft = {
           ...base,
-          takerAddress: '', takerDistrict: '', takerCep: '',
-          issRetention: idx === 1 ? 2 : 1,
+          ...(prova.retention === 2
+            ? {
+              ...enderecoProva,
+              // Retenção é do tomador CNPJ: prova com CNPJ de teste.
+              takerName: 'EMPRESA PROVA HOMOLOGACAO',
+              takerDoc: '11222333000181',
+            }
+            : { takerAddress: '', takerDistrict: '', takerCep: '' }),
+          issRetention: prova.retention,
           serviceAmount: base.serviceAmount > 0 ? base.serviceAmount : 300,
           discount: 0,
-          description: `PROVA DE HOMOLOGAÇÃO ${idx === 1 ? 'COM' : 'SEM'} RETENÇÃO — ${base.description}`.slice(0, 2000),
+          description: `PROVA DE HOMOLOGAÇÃO ${prova.retention === 2 ? 'COM' : 'SEM'} RETENÇÃO — ${base.description}`.slice(0, 2000),
         };
         const draftError = nfseDraftError(draft);
         if (draftError) throw new Error(`OS #${order.number}: ${draftError}`);
         const invoice = await nfseEmit(order.id, draft, draft.issRetention === 1);
-        resultados.push(`OS #${order.number}: ${invoice.status}${invoice.nfseNumber ? ` nº ${invoice.nfseNumber}` : ''}`);
+        resultados.push(`OS #${order.number}: ${invoice.status}${invoice.nfseNumber ? ` nº ${invoice.nfseNumber}` : ''}${invoice.rejection ? ` (${invoice.rejection})` : ''}`);
       }
       setEnv('homologacao');
       setFilter('autorizadas');

@@ -85,9 +85,16 @@ await t('peça do estoque fica fora; avulso e mão de obra são serviço', () =>
   assert.match(front.nfseDraftError(draft), /nome.*CPF\/CNPJ|CPF\/CNPJ.*nome/);
   // Todas com retenção (decisão do Dono 31/12/2026): rascunho nasce
   // retido e retenção exige tomador identificado.
-  assert.equal(draft.issRetention, 2);
-  assert.match(front.nfseDraftError({ ...draft, takerName: '' }), /Retenção do ISS pelo tomador exige/);
+  assert.equal(draft.issRetention, 1); // sem documento: sem retenção
+  assert.equal(front.nfseDraftFromOrder(order, { id: 'c1', name: 'Empresa', phone: '', cpf: '11222333000181' }, [{ id: 'p1' }]).issRetention, 2); // CNPJ: com retenção
+  assert.match(front.nfseDraftError({ ...draft, takerName: '', issRetention: 2 }), /Retenção do ISS pelo tomador exige/);
   assert.equal(front.nfseDraftError({ ...draft, takerName: '', issRetention: 1 }), null);
+  // E0237: retenção exige endereço nacional completo do tomador.
+  const comDoc = { ...draft, takerName: 'Maria', takerDoc: '52998224725', issRetention: 2 };
+  assert.match(front.nfseDraftError(comDoc), /E0237/);
+  assert.equal(front.nfseDraftError({
+    ...comDoc, takerAddress: 'Rua 23, 130', takerDistrict: 'Conjunto Uirapuru', takerCep: '75261208',
+  }), null);
   assert.match(front.nfseDraftError({ ...draft, serviceAmount: 0 }), /valor do serviço/);
   assert.match(front.nfseDraftError({ ...draft, takerDoc: '11111111111' }), /inválido/);
 });
@@ -224,14 +231,14 @@ await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não 
   const first = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft });
   const second = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft });
   assert.equal(first.status, 200);
-  assert.equal(first.payload.invoice.issRetention, 2); // nasce com retenção
+  assert.equal(first.payload.invoice.issRetention, 1); // sem documento: sem retenção
   assert.equal(second.payload.invoice.id, first.payload.invoice.id);
   // Sem retenção: sem confirmação barra; atendente não libera nem
   // confirmando; Dono confirmando passa (exceção registrada na chamada).
-  const semRet = { ...draft, issRetention: 1 };
+  const semRet = { ...draft, takerName: 'Empresa Prova', takerDoc: '11222333000181', issRetention: 1 };
   const barrado = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft: semRet });
   assert.equal(barrado.status, 400);
-  assert.match(barrado.payload.error, /todas as notas são com retenção/);
+  assert.match(barrado.payload.error, /Cliente CNPJ/);
   const caixa = await call(users['u-caixa'], { action: 'draft', orderId: 'o1', draft: semRet, confirmNoRetention: true });
   assert.equal(caixa.status, 400);
   const excecao = await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft: semRet, confirmNoRetention: true });
@@ -240,9 +247,13 @@ await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não 
   // Volta ao padrão retido para o restante do teste.
   await call(users['u-admin'], { action: 'draft', orderId: 'o1', draft });
   assert.equal(invoices.length, 1);
-  const emit = await call(users['u-admin'], { action: 'emit', orderId: 'o1', draft });
+  const emit = await call(users['u-admin'], {
+    action: 'emit', orderId: 'o1',
+    draft: { ...draft, takerName: 'Empresa Prova', takerDoc: '11222333000181', issRetention: 2 },
+  });
   assert.equal(emit.status, 400);
-  assert.match(emit.payload.error, /Certificado A1 não instalado/);
+  // Retenção sem endereço completo barra antes do certificado (E0237).
+  assert.match(emit.payload.error, /E0237/);
   assert.equal(invoices[0].status, 'rascunho');
 });
 

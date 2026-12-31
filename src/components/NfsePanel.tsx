@@ -105,16 +105,18 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
     }
   }
 
-  // Todas as notas com retenção (decisão do Dono). Sem retenção é
-  // exceção: só o Dono confirma, e a confirmação vai ao servidor.
+  // Retenção é do tomador CNPJ responsável; CPF/sem documento
+  // emite sem retenção normalmente. CNPJ sem retenção é exceção:
+  // só o Dono confirma, e a confirmação vai ao servidor.
   async function ensureRetentionOk(): Promise<boolean> {
     if (draft.issRetention === 2 || noRetentionConfirmed) return true;
+    if (draft.takerDoc.replace(/\D/g, '').length !== 14) return true;
     if (user.role !== 'admin') {
-      setError('Nesta loja todas as notas são com retenção do ISS pelo tomador. Nota sem retenção só o Dono pode confirmar.');
+      setError('Cliente CNPJ: a nota é com retenção do ISS pelo tomador. Nota sem retenção para CNPJ só o Dono pode confirmar.');
       return false;
     }
     const ok = await confirmPopup(
-      'Emitir esta nota SEM retenção do ISS? O padrão da loja é todas com retenção pelo tomador, igual à nota manual.',
+      'Cliente CNPJ: emitir esta nota SEM retenção do ISS? O padrão para CNPJ é com retenção pelo tomador, igual à nota manual.',
       'Confirmar sem retenção',
     );
     if (ok) setNoRetentionConfirmed(true);
@@ -211,13 +213,13 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
             if (v === 2) setNoRetentionConfirmed(false);
             setDraft({ ...draft, issRetention: v });
           }}>
-            <option value={2}>Retido pelo tomador (padrão da loja)</option>
-            <option value={1}>Não retido (exceção, só o Dono confirma)</option>
+            <option value={2}>Retido pelo tomador (cliente CNPJ)</option>
+            <option value={1}>Não retido (cliente CPF ou sem documento)</option>
           </select>
         </div>
       </div>
       <div className="grid-3">
-        <div className="field"><label>Endereço do cliente (rua e número, opcional)</label>
+        <div className="field"><label>Endereço do cliente (rua e número{draft.issRetention === 2 ? ', obrigatório com retenção' : ', opcional'})</label>
           <input value={draft.takerAddress} disabled={locked} onChange={(e) => setDraft({ ...draft, takerAddress: e.target.value })} placeholder="Ex.: Rua JC 8, SN" />
         </div>
         <div className="field"><label>Bairro</label>
@@ -228,9 +230,9 @@ export default function NfsePanel({ db, order, user }: { db: DB; order: ServiceO
         </div>
       </div>
       {draft.issRetention === 2 ? (
-        <p className="muted small">Todas as notas da loja são com retenção: a alíquota efetiva do Simples ({String(cfg.issRate).replace('.', ',')}%) vai na nota, a base e o ISS apurado aparecem no DANFSe e o cliente desconta o ISS do pagamento.</p>
+        <p className="muted small">Com retenção (cliente CNPJ responsável), o endereço completo do cliente (rua/número, bairro e CEP) é obrigatório na nota. A alíquota efetiva do Simples ({String(cfg.issRate).replace('.', ',')}%) vai na nota, a base e o ISS apurado aparecem no DANFSe e o cliente desconta o ISS do pagamento.</p>
       ) : (
-        <p className="muted small">Sem retenção é exceção ao padrão da loja: base, alíquota e ISS apurado não aparecem na nota. Só o Dono confirma, ao salvar/emitir.</p>
+        <p className="muted small">Cliente CPF ou sem documento não retém o ISS: base, alíquota e ISS apurado não aparecem na nota e o ISS vai no DAS da loja. Para cliente CNPJ sem retenção, só o Dono confirma.</p>
       )}
       <div className="field"><label>Descrição do serviço</label>
         <textarea rows={2} value={draft.description} disabled={locked} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
