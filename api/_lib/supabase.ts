@@ -189,6 +189,41 @@ export function verifyStaffJwt(
   return { sub, appUserId, appRole, tokenVersion, exp };
 }
 
+// ---- Token pendente PIN+Face ID (5 min) ----
+// PIN certo em aparelho novo não abre o Dono; este token curto só
+// prova que o PIN foi conferido, para gerar/coletar a aprovação por
+// QR do iPhone. Não é sessão: verifyStaffJwt o recusa (sem aud/role).
+export function signPasskeyPending(
+  deps: SupabaseDeps, userId: string, tokenVersion: number, nowMs: number = Date.now(),
+): string {
+  const now = Math.floor(nowMs / 1000);
+  const head = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = b64url(JSON.stringify({
+    purpose: 'passkey-pending', app_user_id: userId,
+    pdv_token_version: tokenVersion, iat: now, exp: now + 5 * 60,
+  }));
+  const sig = createHmac('sha256', deps.jwtSecret).update(`${head}.${body}`).digest('base64url');
+  return `${head}.${body}.${sig}`;
+}
+export function verifyPasskeyPending(
+  deps: SupabaseDeps, token: string, nowMs: number = Date.now(),
+): { appUserId: string; tokenVersion: number } | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  let payload: Record<string, unknown>;
+  try { payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); } catch { return null; }
+  const expected = createHmac('sha256', deps.jwtSecret).update(`${parts[0]}.${parts[1]}`).digest();
+  const actual = Buffer.from(parts[2], 'base64url');
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+  const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+  if (!exp || exp * 1000 <= nowMs) return null;
+  if (payload.purpose !== 'passkey-pending') return null;
+  const appUserId = typeof payload.app_user_id === 'string' ? payload.app_user_id : '';
+  const tokenVersion = typeof payload.pdv_token_version === 'number' ? payload.pdv_token_version : -1;
+  if (!appUserId || tokenVersion < 1) return null;
+  return { appUserId, tokenVersion };
+}
+
 // ---- Refresh token opaco em cookie HttpOnly (rotação no banco) ----
 export const REFRESH_COOKIE = 'pdv_refresh';
 export const REFRESH_TTL_DAYS = 30;
