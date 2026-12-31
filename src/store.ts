@@ -185,6 +185,7 @@ export function normalizeDB(parsed: unknown): DB {
   merged.customers = (p.customers || []).map((c) => ({
     ...c,
     cpf: typeof c.cpf === 'string' ? c.cpf : '',
+    address: typeof c.address === 'string' ? c.address : '',
     lastContactedAt: typeof c.lastContactedAt === 'string' ? c.lastContactedAt : '',
   }));
   merged.products = (p.products || []).map((prod) => ({

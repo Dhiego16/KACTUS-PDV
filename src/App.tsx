@@ -11,6 +11,7 @@ import {
   outboxStorageKey, parseOutbox, serializeOutbox,
 } from './cloudSync';
 import type { CloudHandle, CloudStatus } from './cloud';
+import { gateCloudStatus, initialCloudStatusGate, type CloudStatusGate } from './cloudStatus';
 import { LOGO_DATA_URI } from './logo';
 const Orders = lazy(() => import('./components/Orders'));
 const Pos = lazy(() => import('./components/Pos'));
@@ -121,6 +122,28 @@ export default function App() {
   // Depois, cada mudança local é empurrada e cada mudança remota chega
   // pelo listener em tempo real.
   const cloudRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Selo da nuvem sem piscar (31/12/2026): erro transitório do canal
+  // Realtime não vira "erro" na tela nem faz o banner entrar/sair
+  // empurrando a tela atrás; erro persistente aparece com motivo e
+  // última sincronização boa. Ver src/cloudStatus.ts.
+  const cloudGateRef = useRef<CloudStatusGate>(initialCloudStatusGate());
+  const cloudGateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function reportCloudStatus(s: CloudStatus, detail?: string) {
+    const now = Date.now();
+    const { gate, showPendingAt } = gateCloudStatus(cloudGateRef.current, s, detail || '', now);
+    cloudGateRef.current = gate;
+    if (cloudGateTimerRef.current) clearTimeout(cloudGateTimerRef.current);
+    cloudGateTimerRef.current = null;
+    if (showPendingAt !== null && gate.pending) {
+      const pending = gate.pending;
+      cloudGateTimerRef.current = setTimeout(
+        () => reportCloudStatus(pending.status, pending.detail),
+        Math.max(0, showPendingAt - now),
+      );
+    }
+    setCloudStatus((prev) => (prev === gate.shown ? prev : gate.shown));
+    setCloudDetail((prev) => (prev === gate.detail ? prev : gate.detail));
+  }
   // Já houve mudança nesta sessão (local ou da nuvem)? O backup local
   // da abertura nunca atropela dado mais novo que já entrou.
   const dbTouchedRef = useRef(false);
@@ -158,7 +181,7 @@ export default function App() {
           saveDB(merged);
         }
       },
-      onStatus: (s, detail) => { setCloudStatus(s); setCloudDetail(detail || ''); },
+      onStatus: reportCloudStatus,
     });
     cloudRef.current = handle;
     if (!handle) {

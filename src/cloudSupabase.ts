@@ -151,6 +151,7 @@ export function docToRow(collection: string, id: string, doc: Doc, epoch: number
       put('name', 'name', str(doc.name));
       put('phone', 'phone', str(doc.phone));
       put('cpf', 'cpf', strOrNull(doc.cpf));
+      put('address', 'address', strOrNull(doc.address));
       put('last_contacted_at', 'lastContactedAt', isoOrNull(doc.lastContactedAt));
       put('legacy_id', 'legacyId', strOrNull(doc.legacyId));
       put('created_at', 'createdAt', isoOrNull(doc.createdAt) ?? undefined);
@@ -336,7 +337,8 @@ export function rowToDoc(collection: string, row: Row): Doc {
     case 'customers':
       return {
         id, name: str(row.name), phone: str(row.phone),
-        cpf: str(row.cpf), lastContactedAt: iso(row.last_contacted_at),
+        cpf: str(row.cpf), address: str(row.address),
+        lastContactedAt: iso(row.last_contacted_at),
         ...(row.legacy_id ? { legacyId: str(row.legacy_id) } : {}),
         createdAt: iso(row.created_at),
       };
@@ -927,15 +929,25 @@ export async function initCloud(opts: {
   let lastErrorDetail = '';
   let pendingWrites = 0;
   const failedReads = new Set<string>();
+  let lastEmittedStatus = '';
   const refreshStatus = () => {
     if (stopped) return;
+    let status: CloudStatus;
+    let detail: string | undefined;
     if (writeFailed || failedReads.size > 0 || brokenChannel) {
-      opts.onStatus(navigator.onLine ? 'error' : 'offline', lastErrorDetail || undefined);
+      status = navigator.onLine ? 'error' : 'offline';
+      detail = lastErrorDetail || undefined;
     } else if (pendingWrites > 0 && navigator.onLine) {
-      opts.onStatus('syncing', `enviando ${pendingWrites} registro(s) para a nuvem — não feche esta aba`);
+      status = 'syncing';
+      detail = `enviando ${pendingWrites} registro(s) para a nuvem — não feche esta aba`;
     } else {
-      opts.onStatus(online ? 'online' : 'offline');
+      status = online ? 'online' : 'offline';
     }
+    // Mesmo status/detalhe repetido não redesenha a tela à toa.
+    const key = `${status}|${detail || ''}`;
+    if (key === lastEmittedStatus) return;
+    lastEmittedStatus = key;
+    opts.onStatus(status, detail);
   };
   const noteSyncError = (detail: string) => {
     lastErrorDetail = detail;
@@ -1373,12 +1385,19 @@ export async function initCloud(opts: {
   const buffered: SyncChange[] = [];
   let channelAttempt = 0;
   let channelTimer: ReturnType<typeof setTimeout> | null = null;
+  let channelSeq = 0;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let channel: any = null;
   function subscribeChannel(): void {
     if (stopped) return;
     void sb.realtime.setAuth(accessToken ?? getSupabaseConfig()?.anonKey ?? '');
-    channel = sb.channel('pdv-sync');
+    // Nome único por assinatura e identidade conferida no retorno:
+    // canal antigo removido avisava CLOSED depois de o novo já estar
+    // assinado, marcava erro e agendava outra troca — laço de ~5s
+    // com o selo piscando sincronizado/erro (vídeo de 31/12/2026).
+    channelSeq += 1;
+    const mine = sb.channel(`pdv-sync-${channelSeq}`);
+    channel = mine;
     for (const c of COLLECTIONS) {
       channel.on(
         'postgres_changes',
@@ -1411,8 +1430,9 @@ export async function initCloud(opts: {
         },
       );
     }
-    channel.subscribe((status: string) => {
-      if (stopped) return;
+    mine.subscribe((status: string) => {
+      // Aviso de canal antigo (já trocado) não manda no estado atual.
+      if (stopped || channel !== mine) return;
       if (status === 'SUBSCRIBED') {
         const wasBroken = brokenChannel;
         brokenChannel = false;
@@ -1442,7 +1462,8 @@ export async function initCloud(opts: {
         channelAttempt += 1;
         if (channelTimer) clearTimeout(channelTimer);
         channelTimer = setTimeout(() => {
-          if (channel) void sb.removeChannel(channel);
+          if (stopped || channel !== mine) return;
+          void sb.removeChannel(mine);
           subscribeChannel();
         }, wait);
       }

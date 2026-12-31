@@ -3,6 +3,7 @@ import type { DB } from '../types';
 import { brl, fmtDate, formatCpfCnpj, isValidCpfCnpj, orderTotal, uid, whatsappLink } from '../store';
 import { dormantCustomers, dormantMessage, type DormantCustomer } from '../dormant';
 import { filterCustomers } from '../customerSearch';
+import { applyCustomerEdit, validateCustomerEdit, type CustomerEditInput } from '../customerEdit';
 import { nextShown, pageOf } from '../pagination';
 
 export default function Customers({
@@ -20,8 +21,10 @@ export default function Customers({
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [cpf, setCpf] = useState('');
+  const [address, setAddress] = useState('');
   const [error, setError] = useState('');
-  const [editCpf, setEditCpf] = useState<string | null>(null);
+  const [editing, setEditing] = useState<CustomerEditInput | null>(null);
+  const [editError, setEditError] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [calling, setCalling] = useState<DormantCustomer | null>(null);
   const [callMessage, setCallMessage] = useState('');
@@ -74,8 +77,30 @@ export default function Customers({
     e.preventDefault();
     if (!name.trim() || !phone.trim()) return;
     if (!isValidCpfCnpj(cpf)) { setError('CPF/CNPJ inválido. Confira os números ou deixe em branco.'); return; }
-    update((d) => { d.customers.push({ id: uid(), name: name.trim(), phone: phone.trim(), cpf: formatCpfCnpj(cpf), createdAt: new Date().toISOString() }); });
-    setShowForm(false); setName(''); setPhone(''); setCpf(''); setError('');
+    update((d) => { d.customers.push({ id: uid(), name: name.trim(), phone: phone.trim(), cpf: formatCpfCnpj(cpf), address: address.trim(), createdAt: new Date().toISOString() }); });
+    setShowForm(false); setName(''); setPhone(''); setCpf(''); setAddress(''); setError('');
+  }
+
+  function openEdit() {
+    if (!selected) return;
+    setEditError('');
+    setEditing({
+      name: selected.name,
+      phone: selected.phone,
+      cpf: selected.cpf || '',
+      address: selected.address || '',
+    });
+  }
+
+  function submitEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected || !editing) return;
+    const problem = validateCustomerEdit(editing, selected);
+    if (problem) { setEditError(problem); return; }
+    const input = editing;
+    const id = selected.id;
+    update((d) => { applyCustomerEdit(d, id, input); });
+    setEditing(null); setEditError('');
   }
 
   return (
@@ -117,28 +142,10 @@ export default function Customers({
             <>
               <h2>{selected.name}</h2>
               <p className="muted">{selected.phone}{selected.cpf ? ` • CPF/CNPJ ${selected.cpf}` : ''} • Cliente desde {fmtDate(selected.createdAt)}</p>
-              <div className="toolbar" style={{ marginBottom: 12 }}>
-                <input
-                  placeholder="CPF/CNPJ (opcional — sai na OS impressa)"
-                  value={editCpf ?? selected.cpf ?? ''}
-                  onChange={(e) => setEditCpf(e.target.value)}
-                  inputMode="numeric"
-                  style={{ flex: 1 }}
-                />
-                <button
-                  className="btn secondary"
-                  onClick={() => {
-                    const v = editCpf ?? selected.cpf ?? '';
-                    if (!isValidCpfCnpj(v)) { setError('CPF/CNPJ inválido. Confira os números ou deixe em branco.'); return; }
-                    setError('');
-                    update((d) => { const c = d.customers.find((x) => x.id === selected.id); if (c) c.cpf = formatCpfCnpj(v); });
-                    setEditCpf(null);
-                  }}
-                >Salvar CPF</button>
-              </div>
-              {error && <p className="error">{error}</p>}
+              {selected.address && <p className="muted">{selected.address}</p>}
               <div className="toolbar" style={{ marginBottom: 12 }}>
                 <button className="btn" onClick={() => onNewOrder?.(selected.id)}>+ Nova OS para este cliente</button>
+                <button className="btn secondary" onClick={openEdit}>Editar dados</button>
                 <a className="btn secondary" href={whatsappLink(selected.phone, `Olá ${selected.name}! Aqui é da ${db.settings.shopName}.`)} target="_blank" rel="noreferrer">WhatsApp</a>
               </div>
               <h3>Histórico de OS</h3>
@@ -218,10 +225,30 @@ export default function Customers({
               <div className="field"><label>Nome</label><input value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
               <div className="field"><label>Telefone / WhatsApp</label><input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(62) 99999-9999" /></div>
               <div className="field"><label>CPF/CNPJ (opcional)</label><input value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="Sai impresso na OS em folha A4" inputMode="numeric" /></div>
+              <div className="field"><label>Endereço (opcional)</label><input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Rua, número, bairro" /></div>
               {error && <p className="error">{error}</p>}
               <div className="actions">
                 <button type="button" className="btn ghost" onClick={() => setShowForm(false)}>Cancelar</button>
                 <button type="submit" className="btn">Salvar cliente</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {editing && selected && (
+        <div className="modal-backdrop" onClick={() => setEditing(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Editar dados do cliente</h2>
+            <p className="muted small">Vale para as OS, vendas, contas a receber e etiqueta deste cliente. Não apaga nem junta com outro cadastro.</p>
+            <form onSubmit={submitEdit}>
+              <div className="field"><label>Nome</label><input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} autoFocus /></div>
+              <div className="field"><label>Telefone / WhatsApp</label><input value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} placeholder="(62) 99999-9999" inputMode="tel" /></div>
+              <div className="field"><label>CPF/CNPJ (opcional)</label><input value={editing.cpf} onChange={(e) => setEditing({ ...editing, cpf: e.target.value })} placeholder="Sai impresso na OS em folha A4" inputMode="numeric" /></div>
+              <div className="field"><label>Endereço (opcional)</label><input value={editing.address} onChange={(e) => setEditing({ ...editing, address: e.target.value })} placeholder="Rua, número, bairro" /></div>
+              {editError && <p className="error">{editError}</p>}
+              <div className="actions">
+                <button type="button" className="btn ghost" onClick={() => setEditing(null)}>Cancelar</button>
+                <button type="submit" className="btn">Salvar alterações</button>
               </div>
             </form>
           </div>

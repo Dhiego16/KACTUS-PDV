@@ -255,6 +255,12 @@ function OsA4({
               <div className="os-label">CPF/CNPJ</div>
               <div className={`os-value${customer?.cpf ? '' : ' os-blank'}`}>{customer?.cpf || ''}</div>
             </div>
+            {customer?.address && (
+              <div className="os-field">
+                <div className="os-label">Endereço</div>
+                <div className="os-value">{customer.address}</div>
+              </div>
+            )}
             <div className="os-field">
               <div className="os-label">Data de entrada</div>
               <div className="os-value">{fmtDateTimeFull(order.createdAt)}</div>

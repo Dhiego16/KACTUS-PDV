@@ -31,7 +31,7 @@ function t(name, fn) {
 const docs = {
   users: { id: 'u1', name: 'Dono', role: 'admin', pin: 'nunca-sobe' },
   customers: {
-    id: 'c1', name: 'Cliente', phone: '(62) 99999-0000', cpf: '123',
+    id: 'c1', name: 'Cliente', phone: '(62) 99999-0000', cpf: '123', address: '',
     lastContactedAt: '2026-12-01T10:00:00.000Z', legacyId: 'leg-c1',
     createdAt: '2025-01-02T03:04:05.000Z', dataEpoch: 2,
   },

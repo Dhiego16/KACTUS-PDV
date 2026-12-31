@@ -108,6 +108,8 @@ export interface Customer {
   /** CPF/CNPJ opcional, formatado. '' ou ausente em cliente antigo.
    * Sai só na OS A4 impressa; nunca na consulta pública/WhatsApp. */
   cpf?: string;
+  /** Endereço opcional (31/12/2026). '' ou ausente em cliente antigo. */
+  address?: string;
   createdAt: string;
   /** Última vez que a loja chamou o cliente que sumiu (ISO). Sai da
    * lista de retorno por 90 dias. Ver src/dormant.ts. */
