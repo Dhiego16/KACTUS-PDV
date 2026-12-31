@@ -796,7 +796,9 @@ export default function App() {
         setLoginError(
           res.status === 503
             ? data.error || 'Login indisponível no momento. Aguarde e tente mais tarde.'
-            : 'Usuário ou senha incorretos.',
+            : res.status === 429
+              ? data.error || 'Muitas tentativas. Aguarde um pouco e tente de novo.'
+              : 'Usuário ou senha incorretos.',
         );
         return;
       }
