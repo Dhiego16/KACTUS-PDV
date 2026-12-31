@@ -436,7 +436,18 @@ await t('endpoint certificado: só Dono instala/troca/remove; guardado criptogra
 
 await t('semiautomático: entregue+paga recente e SHOficina fechada no dia entra, histórico antigo não', () => {
   const base = { id: 'o9', number: 2001, customerId: 'c1', status: 'Entregue', paid: true,
+    paymentMethod: 'Cartão de crédito',
     statusChangedAt: '2026-12-31T17:00:00.000Z', deliveredAt: '2026-12-31' };
+  // Só cartão gera automático (31/12/2026): débito e dividido com
+  // cartão entram; dinheiro, Pix e sem forma não — manual continua.
+  assert.equal(front.nfseEligibleAuto({ ...base, paymentMethod: 'Cartão de débito' }), true);
+  assert.equal(front.nfseEligibleAuto({ ...base, paymentMethod: 'Pix + Cartão de crédito' }), true);
+  assert.equal(front.nfseEligibleAuto({ ...base, paymentMethod: 'Cartao' }), true);
+  assert.equal(front.nfseEligibleAuto({ ...base, paymentMethod: 'Dinheiro' }), false);
+  assert.equal(front.nfseEligibleAuto({ ...base, paymentMethod: 'Pix' }), false);
+  assert.equal(front.nfseEligibleAuto({ ...base, paymentMethod: '' }), false);
+  assert.equal(front.nfseEligibleManual({ ...base, paymentMethod: 'Dinheiro' }), true);
+  assert.equal(front.nfseEligibleManual({ ...base, paymentMethod: 'Pix' }), true);
   assert.equal(front.nfseEligibleAuto(base), true);
   assert.equal(front.nfseEligibleAuto({ ...base, paid: false }), false);
   assert.equal(front.nfseEligibleAuto({ ...base, status: 'Pronto' }), false);
