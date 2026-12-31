@@ -25,7 +25,7 @@ export default function PasskeyOwner() {
       await registerPasskey(name.trim() || 'Aparelho do dono');
       setName('');
       await refresh();
-      void alertPopup('Chave de acesso cadastrada neste aparelho. Na tela de acesso, toque em “Entrar como Dono com Face ID”. O PIN continua valendo como reserva.');
+      void alertPopup('Chave de acesso cadastrada neste aparelho. Da próxima vez é só entrar com o PIN: este aparelho já fica lembrado por 30 dias.');
     } catch (err) {
       void alertPopup(err instanceof Error ? err.message : 'Não foi possível cadastrar.');
     } finally { setBusy(false); }
@@ -35,12 +35,13 @@ export default function PasskeyOwner() {
     <div className="panel">
       <h2>Face ID do Dono (chave de acesso)</h2>
       <p className="muted">
-        Entre como Dono confirmando no aparelho, sem digitar o PIN: Face ID no iPhone,
-        QR do iPhone ou Windows Hello no PC da loja. Depois de cadastrar, <strong>PIN
-        sozinho em aparelho novo não abre o Dono</strong>: pede PIN + Face ID da chave
-        cadastrada. PC confirmado na primeira vez fica lembrado/confiável por 30 dias
-        neste navegador; depois disso pede Face ID de novo. Sem código autenticador:
-        é só Face ID/chave de acesso + PIN. Atendente/técnico não mudam.
+        Proteção do acesso do Dono em segundo plano, sem botão na tela de acesso:
+        você entra com o PIN normalmente e, <strong>na primeira vez em cada aparelho</strong>,
+        o PDV pede a confirmação do Face ID (iPhone), QR do iPhone ou Windows Hello
+        (PC). Confirmou uma vez, o aparelho fica lembrado por 30 dias — mesmo saindo
+        ou entrando como técnico/atendente — e o PIN entra direto, renovando o prazo.
+        Aparelho novo ou depois de 30 dias sem entrar: PIN + Face ID de novo.
+        Sem código autenticador: é só Face ID/chave de acesso + PIN.
         Cadastre no seu iPhone primeiro; no PC, cadastre de novo se quiser usar o
         Windows Hello dele. Perdeu todos os aparelhos cadastrados? Fala comigo no chat
         que revogo as chaves depois de confirmar que é você — o PIN volta a abrir.
