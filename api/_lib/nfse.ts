@@ -34,6 +34,7 @@ export interface FiscalServerConfig {
   municipalRegistration: string;
   regime: string;
   simplesApuracao: number;
+  simplesCashBasis: boolean;
   specialRegime: number;
   nationalCode: string;
   municipalCode: string;
@@ -54,26 +55,30 @@ export function parseFiscalConfig(raw: unknown): FiscalServerConfig {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const num = (v: unknown, fb: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const confirmed = r.accountantConfirmed === true;
+  const nationalCode = str(r.nationalCode).replace(/\D/g, '');
+  const issRate = num(r.issRate, 2.09);
   return {
     enabled: r.enabled === true,
     environment: r.environment === 'producao' ? 'producao' : 'homologacao',
     productionUnlocked: r.productionUnlocked === true,
     municipalRegistration: str(r.municipalRegistration),
-    regime: ['mei', 'simples', 'normal'].includes(str(r.regime)) ? str(r.regime) : '',
+    regime: ['mei', 'simples', 'normal'].includes(str(r.regime)) ? str(r.regime) : 'simples',
     simplesApuracao: [1, 2, 3].includes(num(r.simplesApuracao, 1)) ? num(r.simplesApuracao, 1) : 1,
+    simplesCashBasis: r.simplesCashBasis !== false,
     specialRegime: Math.max(0, Math.min(9, Math.trunc(num(r.specialRegime, 0)))),
-    nationalCode: str(r.nationalCode).replace(/\D/g, ''),
+    nationalCode: !confirmed && nationalCode === '140101' ? '140201' : nationalCode || '140201',
     municipalCode: str(r.municipalCode),
-    issRate: Math.max(0, Math.min(100, num(r.issRate, 3))),
+    issRate: Math.max(0, Math.min(100, !confirmed && issRate === 3 ? 2.09 : issRate)),
     sendIssRate: r.sendIssRate === true,
     totalTaxPercent: Math.max(0, Math.min(100, num(r.totalTaxPercent, 0))),
     series: Math.max(1, Math.min(49999, Math.trunc(num(r.series, 900)) || 900)),
     firstDpsNumber: Math.max(1, Math.trunc(num(r.firstDpsNumber, 1)) || 1),
-    nbs: str(r.nbs).replace(/\D/g, ''),
+    nbs: str(r.nbs).replace(/\D/g, '') || '120017000',
     ibsCbsIndOp: str(r.ibsCbsIndOp).replace(/\D/g, ''),
     ibsCbsCst: str(r.ibsCbsCst).replace(/\D/g, ''),
     ibsCbsClassTrib: str(r.ibsCbsClassTrib).replace(/\D/g, ''),
-    accountantConfirmed: r.accountantConfirmed === true,
+    accountantConfirmed: confirmed,
   };
 }
 
@@ -84,6 +89,7 @@ export function fiscalMissing(cfg: FiscalServerConfig, cnpjDigits: string): stri
   if (cnpjDigits.length !== 14) missing.push('CNPJ válido da loja em Dados da loja');
   if (!cfg.regime) missing.push('regime tributário (MEI, Simples Nacional ou regime normal)');
   if (!/^\d{6}$/.test(cfg.nationalCode)) missing.push('código de tributação nacional de 6 dígitos');
+  if (cfg.municipalCode && !/^\d{3}$/.test(cfg.municipalCode)) missing.push('código municipal da DPS com 3 dígitos ou em branco (140201 é o nacional, não vai no municipal)');
   if (cfg.regime !== 'mei' && !(cfg.totalTaxPercent > 0)) missing.push('percentual aproximado total de tributos do contador');
   if ((cfg.sendIssRate || (cfg.regime === 'simples' && cfg.simplesApuracao !== 1)) && !(cfg.issRate > 0)) missing.push('alíquota do ISS do município');
   if (!cfg.accountantConfirmed) missing.push('confirmação do contador sobre código, regime e alíquotas');

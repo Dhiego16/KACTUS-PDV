@@ -18,19 +18,24 @@ export interface FiscalConfig {
   crt: string;
   /** regApTribSN: 1 tudo pelo Simples, 2 ISS fora, 3 tudo fora. */
   simplesApuracao: number;
+  /** Apuração do Simples pelo regime de caixa (nota real da loja).
+   * Informativo para conferência: não é campo da DPS. */
+  simplesCashBasis: boolean;
   /** regEspTrib: 0 nenhum (padrão), demais só com o contador. */
   specialRegime: number;
-  /** cTribNac, 6 dígitos. Sugestão fundamentada: 140101 (14.01.01,
-   * conserto/manutenção de aparelhos, LC 116/2003 subitem 14.01).
-   * Só vale depois de o contador confirmar (accountantConfirmed). */
+  /** cTribNac, 6 dígitos. Nota real da loja (30/11/2026): 140201
+   * (assistência técnica). Só vale depois de o contador confirmar
+   * (accountantConfirmed). */
   nationalCode: string;
-  /** cTribMun: Senador Canedo parametrizou só o código nacional
-   * (desdobro .000) no Sistema Nacional; campo fica para o contador
-   * preencher se a prefeitura exigir outro. Vazio = não envia. */
+  /** cTribMun: na DPS nacional são 3 dígitos, opcional. O DANFSe
+   * municipal mostrava 140201 também como municipal, mas esse valor
+   * de 6 dígitos NÃO vai em cTribMun. Vazio = não envia; preencher
+   * só se Senador Canedo parametrizar desdobro municipal de 3 dígitos. */
   municipalCode: string;
-  /** Alíquota ISS (%) parametrizada no município para 14.01: 3%.
-   * No Simples sem retenção ela NÃO vai na DPS (regra E0625); fica
-   * registrada para conferência e para regime normal/retenção. */
+  /** Percentual efetivo aplicado na nota real: 2,09% na competência
+   * de 11/2026. Não é ISS municipal fixo: no Simples varia com
+   * faixa/receita e o contador confirma a competência atual.
+   * No Simples sem retenção ela NÃO vai na DPS (regra E0625). */
   issRate: number;
   /** Enviar pAliq na DPS. Padrão desligado: município parametrizado
    * fornece a alíquota; só ligar se contador/Sefin exigir (E0619). */
@@ -39,11 +44,14 @@ export interface FiscalConfig {
    * percentual total no regime normal. Obrigatório na DPS para
    * ME/EPP e normal (indTotTrib só serve ao MEI). */
   totalTaxPercent: number;
-  /** Série própria do PDV (aplicativo próprio: 1–49999). 900 evita
-   * colidir com a série usada no emissor web do gov. */
+  /** Série própria do PDV (aplicativo próprio/API: 1–49999). A nota
+   * real saiu na série 70000, faixa do emissor web/municipal: copiar
+   * 70000 para API rejeita (E0010). Por isso o PDV usa série própria. */
   series: number;
-  /** Primeiro número da DPS nesta série (se já emitiu nesta série em
-   * outro sistema, começar depois do último usado). */
+  /** Próximo número da DPS nesta série do PDV. Conferir antes de
+   * ligar: se outro sistema próprio já usou esta série, começar
+   * depois do último número usado. A numeração do emissor web
+   * (série 70000) não se mistura com esta. */
   firstDpsNumber: number;
   /** cNBS opcional (obrigatório se informar IBS/CBS). */
   nbs: string;
@@ -63,18 +71,19 @@ export function defaultFiscalConfig(): FiscalConfig {
     environment: 'homologacao',
     productionUnlocked: false,
     municipalRegistration: '',
-    regime: '',
-    crt: '',
+    regime: 'simples',
+    crt: '1',
     simplesApuracao: 1,
+    simplesCashBasis: true,
     specialRegime: 0,
-    nationalCode: '140101',
+    nationalCode: '140201',
     municipalCode: '',
-    issRate: 3,
+    issRate: 2.09,
     sendIssRate: false,
     totalTaxPercent: 0,
     series: 900,
     firstDpsNumber: 1,
-    nbs: '',
+    nbs: '120017000',
     ibsCbsIndOp: '',
     ibsCbsCst: '',
     ibsCbsClassTrib: '',
@@ -88,27 +97,31 @@ export function normalizeFiscalConfig(raw: unknown): FiscalConfig {
   const r = raw as Partial<FiscalConfig>;
   const num = (v: unknown, fallback: number) =>
     typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  const confirmed = r.accountantConfirmed === true;
+  const nationalCode = String(r.nationalCode || '').replace(/\D/g, '');
+  const issRate = num(r.issRate, 2.09);
   return {
     enabled: r.enabled === true,
     environment: r.environment === 'producao' ? 'producao' : 'homologacao',
     productionUnlocked: r.productionUnlocked === true,
     municipalRegistration: String(r.municipalRegistration || '').trim(),
-    regime: r.regime === 'mei' || r.regime === 'simples' || r.regime === 'normal' ? r.regime : '',
-    crt: String(r.crt || '').trim(),
+    regime: r.regime === 'mei' || r.regime === 'simples' || r.regime === 'normal' ? r.regime : 'simples',
+    crt: String(r.crt || '1').trim(),
     simplesApuracao: [1, 2, 3].includes(num(r.simplesApuracao, 1)) ? num(r.simplesApuracao, 1) : 1,
+    simplesCashBasis: r.simplesCashBasis !== false,
     specialRegime: Math.max(0, Math.min(9, Math.trunc(num(r.specialRegime, 0)))),
-    nationalCode: String(r.nationalCode || '').replace(/\D/g, ''),
+    nationalCode: !confirmed && nationalCode === '140101' ? '140201' : nationalCode || '140201',
     municipalCode: String(r.municipalCode || '').trim(),
-    issRate: Math.max(0, Math.min(100, num(r.issRate, 3))),
+    issRate: Math.max(0, Math.min(100, !confirmed && issRate === 3 ? 2.09 : issRate)),
     sendIssRate: r.sendIssRate === true,
     totalTaxPercent: Math.max(0, Math.min(100, num(r.totalTaxPercent, 0))),
     series: Math.max(1, Math.min(49999, Math.trunc(num(r.series, 900)) || 900)),
     firstDpsNumber: Math.max(1, Math.trunc(num(r.firstDpsNumber, 1)) || 1),
-    nbs: String(r.nbs || '').replace(/\D/g, ''),
+    nbs: String(r.nbs || '').replace(/\D/g, '') || '120017000',
     ibsCbsIndOp: String(r.ibsCbsIndOp || '').replace(/\D/g, ''),
     ibsCbsCst: String(r.ibsCbsCst || '').replace(/\D/g, ''),
     ibsCbsClassTrib: String(r.ibsCbsClassTrib || '').replace(/\D/g, ''),
-    accountantConfirmed: r.accountantConfirmed === true,
+    accountantConfirmed: confirmed,
   };
 }
 

@@ -671,12 +671,12 @@ export default function Notifications({
               <input value={fiscal.municipalRegistration} onChange={(e) => setFiscal({ ...fiscal, municipalRegistration: e.target.value })} placeholder="Se a prefeitura tiver fornecido" />
             </div>
             <div className="field"><label>Código de tributação nacional</label>
-              <input value={fiscal.nationalCode} onChange={(e) => setFiscal({ ...fiscal, nationalCode: e.target.value })} placeholder="140101 = conserto/manutenção (14.01.01)" />
+              <input value={fiscal.nationalCode} onChange={(e) => setFiscal({ ...fiscal, nationalCode: e.target.value })} placeholder="140201 = assistência técnica (nota real da loja)" />
             </div>
-            <div className="field"><label>Código municipal (se exigido)</label>
-              <input value={fiscal.municipalCode} onChange={(e) => setFiscal({ ...fiscal, municipalCode: e.target.value })} placeholder="Senador Canedo: em branco, só o nacional" />
+            <div className="field"><label>Código municipal da DPS, 3 dígitos (se exigido)</label>
+              <input value={fiscal.municipalCode} onChange={(e) => setFiscal({ ...fiscal, municipalCode: e.target.value })} placeholder="Em branco: 140201 é o nacional, não repetir aqui" />
             </div>
-            <div className="field"><label>Alíquota ISS (%)</label>
+            <div className="field"><label>% efetivo aplicado (Simples, varia por competência)</label>
               <input type="number" min={0} max={100} step="0.01" value={fiscal.issRate} onChange={(e) => setFiscal({ ...fiscal, issRate: Number(e.target.value) })} />
             </div>
             <div className="field"><label>% aproximado total de tributos (Simples)</label>
@@ -692,13 +692,17 @@ export default function Notifications({
             <div className="field"><label>Série da DPS no PDV</label>
               <input type="number" min={1} max={49999} value={fiscal.series} onChange={(e) => setFiscal({ ...fiscal, series: Number(e.target.value) })} />
             </div>
-            <div className="field"><label>Primeiro número da DPS nesta série</label>
+            <div className="field"><label>Próximo número da DPS nesta série do PDV</label>
               <input type="number" min={1} value={fiscal.firstDpsNumber} onChange={(e) => setFiscal({ ...fiscal, firstDpsNumber: Number(e.target.value) })} />
             </div>
-            <div className="field"><label>NBS (opcional)</label>
-              <input value={fiscal.nbs} onChange={(e) => setFiscal({ ...fiscal, nbs: e.target.value })} placeholder="Só com o contador" />
+            <div className="field"><label>NBS</label>
+              <input value={fiscal.nbs} onChange={(e) => setFiscal({ ...fiscal, nbs: e.target.value })} placeholder="120017000 na nota real da loja" />
             </div>
           </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+            <input type="checkbox" checked={fiscal.simplesCashBasis} onChange={(e) => setFiscal({ ...fiscal, simplesCashBasis: e.target.checked })} />
+            Simples apurado pelo regime de caixa (como na nota real da loja; conferir com o contador)
+          </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
             <input type="checkbox" checked={fiscal.sendIssRate} onChange={(e) => setFiscal({ ...fiscal, sendIssRate: e.target.checked })} />
             Enviar a alíquota do ISS dentro da DPS (normalmente desligado: o município parametrizado já fornece; só ligar se o contador/Sefin pedir)
@@ -713,9 +717,14 @@ export default function Notifications({
           </label>
           <button className="btn" onClick={saveSettings}>Salvar nota fiscal</button>
           <p className="muted small">
-            Sugestão fundamentada para conserto/manutenção de celular: código nacional 140101
-            (subitem 14.01 da LC 116, peças fora), ISS de Senador Canedo parametrizado em 3% para esse
-            código e código municipal em branco. Regime se confere na Consulta Optantes do Simples Nacional.
+            Pré-preenchido da nota real da loja de 30/11/2026: Simples Nacional ME/EPP, regime de caixa,
+            código nacional 140201 (assistência técnica), NBS 120017000 e 2,09% efetivo naquela competência.
+            Esse percentual não é ISS fixo: no Simples varia com faixa/receita, então o contador confirma
+            o da competência atual e o % total de tributos antes de ligar. A nota real saiu pelo sistema
+            municipal na série 70000, faixa do emissor web; o PDV emite por API em série própria de
+            1 a 49999, por isso a série aqui não é 70000 e o próximo número é o desta série do PDV,
+            sem misturar com a numeração do emissor web. Desde 15/12/2026 Senador Canedo autoriza
+            NFS-e exclusivamente no ambiente nacional, então a emissão direta daqui é o caminho certo.
           </p>
         </div>
       )}

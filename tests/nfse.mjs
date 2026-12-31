@@ -41,6 +41,29 @@ await t('configuração completa passa; sem contador/regime/certificado trava', 
   assert.equal(server.certificateFromEnv({}), null);
 });
 
+await t('padrões da nota real da loja, sem liberar produção', () => {
+  const d = front.defaultFiscalConfig();
+  assert.equal(d.enabled, false);
+  assert.equal(d.environment, 'homologacao');
+  assert.equal(d.accountantConfirmed, false);
+  assert.equal(d.regime, 'simples');
+  assert.equal(d.simplesCashBasis, true);
+  assert.equal(d.nationalCode, '140201');
+  assert.equal(d.municipalCode, '');
+  assert.equal(d.issRate, 2.09);
+  assert.equal(d.nbs, '120017000');
+  assert.ok(d.series >= 1 && d.series <= 49999);
+  // Configuração antiga não confirmada migra a sugestão errada.
+  const antiga = front.normalizeFiscalConfig({ nationalCode: '140101', issRate: 3, regime: '', nbs: '' });
+  assert.equal(antiga.nationalCode, '140201');
+  assert.equal(antiga.issRate, 2.09);
+  assert.equal(antiga.regime, 'simples');
+  // Código municipal de 6 dígitos trava: na DPS são 3 ou branco.
+  const mun = { ...settings, fiscal: { ...settings.fiscal, municipalCode: '140201' } };
+  assert.match(front.fiscalConfigMissing(mun).join(' '), /3 dígitos/);
+  assert.match(server.fiscalMissing(server.parseFiscalConfig(mun.fiscal), '11222333000181').join(' '), /3 dígitos/);
+});
+
 await t('peça do estoque fica fora; avulso e mão de obra são serviço', () => {
   const order = {
     id: 'o1', number: 1001, customerId: 'c1', deviceBrand: 'Samsung', deviceModel: 'A54',
@@ -89,7 +112,9 @@ await t('DPS 1.02 monta na ordem, assina e compacta; cancelamento e101101', () =
   assert.match(inf.xml, /<tpAmb>2<\/tpAmb>/);
   assert.match(inf.xml, /<finNFSe>0<\/finNFSe>/);
   assert.match(inf.xml, /<opSimpNac>3<\/opSimpNac><regApTribSN>1<\/regApTribSN>/);
-  assert.match(inf.xml, /<cTribNac>140101<\/cTribNac>/);
+  assert.match(inf.xml, /<cTribNac>140201<\/cTribNac>/);
+  assert.match(inf.xml, /<cNBS>120017000<\/cNBS>/);
+  assert.doesNotMatch(inf.xml, /<cTribMun>/);
   assert.match(inf.xml, /Maria &amp; Filhos/);
   assert.match(inf.xml, /<pTotTribSN>6\.00<\/pTotTribSN>/);
   assert.doesNotMatch(inf.xml, /<pAliq>/);

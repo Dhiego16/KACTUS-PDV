@@ -28,7 +28,8 @@ export function fiscalConfigMissing(settings: Settings): string[] {
     missing.push('CNPJ válido da loja em Dados da loja');
   }
   if (!cfg.regime) missing.push('regime tributário (MEI, Simples Nacional ou regime normal) — confira na Consulta Optantes do Simples ou com o contador');
-  if (!/^\d{6}$/.test(cfg.nationalCode)) missing.push('código de tributação nacional de 6 dígitos (sugestão para conserto/manutenção: 140101)');
+  if (!/^\d{6}$/.test(cfg.nationalCode)) missing.push('código de tributação nacional de 6 dígitos (nota real da loja: 140201, assistência técnica)');
+  if (cfg.municipalCode && !/^\d{3}$/.test(cfg.municipalCode)) missing.push('código municipal da DPS com 3 dígitos ou em branco (140201 é o nacional, não vai no municipal)');
   if (cfg.regime !== 'mei' && !(cfg.totalTaxPercent > 0)) {
     missing.push('percentual aproximado total de tributos (pTotTribSN no Simples) informado pelo contador');
   }
