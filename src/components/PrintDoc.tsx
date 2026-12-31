@@ -10,6 +10,7 @@ import {
 
 import { OS_COPIES, PRINT_FORMAT_LABELS, PRINT_PAGE_CSS, resolvePrintFormat, type PrintFormat } from '../printFormat';
 import { orderQrUrl, qrSvg } from '../qr';
+import { formatLabelPhone, wrapLabelText } from '../labelText';
 
 export type { PrintFormat };
 
@@ -73,8 +74,17 @@ export function PrintDoc({
           <div className="p-center">
             <div style={{ fontSize: '20pt', fontWeight: 900 }}>OS #{order.number}</div>
             <div dangerouslySetInnerHTML={{ __html: qrSvg(orderQrUrl(window.location.origin, order.id), 36) }} />
-            <div style={{ fontWeight: 700 }}>{(customer?.name || '').slice(0, 40)}</div>
-            <div>{`${order.deviceBrand} ${order.deviceModel}`.trim().slice(0, 40)}</div>
+            <div style={{ fontWeight: 700 }}>{customer?.name || 'Cliente não informado'}</div>
+            <div style={{ fontWeight: 700 }}>Tel: {formatLabelPhone(customer?.phone)}</div>
+            <div>{`${order.deviceBrand} ${order.deviceModel}`.trim() || 'Aparelho não informado'}</div>
+            <div style={{ textAlign: 'left', marginTop: 4 }}>
+              <strong>Defeito:</strong>{' '}
+              {wrapLabelText(order.defect).length
+                ? wrapLabelText(order.defect).map((line, i) => (
+                    <span key={i}>{i > 0 && <br />}{line}</span>
+                  ))
+                : 'Não informado'}
+            </div>
             <div>Entrada: {fmtDate(order.createdAt)} • {order.status}</div>
             <div style={{ fontWeight: 700 }}>Chip: {chipLabel(order.hasChip)}</div>
             <div className="small">Aponte a câmera: abre a OS pedindo login.</div>

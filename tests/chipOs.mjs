@@ -82,7 +82,9 @@ t('imprime na A4 (duas vias usam o mesmo OsA4) e na etiqueta QR', () => {
   assert.match(doc, /os-label">Chip</);
   const label = doc.slice(doc.indexOf('qrLabel && order'), doc.indexOf("format === 'a4' && deviceSale"));
   assert.match(label, /Chip: \{chipLabel\(order\.hasChip\)\}/);
-  assert.doesNotMatch(label, /phone|cpf|imei|devicePassword|defect/i);
+  // Defeito e telefone entraram na etiqueta a pedido do Dhiego em
+  // 31/12/2026; CPF/IMEI/senha continuam fora.
+  assert.doesNotMatch(label, /cpf|imei|devicePassword/i);
 });
 
 t('migração anulável, sem travar histórica', () => {
