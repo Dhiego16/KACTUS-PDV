@@ -131,6 +131,16 @@ export function createSupabaseLoginHandler(
         send(res, 401, { error: GENERIC_LOGIN_ERROR });
         return;
       }
+      // PIN certo não é falha: zera o contador da trava e devolve o
+      // crédito do rate limit do par. Sem isso, Dono em aparelho
+      // novo (PIN certo aguardando Face ID, sem login concluído)
+      // travava repetindo o PIN certo. PIN errado segue contando.
+      await Promise.all([
+        deps.rpc('auth_reset_login_attempts', { p_user_id: user.id }).catch(() => null),
+        deps.rpc('refund_rate_limit', {
+          p_key: `login-pair:${ipHash}:${sha256Hex(username.toLowerCase())}`,
+        }).catch(() => null),
+      ]);
       // Dono com Face ID cadastrado: PIN adivinhado NÃO abre sozinho
       // em aparelho novo. Aparelho confiável (cookie pdv_trusted de
       // 30 dias, emitido ao confirmar o Face ID — sobrevive a Sair e
