@@ -1,6 +1,6 @@
 // POST /api/nfse — NFS-e padrão nacional direto na Sefin Nacional.
 //
-// Ações: state | draft | emit | cancel | xml | certState |
+// Ações: state | draft | discardDraft | emit | cancel | xml | certState |
 // certInstall | certRemove (certificado só do Dono).
 // Autenticação igual ao change-pin: JWT da equipe + papel/token_version
 // atuais no banco. Técnico não acessa nota fiscal; dono/atendente sim.
@@ -445,6 +445,45 @@ export function createNfseHandler(
           unchanged,
           failed,
         });
+      }
+
+      if (action === 'discardDraft') {
+        // Descartar rascunho NÃO emitido (pedido do Dono 31/12/2026):
+        // sai de "Aguardando confirmação" e a OS volta para "OS sem
+        // nota". Nota enviada/autorizada/rejeitada/cancelada nunca
+        // descarta por aqui. A linha fica como 'descartado' para o
+        // rascunho automático não recriar sozinho; gerar de novo é
+        // manual, em linha nova.
+        if (body.confirm !== true) {
+          return send(res, 400, { error: 'Confirme o descarte do rascunho.' });
+        }
+        const invoiceId = str(body.invoiceId);
+        if (!invoiceId) return send(res, 400, { error: 'Informe o rascunho.' });
+        const rows = (await deps.rest(
+          `nfse_invoices?id=eq.${encodeURIComponent(invoiceId)}&select=*`,
+        )) as Row[];
+        const invoice = Array.isArray(rows) ? rows[0] : undefined;
+        if (!invoice) return send(res, 404, { error: 'Rascunho não encontrado.' });
+        if (str(invoice.status) !== 'rascunho'
+          || str(invoice.access_key) || str(invoice.nfse_number)) {
+          return send(res, 400, {
+            error: 'Só rascunho não emitido pode ser descartado. Nota enviada, autorizada, rejeitada ou cancelada não descarta.',
+          });
+        }
+        // Troca atômica: se outro aparelho emitir no meio, o filtro
+        // por status não casa e nada é descartado.
+        const done = (await deps.rest(
+          `nfse_invoices?id=eq.${encodeURIComponent(invoiceId)}&status=eq.rascunho`,
+          {
+            method: 'PATCH',
+            prefer: 'return=representation',
+            body: { status: 'descartado', updated_at: new Date().toISOString() },
+          },
+        )) as Row[];
+        if (!Array.isArray(done) || !done[0]) {
+          return send(res, 409, { error: 'Este rascunho mudou agora (pode ter sido emitido em outro aparelho). Atualize a lista e confira.' });
+        }
+        return send(res, 200, { invoice: publicInvoice(done[0]) });
       }
 
       if (action === 'draft' || action === 'emit') {
