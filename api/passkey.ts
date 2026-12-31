@@ -11,10 +11,11 @@ import {
 import { bearerToken, clientIp, q, readJsonBody, send, type ApiRequest, type ApiResponse } from './_lib/http.js';
 import { rateLimited } from './_lib/rateLimit.js';
 import { resolveBackend } from './_lib/backend.js';
+import { randomBytes } from 'node:crypto';
 import {
   asAuthLookup, getSupabaseDeps, newRefreshToken, newTrustedToken,
-  refreshExpiresAt, setRefreshCookie, setTrustedCookie, signStaffJwt,
-  SUPABASE_MISSING_ERROR, trustedExpiresAt, verifyStaffJwt,
+  refreshExpiresAt, setRefreshCookie, setTrustedCookie, sha256Hex, signStaffJwt,
+  SUPABASE_MISSING_ERROR, trustedExpiresAt, verifyPasskeyPending, verifyStaffJwt,
   type SupabaseDeps,
 } from './_lib/supabase.js';
 import { dbErrorMessage } from './_lib/dbError.js';
@@ -87,6 +88,26 @@ async function requireAdmin(deps: SupabaseDeps, req: ApiRequest) {
   return caller;
 }
 
+/** Emite sessão do Dono + aparelho confiável neste aparelho. */
+async function issueOwnerSession(deps: SupabaseDeps, res: ApiResponse, userId: string) {
+  const lookup = asAuthLookup(await deps.rpc('auth_lookup_user_by_id', { p_user_id: userId }));
+  if (!lookup || lookup.user.active === false || lookup.user.role !== 'admin' || !lookup.credential?.hash) return null;
+  const mustChangePin = lookup.credential.mustChangePin === true;
+  const success = (await deps.rpc('auth_record_login_success', {
+    p_user_id: lookup.user.id, p_salt: null, p_must_change_pin: mustChangePin,
+  })) as { tokenVersion?: number } | null;
+  const tokenVersion = typeof success?.tokenVersion === 'number' ? success.tokenVersion : lookup.credential.tokenVersion ?? 1;
+  const refresh = newRefreshToken();
+  await deps.rpc('auth_create_refresh_token', {
+    p_user_id: lookup.user.id, p_token_hash: refresh.hash,
+    p_family_id: refresh.familyId, p_expires_at: refreshExpiresAt(),
+  });
+  setRefreshCookie(res, refresh.token);
+  await trustThisDevice(deps, res, lookup.user.id);
+  const { token, expiresAt } = signStaffJwt(deps, lookup.user, tokenVersion);
+  return { token, expiresAt, mustChangePin, user: { id: lookup.user.id, name: lookup.user.name, role: lookup.user.role } };
+}
+
 export function createPasskeyHandler(deps: SupabaseDeps | null) {
   return async (req: ApiRequest, res: ApiResponse): Promise<void> => {
     if (req.method !== 'POST') return send(res, 405, { error: 'Método não permitido.' });
@@ -147,20 +168,64 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         }
         await deps.rest('passkey_login_attempts', { method: 'POST', body: { user_id: cred.user_id, kind: 'faceid_ok', ip: clientIp(req) } }).catch(() => null);
         if (purpose === 'stepup') return send(res, 200, { ok: true, confirmedAt: new Date().toISOString() });
-        const mustChangePin = lookup.credential?.mustChangePin === true;
-        const success = (await deps.rpc('auth_record_login_success', {
-          p_user_id: lookup.user.id, p_salt: null, p_must_change_pin: mustChangePin,
-        })) as { tokenVersion?: number } | null;
-        const tokenVersion = typeof success?.tokenVersion === 'number' ? success.tokenVersion : lookup.credential?.tokenVersion ?? 1;
-        const refresh = newRefreshToken();
-        await deps.rpc('auth_create_refresh_token', {
-          p_user_id: lookup.user.id, p_token_hash: refresh.hash,
-          p_family_id: refresh.familyId, p_expires_at: refreshExpiresAt(),
-        });
-        setRefreshCookie(res, refresh.token);
-        await trustThisDevice(deps, res, lookup.user.id);
-        const { token, expiresAt } = signStaffJwt(deps, lookup.user, tokenVersion);
-        return send(res, 200, { token, expiresAt, mustChangePin, user: { id: lookup.user.id, name: lookup.user.name, role: lookup.user.role } });
+        // Confirmação por QR: o iPhone só aprova a entrada do PC,
+        // sem receber sessão nova aqui.
+        const approval = body.approval as { id?: unknown; secret?: unknown } | undefined;
+        if (approval) {
+          const id = typeof approval.id === 'string' ? approval.id : '';
+          const secret = typeof approval.secret === 'string' ? approval.secret : '';
+          if (!/^[0-9a-f-]{36}$/i.test(id) || secret.length < 20) {
+            return send(res, 400, { error: 'QR inválido. Gere um novo no computador.' });
+          }
+          const approved = await deps.rpc('auth_approve_passkey_approval', {
+            p_id: id, p_secret_hash: sha256Hex(secret), p_user_id: cred.user_id,
+          }).catch(() => null);
+          if (approved !== true) return send(res, 410, { error: 'Este QR expirou ou já foi usado. Gere um novo no computador.' });
+          return send(res, 200, { ok: true, approved: true });
+        }
+        const session = await issueOwnerSession(deps, res, cred.user_id);
+        if (!session) return send(res, 401, { error: 'Não foi possível confirmar a chave de acesso. Entre com o PIN.' });
+        return send(res, 200, session);
+      }
+
+      // ---- Aprovação por QR (programa instalado/Windows) ----
+      // PIN certo no PC (pendingToken) gera QR curto; iPhone aprova
+      // com Face ID (loginVerify+approval); PC coleta a sessão 1x.
+      if (action === 'approvalCreate' || action === 'approvalPoll') {
+        const pending = typeof body.pendingToken === 'string'
+          ? verifyPasskeyPending(deps, body.pendingToken) : null;
+        if (!pending) return send(res, 401, { error: 'Tempo esgotado. Digite o PIN de novo.' });
+        const lookup = asAuthLookup(await deps.rpc('auth_lookup_user_by_id', { p_user_id: pending.appUserId }));
+        if (!lookup || lookup.user.active === false || lookup.user.role !== 'admin' ||
+            !lookup.credential?.hash || lookup.credential.tokenVersion !== pending.tokenVersion) {
+          return send(res, 401, { error: 'Tempo esgotado. Digite o PIN de novo.' });
+        }
+        if (action === 'approvalCreate') {
+          if (!(await persistentRate(deps, req, 'approval'))) {
+            return send(res, 429, { error: 'Muitas tentativas. Aguarde um pouco.' });
+          }
+          const secret = randomBytes(32).toString('base64url');
+          const expiresAt = new Date(Date.now() + 3 * 60_000).toISOString();
+          const id = await deps.rpc('auth_create_passkey_approval', {
+            p_user_id: pending.appUserId, p_secret_hash: sha256Hex(secret), p_expires_at: expiresAt,
+          }).catch(() => null);
+          if (typeof id !== 'string' || !id) return send(res, 503, { error: 'Não foi possível gerar o QR agora. Tente de novo.' });
+          return send(res, 200, { approvalId: id, secret, expiresAt });
+        }
+        const approvalId = typeof body.approvalId === 'string' ? body.approvalId : '';
+        if (!/^[0-9a-f-]{36}$/i.test(approvalId)) return send(res, 400, { error: 'QR inválido.' });
+        const status = await deps.rpc('auth_passkey_approval_status', {
+          p_id: approvalId, p_user_id: pending.appUserId,
+        }).catch(() => null);
+        if (status === 'pending') return send(res, 200, { status: 'pending' });
+        if (status !== 'approved') return send(res, 410, { error: 'Este QR expirou ou já foi usado. Digite o PIN de novo.' });
+        const consumed = await deps.rpc('auth_consume_passkey_approval', {
+          p_id: approvalId, p_user_id: pending.appUserId,
+        }).catch(() => null);
+        if (consumed !== true) return send(res, 410, { error: 'Este QR expirou ou já foi usado. Digite o PIN de novo.' });
+        const session = await issueOwnerSession(deps, res, pending.appUserId);
+        if (!session) return send(res, 401, { error: 'Não foi possível entrar. Digite o PIN de novo.' });
+        return send(res, 200, { status: 'approved', ...session });
       }
 
       // ---- Daqui em diante: só Dono logado (com PIN ou Face ID) ----
