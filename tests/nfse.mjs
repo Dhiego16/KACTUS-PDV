@@ -17,6 +17,7 @@ function bundle(entry, name) {
 const front = await bundle('src/nfse.ts', 'nfse-front.mjs');
 const server = await bundle('api/_lib/nfse.ts', 'nfse-server.mjs');
 const handlerMod = await bundle('api/nfse.ts', 'nfse-handler.mjs');
+const certMod = await bundle('api/_lib/nfseCertificate.ts', 'nfse-cert.mjs');
 const supabaseMod = await bundle('api/_lib/supabase.ts', 'nfse-sb.mjs');
 
 let n = 0;
@@ -195,6 +196,130 @@ await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não 
   assert.equal(emit.status, 400);
   assert.match(emit.payload.error, /Certificado A1 não instalado/);
   assert.equal(invoices[0].status, 'rascunho');
+});
+
+
+// --- Certificado A1 sintético: CA + folha e-CNPJ em .pfx ---
+function makePfx({ cnpj = '11222333000181', password = 'senha-teste', expired = false, selfSigned = false } = {}) {
+  const caKeys = forge.pki.rsa.generateKeyPair(2048);
+  const ca = forge.pki.createCertificate();
+  ca.publicKey = caKeys.publicKey;
+  ca.serialNumber = '0a';
+  ca.validity.notBefore = new Date(Date.now() - 86400000);
+  ca.validity.notAfter = new Date(Date.now() + 365 * 86400000);
+  const caAttrs = [{ name: 'commonName', value: 'AC Teste RFB' }];
+  ca.setSubject(caAttrs); ca.setIssuer(caAttrs);
+  ca.setExtensions([{ name: 'basicConstraints', cA: true }]);
+  ca.sign(caKeys.privateKey, forge.md.sha256.create());
+
+  const keys = forge.pki.rsa.generateKeyPair(2048);
+  const leaf = forge.pki.createCertificate();
+  leaf.publicKey = keys.publicKey;
+  leaf.serialNumber = '0b';
+  leaf.validity.notBefore = new Date(Date.now() - (expired ? 400 : 1) * 86400000);
+  leaf.validity.notAfter = new Date(Date.now() + (expired ? -1 : 365) * 86400000);
+  leaf.setSubject([{ name: 'commonName', value: `LOJA TESTE LTDA:${cnpj}` }]);
+  leaf.setIssuer(selfSigned ? [{ name: 'commonName', value: `LOJA TESTE LTDA:${cnpj}` }] : caAttrs);
+  leaf.sign(selfSigned ? keys.privateKey : caKeys.privateKey, forge.md.sha256.create());
+  const asn1 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, selfSigned ? [leaf] : [leaf, ca], password, { algorithm: '3des' });
+  return Buffer.from(forge.asn1.toDer(asn1).getBytes(), 'binary');
+}
+
+await t('certificado: valida CNPJ/validade/cadeia/chave e criptografa sem vazar', () => {
+  const env = { NFSE_CERT_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64') };
+  const pfx = makePfx();
+  const ok = certMod.validateCertificate(pfx, 'senha-teste', '11222333000181');
+  assert.equal(ok.ok, true);
+  assert.equal(ok.info.cnpj, '11222333000181');
+  assert.equal(ok.info.chainCount, 1);
+  assert.match(certMod.validateCertificate(pfx, 'errada', '11222333000181').error, /senha incorreta/);
+  assert.match(certMod.validateCertificate(makePfx({ cnpj: '99888777000166' }), 'senha-teste', '11222333000181').error, /diferente do CNPJ da loja/);
+  assert.match(certMod.validateCertificate(makePfx({ expired: true }), 'senha-teste', '11222333000181').error, /venceu/);
+  assert.match(certMod.validateCertificate(makePfx({ selfSigned: true }), 'senha-teste', '11222333000181').error, /autoassinado/);
+  const cipher = certMod.encryptSecret(env, certMod.CERT_PFX_AAD, pfx);
+  assert.ok(cipher && !cipher.includes(pfx.toString('base64').slice(0, 40)));
+  assert.deepEqual(certMod.decryptSecret(env, certMod.CERT_PFX_AAD, cipher), pfx);
+  assert.equal(certMod.decryptSecret(env, certMod.CERT_PASSWORD_AAD, cipher), null);
+  assert.equal(certMod.encryptSecret({}, certMod.CERT_PFX_AAD, pfx), null);
+  const pub = certMod.publicCertificate({ pfx_ciphertext: cipher, cnpj: '11222333000181', subject: 'LOJA', valid_to: ok.info.validTo });
+  assert.equal(pub.cnpjMasked, '11.***.***/0001-81');
+  assert.equal(JSON.stringify(pub).includes('ciphertext'), false);
+});
+
+await t('endpoint certificado: só Dono instala/troca/remove; guardado criptografado', async () => {
+  const users = {
+    'u-admin': { id: 'u-admin', authUuid: '00000000-0000-4000-8000-000000000001', name: 'Dono', role: 'admin', active: true },
+    'u-caixa': { id: 'u-caixa', authUuid: '00000000-0000-4000-8000-000000000002', name: 'Atendente', role: 'caixa', active: true },
+    'u-tecnico': { id: 'u-tecnico', authUuid: '00000000-0000-4000-8000-000000000003', name: 'Técnico', role: 'tecnico', active: true },
+  };
+  let certRow = null;
+  const deps = {
+    jwtSecret: 'segredo-teste',
+    async rpc(name, args) {
+      if (name === 'auth_lookup_user_by_id') {
+        const user = users[args.p_user_id];
+        return user ? { user, credential: { tokenVersion: 1 } } : null;
+      }
+      throw new Error(name);
+    },
+    async rest(path, init = {}) {
+      if (path.startsWith('settings?')) return [{ cnpj: settings.cnpj, fiscal_config: settings.fiscal }];
+      if (path.startsWith('nfse_certificate?on_conflict=')) { certRow = { ...init.body }; return [certRow]; }
+      if (path.startsWith('nfse_certificate?') && init.method === 'DELETE') { certRow = null; return null; }
+      if (path.startsWith('nfse_certificate?')) return certRow ? [certRow] : [];
+      if (path.startsWith('nfse_invoices?order_id=')) return [];
+      throw new Error(path);
+    },
+  };
+  const env = { NFSE_CERT_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString('base64') };
+  const handler = handlerMod.createNfseHandler(deps, env);
+  const call = async (user, body) => {
+    const { token } = supabaseMod.signStaffJwt(deps, user, 1);
+    let status = 0; let payload = null;
+    await handler(
+      { method: 'POST', headers: { authorization: `Bearer ${token}` }, body },
+      { status(c) { status = c; return this; }, json(b) { payload = b; } },
+    );
+    return { status, payload };
+  };
+  const pfx = makePfx();
+  const install = { action: 'certInstall', pfxBase64: pfx.toString('base64'), password: 'senha-teste' };
+  assert.equal((await call(users['u-caixa'], install)).status, 403);
+  assert.equal((await call(users['u-tecnico'], install)).status, 403);
+  assert.equal((await call(users['u-caixa'], { action: 'certState' })).status, 403);
+  const wrong = await call(users['u-admin'], { ...install, password: 'errada' });
+  assert.equal(wrong.status, 400);
+  assert.equal(certRow, null);
+  const ok = await call(users['u-admin'], install);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.payload.certificate.cnpjMasked, '11.***.***/0001-81');
+  assert.ok(certRow.pfx_ciphertext.startsWith('v1.'));
+  assert.equal(JSON.stringify(certRow).includes('senha-teste'), false);
+  assert.equal(JSON.stringify(ok.payload).includes('ciphertext'), false);
+  const state = await call(users['u-admin'], { action: 'certState' });
+  assert.equal(state.payload.certificate.installed, true);
+  assert.equal(state.payload.encryptionReady, true);
+  const osState = await call(users['u-caixa'], { action: 'state', orderId: 'o1' });
+  assert.equal(osState.payload.certificateInstalled, true);
+  // Troca sem confirmação trava; com confirmação substitui.
+  assert.equal((await call(users['u-admin'], install)).status, 409);
+  assert.equal((await call(users['u-admin'], { ...install, confirmReplace: true })).status, 200);
+  // Remoção exige confirmação e papel de Dono.
+  assert.equal((await call(users['u-admin'], { action: 'certRemove' })).status, 400);
+  assert.equal((await call(users['u-caixa'], { action: 'certRemove', confirm: true })).status, 403);
+  assert.equal((await call(users['u-admin'], { action: 'certRemove', confirm: true })).status, 200);
+  assert.equal(certRow, null);
+  // Sem chave de criptografia no servidor, nada é guardado.
+  const noKey = handlerMod.createNfseHandler(deps, {});
+  const { token } = supabaseMod.signStaffJwt(deps, users['u-admin'], 1);
+  let status = 0; let payload = null;
+  await noKey(
+    { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: install },
+    { status(c) { status = c; return this; }, json(b) { payload = b; } },
+  );
+  assert.equal(status, 503);
+  assert.match(payload.error, /chave de criptografia/);
+  assert.equal(certRow, null);
 });
 
 console.log(`nfse: ${n} testes ok`);

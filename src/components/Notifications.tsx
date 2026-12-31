@@ -17,6 +17,7 @@ import {
 } from '../shoficinaSync';
 import { unitvStatus, type UnitvStatus } from '../unitvSync';
 import { normalizeFiscalConfig, type FiscalConfig } from '../fiscalConfig';
+import NfseCertificate from './NfseCertificate';
 import {
   listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, verificarAtualizacaoPrograma, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
   type InstalledPrinter, type PrinterKind,
@@ -644,10 +645,11 @@ export default function Notifications({
           <h2>Nota fiscal de serviço (NFS-e nacional)</h2>
           <p className="muted">
             Emissão direto no padrão nacional, sem mensalidade. Comece em <strong>homologação</strong>
-            (teste, sem validade fiscal). O certificado A1 e a senha nunca são digitados aqui nem no chat:
-            ficam só nas variáveis sensíveis do servidor. Sem certificado instalado e sem a confirmação
+            (teste, sem validade fiscal). O certificado A1 é instalado só aqui, pelo formulário
+            seguro abaixo — nunca pelo chat. Sem certificado instalado e sem a confirmação
             do contador, o botão na OS explica o que falta e não emite.
           </p>
+          <NfseCertificate />
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12 }}>
             <input type="checkbox" checked={fiscal.enabled} onChange={(e) => setFiscal({ ...fiscal, enabled: e.target.checked })} />
             Ligar a emissão de NFS-e na OS

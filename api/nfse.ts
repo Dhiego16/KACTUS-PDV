@@ -1,9 +1,12 @@
 // POST /api/nfse — NFS-e padrão nacional direto na Sefin Nacional.
 //
-// Ações: state | draft | emit | cancel | xml.
+// Ações: state | draft | emit | cancel | xml | certState |
+// certInstall | certRemove (certificado só do Dono).
 // Autenticação igual ao change-pin: JWT da equipe + papel/token_version
 // atuais no banco. Técnico não acessa nota fiscal; dono/atendente sim.
-// Certificado A1 só das variáveis sensíveis do servidor; produção só
+// Certificado A1 instalado pelo formulário seguro do PDV e guardado
+// criptografado (chave só em variável sensível do servidor), ou das
+// variáveis NFSE_CERT_* como reserva. Nunca pelo chat. Produção só
 // com NFSE_ALLOW_PRODUCTION=1 no servidor E liberação do Dono na tela.
 // Idempotência: uma nota viva por OS+ambiente (índice único), número
 // da DPS reservado antes do envio e reusado em retry — clique duplo
@@ -35,6 +38,16 @@ import {
   signEnveloped,
   type FiscalServerConfig,
 } from './_lib/nfse.js';
+import {
+  CERT_PASSWORD_AAD,
+  CERT_PFX_AAD,
+  certificateEncryptionReady,
+  certificateFromStored,
+  encryptSecret,
+  publicCertificate,
+  validateCertificate,
+  type StoredCertificateRow,
+} from './_lib/nfseCertificate.js';
 
 type Row = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -137,8 +150,100 @@ export function createNfseHandler(
       const cnpj = str(settings?.cnpj).replace(/\D/g, '');
       const cfg: FiscalServerConfig = parseFiscalConfig(settings?.fiscal_config);
       const missing = fiscalMissing(cfg, cnpj);
-      const certReady = certificateInstalled(env);
       const productionAllowed = env.NFSE_ALLOW_PRODUCTION === '1';
+
+      // Certificado instalado pelo PDV (criptografado no banco) tem
+      // prioridade; variáveis do servidor são a reserva antiga.
+      const loadCertRow = async (): Promise<StoredCertificateRow | undefined> => {
+        try {
+          const rows = (await deps.rest('nfse_certificate?id=eq.1&select=*')) as Row[];
+          return Array.isArray(rows) ? (rows[0] as StoredCertificateRow) : undefined;
+        } catch {
+          return undefined; // tabela ainda não migrada: trata como sem certificado
+        }
+      };
+      const certRow = await loadCertRow();
+      const storedCert = certificateFromStored(env, certRow, cnpj);
+      const certReady = Boolean(storedCert) || certificateInstalled(env);
+      const loadCertificate = () => storedCert || certificateFromEnv(env);
+
+      // --- Certificado A1: só o Dono instala, troca e remove. ---
+      if (action === 'certState' || action === 'certInstall' || action === 'certRemove') {
+        if (caller.user.role !== 'admin') {
+          return send(res, 403, { error: 'Certificado da nota fiscal é só do Dono.' });
+        }
+        if (action === 'certState') {
+          return send(res, 200, {
+            certificate: publicCertificate(certRow),
+            encryptionReady: certificateEncryptionReady(env),
+            envCertificate: certificateInstalled(env),
+          });
+        }
+        if (action === 'certRemove') {
+          if (body.confirm !== true) {
+            return send(res, 400, { error: 'Confirme a remoção do certificado.' });
+          }
+          await deps.rest('nfse_certificate?id=eq.1', { method: 'DELETE' });
+          return send(res, 200, { certificate: null });
+        }
+        // certInstall
+        if (!certificateEncryptionReady(env)) {
+          return send(res, 503, {
+            error: 'A chave de criptografia do servidor ainda não foi configurada, então não dá para guardar o certificado com segurança. Nada foi salvo. Avise o suporte para ligar a variável sensível do servidor e tente de novo — nunca mande o certificado ou a senha no chat.',
+          });
+        }
+        if (cnpj.length !== 14) {
+          return send(res, 400, { error: 'Preencha o CNPJ da loja em Dados da loja antes de instalar o certificado.' });
+        }
+        const existing = publicCertificate(certRow);
+        if (existing && body.confirmReplace !== true) {
+          return send(res, 409, {
+            error: 'Já existe um certificado instalado. Confirme a troca para substituir.',
+            needsConfirmReplace: true,
+            certificate: existing,
+          });
+        }
+        const pfxB64 = str(body.pfxBase64).replace(/\s/g, '');
+        const password = str(body.password);
+        if (!pfxB64 || pfxB64.length > 400_000) {
+          return send(res, 400, { error: 'Envie o arquivo .pfx/.p12 do certificado A1.' });
+        }
+        let pfx: Buffer;
+        try {
+          pfx = Buffer.from(pfxB64, 'base64');
+        } catch {
+          return send(res, 400, { error: 'Arquivo de certificado inválido.' });
+        }
+        const validated = validateCertificate(pfx, password, cnpj);
+        if (!validated.ok) return send(res, 400, { error: validated.error });
+        const pfxCipher = encryptSecret(env, CERT_PFX_AAD, pfx);
+        const passwordCipher = encryptSecret(env, CERT_PASSWORD_AAD, Buffer.from(password, 'utf8'));
+        if (!pfxCipher || !passwordCipher) {
+          return send(res, 503, { error: 'Não consegui criptografar o certificado no servidor. Nada foi salvo.' });
+        }
+        const nowIso = new Date().toISOString();
+        const row = {
+          id: 1,
+          pfx_ciphertext: pfxCipher,
+          password_ciphertext: passwordCipher,
+          subject: validated.info.subject.slice(0, 200),
+          cnpj: validated.info.cnpj,
+          issuer: validated.info.issuer.slice(0, 200),
+          valid_from: validated.info.validFrom,
+          valid_to: validated.info.validTo,
+          chain_count: validated.info.chainCount,
+          chain_warning: validated.info.chainWarning,
+          installed_by: claims.appUserId,
+          installed_at: nowIso,
+          updated_at: nowIso,
+        };
+        const saved = (await deps.rest('nfse_certificate?on_conflict=id', {
+          method: 'POST',
+          prefer: 'resolution=merge-duplicates,return=representation',
+          body: row,
+        })) as Row[];
+        return send(res, 200, { certificate: publicCertificate(saved?.[0] || row) });
+      }
 
       const listInvoices = async (oid: string): Promise<Row[]> => {
         const rows = (await deps.rest(
@@ -155,7 +260,7 @@ export function createNfseHandler(
           productionAllowed,
           missing: [
             ...missing,
-            ...(certReady ? [] : ['certificado A1 instalado no servidor (variáveis sensíveis do Vercel — nunca no chat)']),
+            ...(certReady ? [] : ['certificado A1 instalado pelo Dono em Avisos → Dados da loja → Nota fiscal de serviço (nunca no chat)']),
             ...(cfg.environment === 'producao' && !productionAllowed
               ? ['trava de produção do servidor (NFSE_ALLOW_PRODUCTION) ainda desligada']
               : []),
@@ -266,10 +371,10 @@ export function createNfseHandler(
             error: 'Produção ainda travada no servidor. Emita em homologação primeiro; a liberação de produção é um passo separado do Dono.',
           });
         }
-        const cert = certificateFromEnv(env);
+        const cert = loadCertificate();
         if (!cert) {
           return send(res, 400, {
-            error: 'Certificado A1 não instalado no servidor (ou senha/arquivo inválidos). Instale pelas variáveis sensíveis do Vercel — nunca mande certificado ou senha no chat. O rascunho ficou guardado.',
+            error: 'Certificado A1 não instalado (ou vencido/inválido). O Dono instala em Avisos → Dados da loja → Nota fiscal de serviço, pelo formulário seguro — nunca mande certificado ou senha no chat. O rascunho ficou guardado.',
           });
         }
 
@@ -394,8 +499,8 @@ export function createNfseHandler(
             error: 'Passaram 30 dias da emissão: em Senador Canedo o cancelamento direto pelo canal nacional não vale mais. É processo administrativo na SEFAZ do município, com os documentos do motivo.',
           });
         }
-        const cert = certificateFromEnv(env);
-        if (!cert) return send(res, 400, { error: 'Certificado A1 não instalado no servidor.' });
+        const cert = loadCertificate();
+        if (!cert) return send(res, 400, { error: 'Certificado A1 não instalado. O Dono instala em Dados da loja → Nota fiscal de serviço.' });
         const environment = str(invoice.environment) === 'producao' ? 'producao' : 'homologacao';
         if (environment === 'producao' && !productionAllowed) {
           return send(res, 400, { error: 'Produção travada no servidor.' });
