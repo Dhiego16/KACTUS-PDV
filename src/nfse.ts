@@ -292,6 +292,12 @@ export async function nfseEmit(
   return data.invoice as NfseInvoice;
 }
 
+/** Descarta rascunho não emitido: sai de "Aguardando confirmação" e a OS volta para "OS sem nota". */
+export async function nfseDiscardDraft(invoiceId: string): Promise<NfseInvoice> {
+  const data = await nfseCall({ action: 'discardDraft', invoiceId, confirm: true });
+  return data.invoice as NfseInvoice;
+}
+
 export async function nfseCancel(invoiceId: string, reasonCode: number, reason: string): Promise<NfseInvoice> {
   const data = await nfseCall({ action: 'cancel', invoiceId, reasonCode, reason });
   return data.invoice as NfseInvoice;
@@ -643,6 +649,18 @@ export function nfseInvoiceFor(
     || rows.find((i) => i.status === 'rascunho');
 }
 
+/**
+ * Rascunho descartado pelo usuário: a OS volta para "OS sem nota"
+ * (pode gerar de novo manual), mas o automático NÃO recria sozinho
+ * ao reabrir o PDV/aba — descartar tem que valer.
+ */
+export function nfseDraftDiscarded(
+  invoices: NfseInvoice[], orderId: string, environment: NfseEnvironment,
+): boolean {
+  return invoices.some((i) => i.orderId === orderId
+    && i.environment === environment && i.status === 'descartado');
+}
+
 /** Selo da aba: aguardando confirmação + rejeitadas + elegíveis sem nota. */
 export function nfsePendingCount(
   orders: ServiceOrder[], invoices: NfseInvoice[], environment: NfseEnvironment,
@@ -650,7 +668,8 @@ export function nfsePendingCount(
   const pendingInvoices = nfseOperationalInvoices(invoices).filter((i) => i.environment === environment
     && ['rascunho', 'enviando', 'rejeitada'].includes(i.status)).length;
   const semNota = orders.filter((o) => nfseEligibleAuto(o)
-    && !nfseInvoiceFor(invoices, o.id, environment)).length;
+    && !nfseInvoiceFor(invoices, o.id, environment)
+    && !nfseDraftDiscarded(invoices, o.id, environment)).length;
   return pendingInvoices + semNota;
 }
 
