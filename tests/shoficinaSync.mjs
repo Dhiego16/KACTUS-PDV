@@ -305,16 +305,19 @@ t('filtro 2026 na sincronização: antigo não entra, não atualiza e não gera 
     { legacyId: '22', name: 'Novo Sem OS', phone: '62933330000', cpf: '', createdAt: '2026-06-01' },
   ];
   p.ordens = [
-    { ...clone(pacote.ordens[0]), legacyId: '6020', legacyCustomerId: '20', entrada: '2025-12-31' },
+    { ...clone(pacote.ordens[0]), legacyId: '6020', legacyCustomerId: '20', entrada: '2025-12-31', saida: '2025-12-31', pronto: '' },
     { ...clone(pacote.ordens[0]), legacyId: '6021', legacyCustomerId: '21', entrada: '2026-01-01' },
+    // OS 10524 (31/12/2026): fechada no SHOficina sem entrada legível
+    // entra pela saída recente, senão some do PDV e da fila de notas.
+    { ...clone(pacote.ordens[0]), legacyId: '10524', legacyCustomerId: '21', entrada: '', saida: '2026-12-31', situacao: 'Fechada' },
   ];
   const r = shof.mergeShofSync({ customers: [], products: [], orders: [] }, p, {}, opts);
   assert.deepEqual(r.customers.map((c) => c.legacyId).sort(), ['21', '22']);
-  assert.deepEqual(r.orders.map((o) => o.legacyId), ['6021']);
+  assert.deepEqual(r.orders.map((o) => o.legacyId), ['6021', '10524']);
   assert.deepEqual(r.products, []);
   assert.equal(r.stats.conflitos, 0);
   assert.ok(!r.novoEstado['cliente:20'] && !r.novoEstado['os:6020']);
-  assert.ok(r.novoEstado['cliente:21'] && r.novoEstado['cliente:22'] && r.novoEstado['os:6021']);
+  assert.ok(r.novoEstado['cliente:21'] && r.novoEstado['cliente:22'] && r.novoEstado['os:6021'] && r.novoEstado['os:10524']);
 
   // Registro antigo que já está no PDV (importação anterior) não é
   // atualizado nem vira conflito quando muda no sistema antigo.

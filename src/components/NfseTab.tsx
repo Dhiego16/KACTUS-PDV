@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DB, User } from '../types';
-import { brl, formatCpfCnpj } from '../store';
+import { brl, formatCpfCnpj, orderTotal } from '../store';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import NfsePanel from './NfsePanel';
 import {
@@ -10,6 +10,7 @@ import {
   nfseEmit,
   nfseEligibleAuto,
   nfseEligibleManual,
+  nfseRecentShofClosed,
   nfseInvoiceFor,
   nfseList,
   nfseMonthCsv,
@@ -93,9 +94,11 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
   }).format(new Date());
   const totaisHoje = nfseTotals(envInvoices, hoje);
   const totaisMes = nfseTotals(envInvoices, month);
-  const semNota = db.orders.filter(
-    (o) => nfseEligibleManual(o) && !nfseInvoiceFor(invoices, o.id, env),
-  );
+  const semNota = db.orders
+    .filter((o) => nfseEligibleManual(o) && !nfseInvoiceFor(invoices, o.id, env))
+    .sort((a, b) => (b.deliveredAt || b.statusChangedAt || b.createdAt || '')
+      .localeCompare(a.deliveredAt || a.statusChangedAt || a.createdAt || '')
+      || b.number - a.number);
 
   const q = search.trim().toLowerCase();
   const matchInvoice = (i: NfseInvoice) => {
@@ -395,8 +398,11 @@ export default function NfseTab({ db, user }: { db: DB; user: User }) {
         <div className="panel" key={o.id} style={{ marginTop: 12 }}>
           <p className="small" style={{ margin: 0 }}>
             <strong>OS #{o.number}</strong> • {customerById.get(o.customerId)?.name || 'Cliente'}
-            {' '}• {o.status} • {o.paid ? 'paga' : 'não paga'}
-            {o.legacyId && <> • histórica/SHOficina (só manual)</>}
+            {' '}• {o.status} • {o.paid ? 'paga' : 'não paga'} • {brl(orderTotal(o))}
+            {(o.deliveredAt || o.statusChangedAt) && <> • fechada em {(o.deliveredAt || o.statusChangedAt || '').slice(0, 10).split('-').reverse().join('/')}</>}
+            {nfseRecentShofClosed(o)
+              ? <> • <strong>fechada recente do SHOficina — aguardando nota</strong></>
+              : o.legacyId && <> • histórica/SHOficina (só manual)</>}
           </p>
           <div className="actions">
             <button className="btn secondary" disabled={busy === o.id || env !== cfg.environment}

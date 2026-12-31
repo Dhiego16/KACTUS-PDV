@@ -520,7 +520,8 @@ export function downloadDanfsePdf(settings: Settings, order: ServiceOrder, invoi
 // ---------------------------------------------------------------------
 // Semiautomático + aba Notas fiscais (31/12/2026): OS entregue e paga
 // a partir da ativação gera rascunho sozinha; emitir continua sendo
-// toque humano. OS histórica/SHOficina nunca entra na fila automática.
+// toque humano. OS do SHOficina fechada a partir do dia da ativação
+// também entra; histórico antigo continua só manual.
 // ---------------------------------------------------------------------
 
 /** Ativação do semiautomático: 31/12/2026 13:33 (America/Sao_Paulo). */
@@ -528,11 +529,24 @@ export const NFSE_SEMIAUTO_SINCE = '2026-12-31T16:33:00.000Z';
 
 export function nfseEligibleAuto(order: ServiceOrder): boolean {
   if (order.status !== 'Entregue' || !order.paid) return false;
-  if (order.legacyId) return false; // histórica/SHOficina: só manual
+  if (order.legacyId) {
+    // SHOficina grava a saída só pelo dia (meio-dia), sem a hora em
+    // que fechou. Comparar o instante da ativação escondia OS
+    // fechada no próprio dia 31/12/2026. Vale o dia da saída/status:
+    // fechada do dia da ativação em diante entra; histórico antigo,
+    // não.
+    const day = (order.deliveredAt || order.statusChangedAt || order.createdAt || '').slice(0, 10);
+    return day >= NFSE_SEMIAUTO_SINCE.slice(0, 10);
+  }
   const changed = order.statusChangedAt || '';
   if (changed) return changed >= NFSE_SEMIAUTO_SINCE;
   // OS antiga sem data do status: só dias depois da ativação.
   return (order.deliveredAt || '') > '2026-12-31';
+}
+
+/** OS fechada recente do SHOficina, para destaque em "OS sem nota". */
+export function nfseRecentShofClosed(order: ServiceOrder): boolean {
+  return !!order.legacyId && nfseEligibleAuto(order);
 }
 
 /** OS pronta/paga que pode gerar rascunho manual (inclusive antiga). */

@@ -429,14 +429,19 @@ await t('endpoint certificado: só Dono instala/troca/remove; guardado criptogra
 });
 
 
-await t('semiautomático: elegível só entregue+paga recente, histórica só manual', () => {
+await t('semiautomático: entregue+paga recente e SHOficina fechada no dia entra, histórico antigo não', () => {
   const base = { id: 'o9', number: 2001, customerId: 'c1', status: 'Entregue', paid: true,
     statusChangedAt: '2026-12-31T17:00:00.000Z', deliveredAt: '2026-12-31' };
   assert.equal(front.nfseEligibleAuto(base), true);
   assert.equal(front.nfseEligibleAuto({ ...base, paid: false }), false);
   assert.equal(front.nfseEligibleAuto({ ...base, status: 'Pronto' }), false);
   assert.equal(front.nfseEligibleAuto({ ...base, statusChangedAt: '2026-12-30T17:00:00.000Z' }), false);
-  assert.equal(front.nfseEligibleAuto({ ...base, legacyId: 'shof-1' }), false);
+  // SHOficina fecha pelo dia (meio-dia local): OS de 31/12/2026 entra
+  // mesmo com statusChangedAt antes das 13:33 da ativação.
+  const shofHoje = { ...base, legacyId: '10543', statusChangedAt: '2026-12-31T15:00:00.000Z', deliveredAt: '2026-12-31T15:00:00.000Z' };
+  assert.equal(front.nfseEligibleAuto(shofHoje), true);
+  assert.equal(front.nfseRecentShofClosed(shofHoje), true);
+  assert.equal(front.nfseEligibleAuto({ ...shofHoje, deliveredAt: '2026-12-30T15:00:00.000Z', statusChangedAt: '2026-12-30T15:00:00.000Z' }), false);
   assert.equal(front.nfseEligibleManual({ ...base, legacyId: 'shof-1' }), true);
   assert.equal(front.nfseEligibleManual({ ...base, status: 'Pronto' }), true);
   const invoices = [

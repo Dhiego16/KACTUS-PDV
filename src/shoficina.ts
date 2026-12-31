@@ -120,7 +120,13 @@ export function filtrarPacoteShof(pacote: ShofPacote): {
   aparelhos: ShofAparelho[];
 } {
   const ordens = (pacote.ordens || []).filter(
-    (o) => diaDoPacote(o.entrada) >= SHOF_CORTE,
+    // OS fechada recente entra pela saída/pronto mesmo se a entrada
+    // vier em branco ou antiga no SHOficina (caso OS 10524, 31/12/2026:
+    // fechada lá e invisível no PDV). Histórico sem nenhuma data de
+    // 2026 em diante continua fora.
+    (o) => diaDoPacote(o.entrada) >= SHOF_CORTE
+      || diaDoPacote(o.saida) >= SHOF_CORTE
+      || diaDoPacote(o.pronto) >= SHOF_CORTE,
   );
   const aparelhos = (pacote.aparelhos || [])
     .filter((a) => diaDoPacote(a.data) >= SHOF_CORTE && a.valor > 0 && a.valor <= 50000)
@@ -304,7 +310,7 @@ function buildShofOrder(
     paid: status === 'Entregue',
     paymentMethod: '',
     internalNotes: notes,
-    createdAt: noon(diaDoPacote(rec.entrada)) || nowISO,
+    createdAt: noon(diaDoPacote(rec.entrada) || diaDoPacote(rec.saida) || diaDoPacote(rec.pronto)) || nowISO,
     statusChangedAt: noon(diaDoPacote(rec.pronto) || diaDoPacote(rec.saida) || diaDoPacote(rec.entrada)) || nowISO,
     deliveredAt: status === 'Entregue' && diaDoPacote(rec.saida) ? noon(diaDoPacote(rec.saida)) : '',
     legacyId: rec.legacyId,
