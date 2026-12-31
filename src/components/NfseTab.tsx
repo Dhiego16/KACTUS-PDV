@@ -13,6 +13,7 @@ import {
   nfseRecentShofClosed,
   nfseInvoiceFor,
   nfseList,
+  nfseOperationalInvoices,
   nfseMonthCsv,
   nfseMonthXmls,
   nfseQueueNav,
@@ -61,8 +62,10 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
       setState(next);
       onInvoicesChanged?.(next.invoices);
       setError('');
+      return next.invoices;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não consegui carregar as notas.');
+      return invoices;
     }
   }
 
@@ -91,7 +94,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
 
   if (user.role === 'tecnico') return <div className="panel"><p>Nota fiscal é do dono/atendente.</p></div>;
 
-  const envInvoices = invoices.filter((i) => i.environment === env);
+  const envInvoices = nfseOperationalInvoices(invoices).filter((i) => i.environment === env);
   const pendentes = envInvoices.filter((i) => ['rascunho', 'enviando'].includes(i.status));
   const rejeitadas = envInvoices.filter((i) => i.status === 'rejeitada');
   const autorizadasMes = envInvoices.filter(
@@ -149,14 +152,32 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
       total: Math.max(0, invoice.serviceAmount - invoice.discount),
       environment: invoice.environment,
     });
-    await reload();
-    if (nav.nextOrderId) {
-      abrirNaFila(nav.nextOrderId);
+    const fresh = await reload();
+    const freshFila = nfseOperationalInvoices(fresh)
+      .filter((i) => i.environment === env && ['rascunho', 'enviando', 'rejeitada'].includes(i.status));
+    const next = freshFila.find((i) => i.orderId === nav.nextOrderId) || freshFila[0];
+    if (next) {
+      setFilter(next.status === 'rejeitada' ? 'rejeitadas' : 'pendentes');
+      setOpenOrderId(next.orderId);
+      requestAnimationFrame(() => {
+        document.getElementById(`nfse-os-${next.orderId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     } else {
       // Acabou a fila: volta para a lista atualizada, sem ficar
       // parado na nota que já foi lançada.
       setOpenOrderId(null);
       setFilter('pendentes');
+    }
+  }
+
+  async function atualizarAposTentativa(invoice: NfseInvoice) {
+    await reload();
+    if (invoice.status === 'rejeitada') {
+      setFilter('rejeitadas');
+      setOpenOrderId(invoice.orderId);
+    } else if (invoice.status === 'rascunho' || invoice.status === 'enviando') {
+      setFilter('pendentes');
+      setOpenOrderId(invoice.orderId);
     }
   }
 
@@ -453,7 +474,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
               })()}
             </div>
             {openOrderId === i.orderId && order && (
-              <NfsePanel db={db} order={order} user={user} onEmitted={(invoice) => void avancarAposEmitir(invoice)} />
+              <NfsePanel db={db} order={order} user={user} onEmitted={(invoice) => void avancarAposEmitir(invoice)} onChanged={(invoice) => void atualizarAposTentativa(invoice)} />
             )}
           </div>
         );

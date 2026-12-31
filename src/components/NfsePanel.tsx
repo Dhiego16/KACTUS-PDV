@@ -28,12 +28,14 @@ import {
  * com OK explícito (link do WhatsApp com texto pronto, sem anexo
  * automático — XML/PDF baixam aqui para anexar).
  */
-export default function NfsePanel({ db, order, user, onEmitted }: {
+export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
   db: DB;
   order: ServiceOrder;
   user: User;
   /** Na aba Notas fiscais: autorizou, avança para a próxima pendente. */
   onEmitted?: (invoice: NfseInvoice) => void;
+  /** Rejeitada/enviando/rascunho: aba recarrega contadores e filtro. */
+  onChanged?: (invoice: NfseInvoice) => void;
 }) {
   const cfg = normalizeFiscalConfig(db.settings.fiscal);
   const customer = db.customers.find((c) => c.id === order.customerId);
@@ -46,10 +48,12 @@ export default function NfsePanel({ db, order, user, onEmitted }: {
   const [cancelReason, setCancelReason] = useState('');
   const [noRetentionConfirmed, setNoRetentionConfirmed] = useState(false);
 
-  const invoice: NfseInvoice | undefined = state?.invoices.find(
-    (i) => i.environment === cfg.environment
-      && ['rascunho', 'enviando', 'autorizada'].includes(i.status),
-  ) || state?.invoices[0];
+  const envInvoices = (state?.invoices || []).filter((i) => i.environment === cfg.environment);
+  const invoice: NfseInvoice | undefined = envInvoices.find((i) => i.status === 'autorizada')
+    || envInvoices.find((i) => i.status === 'enviando')
+    || envInvoices.find((i) => i.status === 'rejeitada')
+    || envInvoices.find((i) => i.status === 'rascunho')
+    || envInvoices[0];
   const missingLocal = fiscalConfigMissing(db.settings);
   const missing = state ? state.missing : missingLocal;
   const locked = invoice?.status === 'autorizada' || invoice?.status === 'enviando';
@@ -58,11 +62,12 @@ export default function NfsePanel({ db, order, user, onEmitted }: {
     try {
       const next = await nfseOrderState(order.id);
       setState(next);
-      const live = next.invoices.find(
-        (i) => i.environment === cfg.environment
-          && ['rascunho', 'enviando', 'autorizada'].includes(i.status),
-      );
-      if (live && live.status === 'rascunho') {
+      const rows = next.invoices.filter((i) => i.environment === cfg.environment);
+      const live = rows.find((i) => i.status === 'autorizada')
+        || rows.find((i) => i.status === 'enviando')
+        || rows.find((i) => i.status === 'rejeitada')
+        || rows.find((i) => i.status === 'rascunho');
+      if (live && (live.status === 'rascunho' || live.status === 'rejeitada')) {
         setDraft({
           takerName: live.takerName,
           takerDoc: live.takerDoc,
@@ -106,8 +111,12 @@ export default function NfsePanel({ db, order, user, onEmitted }: {
         void alertPopup(`NFS-e autorizada${result.nfseNumber ? ` nº ${result.nfseNumber}` : ''}${result.environment === 'homologacao' ? ' em homologação (teste, sem validade fiscal)' : ''}.`);
       } else if (result.status === 'rejeitada') {
         setError(`Nota rejeitada: ${result.rejection || 'sem detalhe da Sefin.'} O rascunho ficou guardado para corrigir.`);
+        onChanged?.(result);
       } else if (result.status === 'enviando') {
         setError(result.rejection || 'Resultado indefinido: toque em Emitir de novo que o PDV consulta a mesma DPS, sem duplicar.');
+        onChanged?.(result);
+      } else if (result.status === 'rascunho') {
+        onChanged?.(result);
       } else if (result.status === 'cancelada') {
         void alertPopup('NFS-e cancelada.');
       }

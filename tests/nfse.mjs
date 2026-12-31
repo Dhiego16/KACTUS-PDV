@@ -721,9 +721,84 @@ await t('conferir cancelamentos: portal cancela, PDV atualiza e OS libera', asyn
 });
 
 
+await t('rejeitada reemitida sai das rejeitadas; duplicada antiga não conta', async () => {
+  const mk = (id, orderId, status, updatedAt) => ({
+    id, orderId, environment: 'producao', status, serviceAmount: 200, discount: 0,
+    createdAt: '2026-12-31T15:00:00.000Z', updatedAt,
+    authorizedAt: status === 'autorizada' ? updatedAt : '',
+  });
+  // Duplicidade já gravada: mesma OS autorizada + rejeitada antiga.
+  const duplicadas = [
+    mk('a1', 'o1', 'autorizada', '2026-12-31T18:00:00.000Z'),
+    mk('r1', 'o1', 'rejeitada', '2026-12-31T16:00:00.000Z'),
+    mk('r2', 'o2', 'rejeitada', '2026-12-31T16:00:00.000Z'),
+    mk('r3', 'o2', 'rejeitada', '2026-12-31T17:00:00.000Z'),
+  ];
+  const visiveis = front.nfseOperationalInvoices(duplicadas);
+  assert.deepEqual(visiveis.map((i) => i.id).sort(), ['a1', 'r3']);
+  assert.equal(front.nfseInvoiceFor(duplicadas, 'o1', 'producao').status, 'autorizada');
+  assert.equal(front.nfsePendingCount([], duplicadas, 'producao'), 1);
+  const totais = front.nfseTotals(duplicadas, '2026-12-31');
+  assert.equal(totais.lancadas, 2);
+  assert.equal(totais.autorizadas, 1);
+  assert.equal(totais.rejeitadasPendentes, 1);
+
+  // Servidor: reemitir/salvar rejeitada reusa a MESMA linha (sem
+  // criar outra), volta para rascunho e guarda o motivo anterior.
+  const users = {
+    'u-admin': { id: 'u-admin', authUuid: '00000000-0000-4000-8000-000000000001', name: 'Dono', role: 'admin', active: true },
+  };
+  const rows = [{
+    id: 'rej1', order_id: 'o1', environment: 'homologacao', status: 'rejeitada',
+    taker_name: 'Cliente', taker_doc: '', description: 'Conserto', service_amount: 200,
+    parts_amount: 0, discount: 0, dps_series: 900, dps_number: 4, dps_id: 'DPSx',
+    access_key: '', nfse_number: '', dps_xml: '<DPS/>', nfse_xml: '',
+    rejection: 'E0237: endereço do tomador obrigatório', cancel_reason: '',
+    created_at: '2026-12-31T16:00:00.000Z', updated_at: '2026-12-31T16:00:00.000Z', authorized_at: null,
+  }];
+  const deps = {
+    jwtSecret: 'segredo-teste',
+    async rpc(name, args) {
+      if (name === 'auth_lookup_user_by_id') {
+        const user = users[args.p_user_id];
+        return user ? { user, credential: { tokenVersion: 1 } } : null;
+      }
+      throw new Error(name);
+    },
+    async rest(path, init = {}) {
+      if (path.startsWith('settings?')) return [{ cnpj: settings.cnpj, fiscal_config: settings.fiscal }];
+      if (path.startsWith('nfse_certificate?')) return [];
+      if (path.startsWith('orders?')) return [{ id: 'o1', number: 1001, created_at: '2026-12-01T12:00:00Z' }];
+      if (path.startsWith('nfse_invoices?order_id=')) return rows;
+      if (path === 'nfse_invoices' && init.method === 'POST') throw new Error('não pode criar outra linha');
+      if (path.startsWith('nfse_invoices?id=') && init.method === 'PATCH') {
+        Object.assign(rows[0], init.body);
+        return [rows[0]];
+      }
+      throw new Error(path);
+    },
+  };
+  const handler = handlerMod.createNfseHandler(deps, {});
+  const { token } = supabaseMod.signStaffJwt(deps, users['u-admin'], 1);
+  let status = 0; let payload = null;
+  await handler(
+    { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: {
+      action: 'draft', orderId: 'o1',
+      draft: { takerName: '', takerDoc: '', competenceDate: '2026-12-10', description: 'Conserto corrigido', serviceAmount: 200, partsAmount: 0, discount: 0, issRetention: 1 },
+    } },
+    { status(c) { status = c; return this; }, json(b) { payload = b; } },
+  );
+  assert.equal(status, 200);
+  assert.equal(rows.length, 1);
+  assert.equal(payload.invoice.id, 'rej1');
+  assert.equal(payload.invoice.status, 'rascunho');
+  assert.match(payload.invoice.rejection, /Tentativa anterior rejeitada: E0237/);
+  assert.equal(rows[0].dps_number, 4); // mesma DPS, sem duplicar número
+});
+
 await t('totais hoje/mês: lançadas, autorizadas, canceladas e valor sem cancelada', () => {
   const mk = (status, valor, dia = '2026-12-31T18:00:00.000Z') => ({
-    id: Math.random().toString(), orderId: 'o', environment: 'producao', status,
+    id: Math.random().toString(), orderId: Math.random().toString(), environment: 'producao', status,
     serviceAmount: valor, discount: 0, authorizedAt: dia, createdAt: dia,
   });
   const rows = [mk('autorizada', 240), mk('cancelada', 240), mk('rejeitada', 180),

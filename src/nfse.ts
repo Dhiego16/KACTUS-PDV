@@ -605,18 +605,50 @@ export function nfseEligibleManual(order: ServiceOrder): boolean {
   return (order.status === 'Entregue' || order.status === 'Pronto') && order.paid;
 }
 
+/**
+ * Exibição operacional sem duplicar tentativa: versões antigas do
+ * PDV criavam outra linha ao reemitir uma rejeitada, então a mesma
+ * OS ficava autorizada E rejeitada para sempre. O histórico continua
+ * no banco; na tela/contadores vale uma tentativa pendente por
+ * OS+ambiente, e nenhuma pendente quando já existe autorizada.
+ * Autorizada e cancelada são documentos fiscais e sempre aparecem.
+ */
+export function nfseOperationalInvoices(invoices: NfseInvoice[]): NfseInvoice[] {
+  const groups = new Map<string, NfseInvoice[]>();
+  for (const invoice of invoices) {
+    const key = `${invoice.orderId}|${invoice.environment}`;
+    groups.set(key, [...(groups.get(key) || []), invoice]);
+  }
+  const keep = new Set<string>();
+  for (const group of groups.values()) {
+    for (const invoice of group) {
+      if (invoice.status === 'autorizada' || invoice.status === 'cancelada') keep.add(invoice.id);
+    }
+    if (group.some((i) => i.status === 'autorizada')) continue;
+    const pending = group
+      .filter((i) => ['rascunho', 'enviando', 'rejeitada'].includes(i.status))
+      .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
+    if (pending[0]) keep.add(pending[0].id);
+  }
+  return invoices.filter((i) => keep.has(i.id));
+}
+
 export function nfseInvoiceFor(
   invoices: NfseInvoice[], orderId: string, environment: NfseEnvironment,
 ): NfseInvoice | undefined {
-  return invoices.find((i) => i.orderId === orderId && i.environment === environment
-    && ['rascunho', 'enviando', 'autorizada', 'rejeitada'].includes(i.status));
+  const rows = nfseOperationalInvoices(invoices)
+    .filter((i) => i.orderId === orderId && i.environment === environment);
+  return rows.find((i) => i.status === 'autorizada')
+    || rows.find((i) => i.status === 'enviando')
+    || rows.find((i) => i.status === 'rejeitada')
+    || rows.find((i) => i.status === 'rascunho');
 }
 
 /** Selo da aba: aguardando confirmação + rejeitadas + elegíveis sem nota. */
 export function nfsePendingCount(
   orders: ServiceOrder[], invoices: NfseInvoice[], environment: NfseEnvironment,
 ): number {
-  const pendingInvoices = invoices.filter((i) => i.environment === environment
+  const pendingInvoices = nfseOperationalInvoices(invoices).filter((i) => i.environment === environment
     && ['rascunho', 'enviando', 'rejeitada'].includes(i.status)).length;
   const semNota = orders.filter((o) => nfseEligibleAuto(o)
     && !nfseInvoiceFor(invoices, o.id, environment)).length;
@@ -678,9 +710,10 @@ export interface NfseTotals {
 
 /** Totais de um período já filtrado por ambiente (produção x teste). */
 export function nfseTotals(invoices: NfseInvoice[], period: string): NfseTotals {
+  const operational = nfseOperationalInvoices(invoices);
   const rows = period.length === 7
-    ? invoices.filter((i) => nfseDayKey(i).slice(0, 7) === period)
-    : invoices.filter((i) => nfseDayKey(i) === period);
+    ? operational.filter((i) => nfseDayKey(i).slice(0, 7) === period)
+    : operational.filter((i) => nfseDayKey(i) === period);
   const autorizadas = rows.filter((i) => i.status === 'autorizada');
   return {
     lancadas: rows.length,
@@ -697,7 +730,7 @@ export function nfseTotals(invoices: NfseInvoice[], period: string): NfseTotals 
 export function nfseMonthCsv(invoices: NfseInvoice[], orders: ServiceOrder[], month: string): string {
   const byId = new Map(orders.map((o) => [o.id, o]));
   const head = 'OS;Cliente;CPF/CNPJ;Ambiente;Status;Numero NFS-e;Chave;Competencia;Servico;Desconto;Total;Pecas fora';
-  const lines = invoices
+  const lines = nfseOperationalInvoices(invoices)
     .filter((i) => nfseCompetence(i) === month)
     .map((i) => [
       byId.get(i.orderId)?.number ?? '', i.takerName, i.takerDoc, i.environment, i.status,

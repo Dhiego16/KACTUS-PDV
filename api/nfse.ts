@@ -482,19 +482,34 @@ export function createNfseHandler(
           draft.competenceDate = dia && dia <= saoPauloNow().today ? dia : saoPauloNow().today;
         }
 
-        // Rascunho idempotente: reusa a nota viva da OS neste ambiente.
-        const existing = (await listInvoices(orderId)).find(
-          (r) => str(r.environment) === cfg.environment
-            && ['rascunho', 'enviando', 'autorizada'].includes(str(r.status)),
-        );
+        // Rascunho idempotente: reusa a nota viva da OS neste ambiente,
+        // INCLUSIVE a rejeitada. Reemitir rejeitada na mesma linha é o
+        // que faz ela sair de "Rejeitadas" ao autorizar; criar outra
+        // linha deixava a rejeitada antiga para sempre na aba.
+        const envRows = (await listInvoices(orderId))
+          .filter((r) => str(r.environment) === cfg.environment);
+        const existing = envRows.find((r) => str(r.status) === 'autorizada')
+          || envRows.find((r) => str(r.status) === 'enviando')
+          || envRows.find((r) => str(r.status) === 'rejeitada')
+          || envRows.find((r) => str(r.status) === 'rascunho');
         let invoice: Row;
-        if (existing && str(existing.status) !== 'rascunho') {
+        if (existing && !['rascunho', 'rejeitada'].includes(str(existing.status))) {
           invoice = existing; // enviando/autorizada: não edita nem duplica
         } else if (existing) {
+          const previousRejection = str(existing.rejection);
           const rows = (await deps.rest(`nfse_invoices?id=eq.${encodeURIComponent(str(existing.id))}`, {
             method: 'PATCH',
             prefer: 'return=representation',
             body: {
+              status: 'rascunho',
+              // Histórico da tentativa: motivo anterior continua
+              // visível até autorizar (aí rejection limpa) ou rejeitar
+              // de novo (aí o novo motivo entra no histórico).
+              rejection: previousRejection
+                ? (previousRejection.startsWith('Tentativa anterior rejeitada:')
+                  ? previousRejection
+                  : `Tentativa anterior rejeitada: ${previousRejection}`)
+                : '',
               taker_name: draft.takerName,
               taker_doc: draft.takerDoc,
               taker_phone: draft.takerPhone,
@@ -547,10 +562,12 @@ export function createNfseHandler(
           } catch {
             // Corrida de clique duplo: o índice único barrou o segundo;
             // devolve a nota que já existe.
-            const again = (await listInvoices(orderId)).find(
-              (r) => str(r.environment) === cfg.environment
-                && ['rascunho', 'enviando', 'autorizada'].includes(str(r.status)),
-            );
+            const againRows = (await listInvoices(orderId))
+              .filter((r) => str(r.environment) === cfg.environment);
+            const again = againRows.find((r) => str(r.status) === 'autorizada')
+              || againRows.find((r) => str(r.status) === 'enviando')
+              || againRows.find((r) => str(r.status) === 'rejeitada')
+              || againRows.find((r) => str(r.status) === 'rascunho');
             if (!again) throw new Error('draft race');
             invoice = again;
           }
@@ -685,9 +702,13 @@ export function createNfseHandler(
           return send(res, 200, { invoice: publicInvoice(held) });
         }
 
+        const newRejection = sefinErrorText(result.json, result.status);
+        const history = str(invoice.rejection);
         const rejected = await finish({
           status: 'rejeitada',
-          rejection: sefinErrorText(result.json, result.status),
+          rejection: history
+            ? `${history}\nNova tentativa rejeitada: ${newRejection}`
+            : newRejection,
         });
         return send(res, 200, { invoice: publicInvoice(rejected) });
       }
