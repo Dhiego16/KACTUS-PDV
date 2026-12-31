@@ -5,6 +5,7 @@ import { alertPopup, confirmPopup } from '../popupQueue';
 import {
   fiscalConfigMissing,
   nfseCancel,
+  nfseDiscardDraft,
   nfseDownloadXml,
   nfseCompetenceWarning,
   nfseDraftError,
@@ -114,6 +115,9 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
       } else if (result.status === 'enviando') {
         setError(result.rejection || 'Resultado indefinido: toque em Emitir de novo que o PDV consulta a mesma DPS, sem duplicar.');
         onChanged?.(result);
+      } else if (result.status === 'descartado') {
+        void alertPopup('Rascunho descartado. A OS voltou para "OS sem nota" e nada foi emitido.');
+        onChanged?.(result);
       } else if (result.status === 'rascunho') {
         onChanged?.(result);
       } else if (result.status === 'cancelada') {
@@ -144,6 +148,16 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
     );
     if (!ok) return;
     await run('emit', () => nfseEmit(order.id, draft));
+  }
+
+  async function discardDraft() {
+    if (!invoice || invoice.status !== 'rascunho') return;
+    const ok = await confirmPopup(
+      `Descartar o rascunho da OS #${order.number}? Ele sai de "Aguardando confirmação" e a OS volta para "OS sem nota". Nada foi emitido, então não tem efeito fiscal. Se precisar depois, é só gerar o rascunho de novo.`,
+      'Descartar rascunho',
+    );
+    if (!ok) return;
+    await run('discard', () => nfseDiscardDraft(invoice.id));
   }
 
   async function cancel() {
@@ -288,6 +302,11 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
             <button className="btn" disabled={busy !== '' || missing.length > 0} onClick={() => void emit()}>
               {busy === 'emit' ? 'Emitindo…' : invoice?.status === 'enviando' ? 'Consultar/reenviar mesma DPS' : 'Emitir NFS-e'}
             </button>
+            {invoice?.status === 'rascunho' && (
+              <button className="btn secondary" disabled={busy !== ''} onClick={() => void discardDraft()}>
+                {busy === 'discard' ? 'Descartando…' : 'Descartar rascunho'}
+              </button>
+            )}
           </>
         )}
         {invoice?.hasXml && (
