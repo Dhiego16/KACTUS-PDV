@@ -214,7 +214,13 @@ export function createNfseHandler(
         } catch {
           return send(res, 400, { error: 'Arquivo de certificado inválido.' });
         }
-        const validated = validateCertificate(pfx, password, cnpj);
+        const relationship = ['responsavel_legal', 'procurador', 'mesma_raiz'].includes(str(body.relationship))
+          ? str(body.relationship) as 'responsavel_legal' | 'procurador' | 'mesma_raiz'
+          : 'proprio' as const;
+        if (relationship !== 'proprio' && body.confirmRelationship !== true) {
+          return send(res, 400, { error: 'Confirme o vínculo do certificado com a loja para instalar certificado de representante.' });
+        }
+        const validated = validateCertificate(pfx, password, cnpj, new Date(), relationship);
         if (!validated.ok) return send(res, 400, { error: validated.error });
         const pfxCipher = encryptSecret(env, CERT_PFX_AAD, pfx);
         const passwordCipher = encryptSecret(env, CERT_PASSWORD_AAD, Buffer.from(password, 'utf8'));
@@ -228,6 +234,8 @@ export function createNfseHandler(
           password_ciphertext: passwordCipher,
           subject: validated.info.subject.slice(0, 200),
           cnpj: validated.info.cnpj,
+          holder_kind: validated.info.holderKind,
+          relationship: validated.info.relationship,
           issuer: validated.info.issuer.slice(0, 200),
           valid_from: validated.info.validFrom,
           valid_to: validated.info.validTo,

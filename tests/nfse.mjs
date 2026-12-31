@@ -200,7 +200,7 @@ await t('endpoint: técnico barrado, rascunho idempotente, sem certificado não 
 
 
 // --- Certificado A1 sintético: CA + folha e-CNPJ em .pfx ---
-function makePfx({ cnpj = '11222333000181', password = 'senha-teste', expired = false, selfSigned = false } = {}) {
+function makePfx({ cnpj = '11222333000181', cn = null, san = null, password = 'senha-teste', expired = false, selfSigned = false } = {}) {
   const caKeys = forge.pki.rsa.generateKeyPair(2048);
   const ca = forge.pki.createCertificate();
   ca.publicKey = caKeys.publicKey;
@@ -218,8 +218,20 @@ function makePfx({ cnpj = '11222333000181', password = 'senha-teste', expired = 
   leaf.serialNumber = '0b';
   leaf.validity.notBefore = new Date(Date.now() - (expired ? 400 : 1) * 86400000);
   leaf.validity.notAfter = new Date(Date.now() + (expired ? -1 : 365) * 86400000);
-  leaf.setSubject([{ name: 'commonName', value: `LOJA TESTE LTDA:${cnpj}` }]);
-  leaf.setIssuer(selfSigned ? [{ name: 'commonName', value: `LOJA TESTE LTDA:${cnpj}` }] : caAttrs);
+  leaf.setSubject([{ name: 'commonName', value: cn || `LOJA TESTE LTDA:${cnpj}` }]);
+  leaf.setIssuer(selfSigned ? [{ name: 'commonName', value: cn || `LOJA TESTE LTDA:${cnpj}` }] : caAttrs);
+  if (san) {
+    const asn1 = forge.asn1;
+    const otherName = (oid, val) => asn1.create(asn1.Class.CONTEXT_SPECIFIC, 0, true, [
+      asn1.create(asn1.Class.UNIVERSAL, asn1.Type.OID, false, asn1.oidToDer(oid).getBytes()),
+      asn1.create(asn1.Class.CONTEXT_SPECIFIC, 0, true, [
+        asn1.create(asn1.Class.UNIVERSAL, asn1.Type.UTF8, false, val),
+      ]),
+    ]);
+    const seq = asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true,
+      san.map(([oid, val]) => otherName(oid, val)));
+    leaf.setExtensions([{ id: '2.5.29.17', value: asn1.toDer(seq).getBytes() }]);
+  }
   leaf.sign(selfSigned ? keys.privateKey : caKeys.privateKey, forge.md.sha256.create());
   const asn1 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, selfSigned ? [leaf] : [leaf, ca], password, { algorithm: '3des' });
   return Buffer.from(forge.asn1.toDer(asn1).getBytes(), 'binary');
@@ -233,7 +245,33 @@ await t('certificado: valida CNPJ/validade/cadeia/chave e criptografa sem vazar'
   assert.equal(ok.info.cnpj, '11222333000181');
   assert.equal(ok.info.chainCount, 1);
   assert.match(certMod.validateCertificate(pfx, 'errada', '11222333000181').error, /senha incorreta/);
-  assert.match(certMod.validateCertificate(makePfx({ cnpj: '99888777000166' }), 'senha-teste', '11222333000181').error, /diferente do CNPJ da loja/);
+  const other = certMod.validateCertificate(makePfx({ cnpj: '12345678000195' }), 'senha-teste', '11222333000181');
+  assert.match(other.error, /diferente do CNPJ da loja/);
+  assert.match(other.error, /12\.\*\*\*\.\*\*\*\/0001-95/);
+  assert.match(other.error, /11\.\*\*\*\.\*\*\*\/0001-81/);
+  assert.equal(other.error.includes('12345678000195'), false);
+  // e-CPF do responsável legal: sem declarar vínculo recusa explicando; declarando, aceita.
+  const cpfPfx = makePfx({ cn: 'RESPONSAVEL TESTE:12345678909' });
+  assert.match(certMod.validateCertificate(cpfPfx, 'senha-teste', '11222333000181').error, /e-CPF.*responsável legal/);
+  const cpfOk = certMod.validateCertificate(cpfPfx, 'senha-teste', '11222333000181', new Date(), 'responsavel_legal');
+  assert.equal(cpfOk.ok, true);
+  assert.equal(cpfOk.info.holderKind, 'cpf');
+  assert.equal(cpfOk.info.relationship, 'responsavel_legal');
+  // Mesma raiz (filial) e procurador de outra empresa, com declaração.
+  const branch = makePfx({ cnpj: '11222333000262' });
+  assert.match(certMod.validateCertificate(branch, 'senha-teste', '11222333000181').error, /mesma raiz/);
+  assert.equal(certMod.validateCertificate(branch, 'senha-teste', '11222333000181', new Date(), 'mesma_raiz').ok, true);
+  assert.equal(certMod.validateCertificate(makePfx({ cnpj: '12345678000195' }), 'senha-teste', '11222333000181', new Date(), 'procurador').ok, true);
+  assert.equal(certMod.validCnpj('28814302000112'), true);
+  assert.equal(certMod.validCpf('12345678909'), true);
+  // SAN OtherName ICP-Brasil: .3 é o CNPJ do titular; .4 (responsável) não vira titular.
+  const sanPfx = makePfx({ cn: 'LOJA SEM DOC NO CN', san: [['2.16.76.1.3.3', '11222333000181'], ['2.16.76.1.3.4', '0101199012345678909']] });
+  const sanOk = certMod.validateCertificate(sanPfx, 'senha-teste', '11222333000181');
+  assert.equal(sanOk.ok, true);
+  assert.equal(sanOk.info.holderKind, 'cnpj');
+  // e-CPF pelo SAN .1 (nascimento + CPF).
+  const sanCpf = makePfx({ cn: 'RESPONSAVEL SEM DOC', san: [['2.16.76.1.3.1', '0101199012345678909']] });
+  assert.equal(certMod.validateCertificate(sanCpf, 'senha-teste', '11222333000181', new Date(), 'responsavel_legal').ok, true);
   assert.match(certMod.validateCertificate(makePfx({ expired: true }), 'senha-teste', '11222333000181').error, /venceu/);
   assert.match(certMod.validateCertificate(makePfx({ selfSigned: true }), 'senha-teste', '11222333000181').error, /autoassinado/);
   const cipher = certMod.encryptSecret(env, certMod.CERT_PFX_AAD, pfx);
@@ -309,6 +347,15 @@ await t('endpoint certificado: só Dono instala/troca/remove; guardado criptogra
   assert.equal((await call(users['u-caixa'], { action: 'certRemove', confirm: true })).status, 403);
   assert.equal((await call(users['u-admin'], { action: 'certRemove', confirm: true })).status, 200);
   assert.equal(certRow, null);
+  // Representante sem confirmação do vínculo não instala; com, instala.
+  const cpfInstall = { action: 'certInstall', pfxBase64: makePfx({ cn: 'RESPONSAVEL TESTE:12345678909' }).toString('base64'), password: 'senha-teste', relationship: 'responsavel_legal' };
+  assert.equal((await call(users['u-admin'], cpfInstall)).status, 400);
+  const cpfOk2 = await call(users['u-admin'], { ...cpfInstall, confirmRelationship: true });
+  assert.equal(cpfOk2.status, 200);
+  assert.equal(cpfOk2.payload.certificate.holderKind, 'cpf');
+  assert.equal(cpfOk2.payload.certificate.cnpjMasked, '***.***.789-09');
+  assert.equal(certRow.relationship, 'responsavel_legal');
+  assert.equal((await call(users['u-admin'], { action: 'certRemove', confirm: true })).status, 200);
   // Sem chave de criptografia no servidor, nada é guardado.
   const noKey = handlerMod.createNfseHandler(deps, {});
   const { token } = supabaseMod.signStaffJwt(deps, users['u-admin'], 1);

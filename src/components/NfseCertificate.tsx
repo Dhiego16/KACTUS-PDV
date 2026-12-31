@@ -14,6 +14,9 @@ interface CertificateStatus {
   installed: true;
   subject: string;
   cnpjMasked: string;
+  holderKind?: string;
+  relationship?: string;
+  relationshipWarning?: string;
   issuer: string;
   validFrom: string;
   validTo: string;
@@ -57,6 +60,8 @@ export default function NfseCertificate() {
   const [busy, setBusy] = useState(false);
   const [fileName, setFileName] = useState('');
   const [password, setPassword] = useState('');
+  const [relationship, setRelationship] = useState('proprio');
+  const [confirmRelationship, setConfirmRelationship] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const fileDataRef = useRef<File | null>(null);
 
@@ -87,6 +92,10 @@ export default function NfseCertificate() {
       return;
     }
     if (!password) { void alertPopup('Digite a senha do certificado. Ela vai só para o servidor, criptografada, e não fica salva neste aparelho.'); return; }
+    if (relationship !== 'proprio' && !confirmRelationship) {
+      void alertPopup('Marque a confirmação do vínculo: certificado de representante só emite se o vínculo estiver vigente (responsável legal no cadastro do CNPJ, procuração eletrônica da NFS-e na Receita ou mesma raiz).');
+      return;
+    }
     if (cert) {
       const ok = await confirmPopup(
         `Já existe um certificado instalado (${cert.subject}, válido até ${fmtDate(cert.validTo)}). Trocar pelo novo? O antigo sai e só o novo passa a valer.`,
@@ -102,13 +111,15 @@ export default function NfseCertificate() {
         pfxBase64,
         password,
         confirmReplace: Boolean(cert),
+        relationship,
+        confirmRelationship,
       });
       if (r.ok) {
         const installed = r.data.certificate as CertificateStatus;
         setCert(installed);
         clearForm();
         void alertPopup(
-          `Certificado instalado: ${installed.subject}, CNPJ ${installed.cnpjMasked}, válido até ${fmtDate(installed.validTo)}.${installed.chainWarning ? ` Atenção: ${installed.chainWarning}` : ''} Agora é conferir a configuração com o contador e fazer a primeira nota em homologação.`,
+          `Certificado instalado: ${installed.subject}, ${installed.holderKind === 'cpf' ? 'CPF' : 'CNPJ'} ${installed.cnpjMasked}, válido até ${fmtDate(installed.validTo)}.${installed.relationshipWarning ? ` ${installed.relationshipWarning}` : ''}${installed.chainWarning ? ` Atenção: ${installed.chainWarning}` : ''} Agora é conferir a configuração com o contador e fazer a primeira nota em homologação.`,
         );
       } else {
         void alertPopup(String(r.data.error || 'O servidor recusou o certificado. Confira arquivo e senha e tente de novo.'));
@@ -151,7 +162,8 @@ export default function NfseCertificate() {
         <p className="muted small">Conferindo o certificado instalado…</p>
       ) : cert ? (
         <p className="muted small">
-          <strong>Instalado:</strong> {cert.subject} · CNPJ {cert.cnpjMasked}
+          <strong>Instalado:</strong> {cert.subject} · {cert.holderKind === 'cpf' ? 'CPF' : 'CNPJ'} {cert.cnpjMasked}
+          {cert.relationship && cert.relationship !== 'proprio' ? <> · vínculo: {cert.relationship === 'responsavel_legal' ? 'responsável legal' : cert.relationship === 'procurador' ? 'procurador' : 'mesma raiz (matriz/filial)'}</> : null}
           {cert.issuer ? <> · emissor {cert.issuer}</> : null}
           <br />
           Válido de {fmtDate(cert.validFrom)} até <strong>{fmtDate(cert.validTo)}</strong>
@@ -198,6 +210,21 @@ export default function NfseCertificate() {
           />
         </div>
       </div>
+      <div className="field">
+        <label>Esse certificado é de quem?</label>
+        <select value={relationship} onChange={(e) => { setRelationship(e.target.value); setConfirmRelationship(false); }}>
+          <option value="proprio">Da própria loja (e-CNPJ com o CNPJ da loja)</option>
+          <option value="responsavel_legal">e-CPF do responsável legal da loja</option>
+          <option value="procurador">De procurador com procuração eletrônica da NFS-e na Receita</option>
+          <option value="mesma_raiz">De outra empresa da mesma raiz (matriz/filial)</option>
+        </select>
+      </div>
+      {relationship !== 'proprio' && (
+        <label className="muted small" style={{ display: 'block', marginBottom: 8 }}>
+          <input type="checkbox" checked={confirmRelationship} onChange={(e) => setConfirmRelationship(e.target.checked)} />{' '}
+          Confirmo que esse vínculo está vigente. Sei que, sem vínculo válido, a Sefin rejeita a nota (erro E0718).
+        </label>
+      )}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button className="btn" onClick={() => void install()} disabled={busy || loading}>
           {busy ? 'Enviando…' : cert ? 'Trocar certificado' : 'Instalar certificado'}
@@ -209,9 +236,10 @@ export default function NfseCertificate() {
         )}
       </div>
       <p className="muted small">
-        O servidor confere se o CNPJ do certificado é o da loja, se está válido e se a chave
-        privada está no arquivo. Senha errada, certificado vencido ou de outra empresa são recusados
-        sem guardar nada.
+        O servidor confere o titular do certificado, a validade e a chave privada. O normal é o
+        e-CNPJ da própria loja; e-CPF do responsável legal, procurador com procuração eletrônica
+        vigente ou empresa da mesma raiz também podem assinar, escolhendo a opção acima. Senha
+        errada ou certificado vencido são recusados sem guardar nada.
       </p>
     </div>
   );
