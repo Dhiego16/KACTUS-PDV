@@ -33,7 +33,7 @@ export async function loginWithPasskey(): Promise<PasskeyLoginResult> {
   try {
     response = await startAuthentication({ optionsJSON: opt.data.options });
   } catch {
-    throw new Error('PIN certo, mas a confirmação no aparelho não concluiu. No PC, escaneie o QR com o iPhone quando a janela da chave aparecer; se ela não aparecer no programa instalado, abra o PDV no Chrome/Edge deste PC, entre como Dono e cadastre o Windows Hello em Dados da loja > Face ID do Dono.');
+    throw new Error('PIN certo, mas a confirmação neste aparelho não concluiu. Confirme pelo QR com o iPhone logo abaixo.');
   }
   const ver = await call({ action: 'loginVerify', response, challengeId: opt.data.challengeId });
   if (!ver.ok || !ver.data.token) throw new Error(String(ver.data.error || 'Não foi possível entrar com Face ID. Entre com o PIN.'));
@@ -86,4 +86,49 @@ export async function confirmOwnerPasskey(): Promise<'ok' | 'none' | 'cancelled'
     const ver = await call({ action: 'stepupVerify', response, challengeId: opt.data.challengeId }, true);
     return ver.ok ? 'ok' : 'cancelled';
   } catch { return 'cancelled'; }
+}
+
+/** Programa instalado (Electron): a janela do Windows não alcança a
+ * chave que só existe no iPhone (QR híbrido é do Chrome). Nesse caso
+ * a confirmação vai pelo QR próprio do PDV. */
+export function isInstalledShell(): boolean {
+  try { return /Electron\//.test(navigator.userAgent); } catch { return false; }
+}
+
+export interface ApprovalQr { approvalId: string; qrUrl: string; expiresAt: string }
+
+/** PIN certo no PC: gera o QR que o iPhone escaneia para aprovar. */
+export async function createApprovalQr(pendingToken: string): Promise<ApprovalQr> {
+  const r = await call({ action: 'approvalCreate', pendingToken });
+  if (!r.ok || !r.data.approvalId || !r.data.secret) {
+    throw new Error(String(r.data.error || 'Não foi possível gerar o QR. Digite o PIN de novo.'));
+  }
+  const qrUrl = `${window.location.origin}/?aprovar=${r.data.approvalId}.${r.data.secret}`;
+  return { approvalId: r.data.approvalId, qrUrl, expiresAt: r.data.expiresAt };
+}
+
+/** PC aguardando: null = ainda pendente; resultado = sessão emitida. */
+export async function pollApproval(pendingToken: string, approvalId: string): Promise<PasskeyLoginResult | null> {
+  const r = await call({ action: 'approvalPoll', pendingToken, approvalId });
+  if (r.ok && r.data.status === 'pending') return null;
+  if (!r.ok || !r.data.token) throw new Error(String(r.data.error || 'Este QR expirou. Digite o PIN de novo.'));
+  return r.data as PasskeyLoginResult;
+}
+
+/** iPhone abriu o QR: confirma com Face ID e aprova a entrada do PC. */
+export async function approveWithPasskey(approvalId: string, secret: string): Promise<void> {
+  if (!passkeySupported()) throw new Error('Este aparelho não suporta chave de acesso. Abra no iPhone do Dono.');
+  const opt = await call({ action: 'loginOptions' });
+  if (!opt.ok) throw new Error(String(opt.data.error || 'Não foi possível iniciar o Face ID.'));
+  let response;
+  try {
+    response = await startAuthentication({ optionsJSON: opt.data.options });
+  } catch {
+    throw new Error('Face ID não concluiu. Toque em confirmar de novo.');
+  }
+  const ver = await call({
+    action: 'loginVerify', response, challengeId: opt.data.challengeId,
+    approval: { id: approvalId, secret },
+  });
+  if (!ver.ok || !ver.data.approved) throw new Error(String(ver.data.error || 'Não foi possível aprovar. Gere um QR novo no computador.'));
 }
