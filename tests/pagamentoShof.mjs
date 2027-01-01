@@ -131,8 +131,10 @@ t('relatório financeiro inclui importada paga no recebido e nas formas', () => 
 
 t('painel do dono soma importada paga hoje/mês e CSV do dia inclui', () => {
   const dash = readFileSync('src/components/Dashboard.tsx', 'utf8');
-  assert.match(dash, /importedPaidOrders\(db, \(day\) => day === today\)/);
-  assert.match(dash, /importedPaidOrders\(db, \(day\) => day\.slice\(0, 7\) === month\)/);
+  // Varredura única (01/01/2027): hoje/mês saem da mesma lista.
+  assert.match(dash, /importedPaidOrders\(db, \(\) => true\)/);
+  assert.match(dash, /x\.day === today/);
+  assert.match(dash, /x\.day\.slice\(0, 7\) === month/);
   assert.match(dash, /Recebido hoje \(vendas \+ OS importadas pagas\)/);
   assert.match(dash, /Recebido no mês \(vendas \+ OS importadas pagas\)/);
   const csv = store.dayReportCsv('2026-12-31', dbDia().sales, [],

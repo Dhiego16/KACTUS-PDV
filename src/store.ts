@@ -447,8 +447,13 @@ export function uid(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 }
 
+// Formatadores Intl reutilizados (01/01/2027): criar um novo a cada
+// chamada custava ~80µs e o Painel chama dayISO/brl dezenas de
+// milhares de vezes por render (2.217 OS × 9 varreduras) — segundos
+// de tela vazia no notebook. Um formatador por formato, para sempre.
+const brlFormat = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export function brl(v: number): string {
-  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  return brlFormat.format(v);
 }
 
 /**
@@ -457,13 +462,14 @@ export function brl(v: number): string {
  * em vez de offset fixo, para não depender do fuso da máquina da loja.
  * O `now` opcional existe para os testes fixarem o instante.
  */
+const saoPauloDayFormat = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Sao_Paulo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 export function dateInSaoPaulo(d: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Sao_Paulo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(d);
+  return saoPauloDayFormat.format(d);
 }
 
 /**
@@ -487,23 +493,26 @@ export function dayISO(iso: string): string {
   return dateInSaoPaulo(new Date(iso));
 }
 
+const fmtDateFormat = new Intl.DateTimeFormat('pt-BR');
 export function fmtDate(iso: string): string {
   if (!iso) return '—';
   const d = new Date(iso.length === 10 ? iso + 'T12:00:00' : iso);
-  return d.toLocaleDateString('pt-BR');
+  return fmtDateFormat.format(d);
 }
 
+const fmtDateTimeFormat = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+});
 export function fmtDateTime(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return fmtDateTimeFormat.format(new Date(iso));
 }
 
 /** Data/hora completa para impressão (dd/mm/aaaa, hh:mm). */
+const fmtDateTimeFullFormat = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
 export function fmtDateTimeFull(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleString('pt-BR', {
-    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
+  return fmtDateTimeFullFormat.format(new Date(iso));
 }
 
 /**

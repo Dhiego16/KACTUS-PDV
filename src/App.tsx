@@ -18,7 +18,9 @@ const Orders = lazy(() => import('./components/Orders'));
 const Pos = lazy(() => import('./components/Pos'));
 const Stock = lazy(() => import('./components/Stock'));
 const Customers = lazy(() => import('./components/Customers'));
-const Dashboard = lazy(() => import('./components/Dashboard'));
+// Painel é a tela inicial do dono: import direto, sem esperar chunk
+// com a área principal vazia no recarregamento (vídeo de 01/01/2027).
+import Dashboard from './components/Dashboard';
 const CashRegister = lazy(() => import('./components/CashRegister'));
 const Notifications = lazy(() => import('./components/Notifications'));
 const TechnicianSettings = lazy(() => import('./components/TechnicianSettings'));
@@ -1184,7 +1186,7 @@ export default function App() {
             <strong>Sem internet neste aparelho.</strong> Você entrou com os dados guardados aqui; salvando local e, quando a conexão voltar, sincroniza sozinho com os outros aparelhos.
           </div>
         )}
-        <Suspense fallback={null}>
+        <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Carregando…</p>}>
         {tab === 'dashboard' && <Dashboard db={db} update={update} user={user} onOpenOrder={(o) => { setInitialOrderId(o.id); setTab('orders'); }} />}
         {tab === 'orders' && <Orders db={db} update={update} user={user} prefillCustomerId={newOrderCustomerId} onPrefillConsumed={() => setNewOrderCustomerId(null)} initialOrderId={initialOrderId} onInitialOrderConsumed={() => { setInitialOrderId(null); try { const u = new URL(window.location.href); u.searchParams.delete('os'); window.history.replaceState(null, '', u); } catch { /* ok */ } }} />}
         {tab === 'pos' && <Pos db={db} update={update} user={user} />}

@@ -604,12 +604,33 @@ export async function fetchAllPages<T>(
   fetchPage: (from: number, to: number) => Promise<T[]>,
   pageSize = 1000,
 ): Promise<T[]> {
+  // Páginas em levas paralelas (01/01/2027): uma a uma, cada página é
+  // uma ida e volta inteira — leitura completa/delta grande virava
+  // fila de esperas. A ordem final é a das páginas, igual à sequencial.
+  const WAVE = 4;
   const all: T[] = [];
-  for (let from = 0; ; from += pageSize) {
-    const page = await fetchPage(from, from + pageSize - 1);
-    all.push(...page);
-    if (page.length < pageSize) return all;
+  for (let from = 0; ; from += pageSize * WAVE) {
+    const pages = await Promise.all(
+      Array.from({ length: WAVE }, (_, i) => {
+        const start = from + i * pageSize;
+        return fetchPage(start, start + pageSize - 1);
+      }),
+    );
+    for (const page of pages) {
+      all.push(...page);
+      if (page.length < pageSize) return all;
+    }
   }
+}
+
+/** Teto do delta na abertura (01/01/2027): cursor muito atrasado
+ * (aparelho parado, importação grande no meio) fazia o delta baixar
+ * o log inteiro — 10.430 mudanças, ~15 MB de JSON — quando a leitura
+ * completa da base são ~4.300 linhas/~1 MB em paralelo. Acima do
+ * teto, leitura completa é mais rápida e igualmente correta. */
+export const DELTA_MAX_CHANGES = 2000;
+export function deltaTooBig(cursor: number, maxSeq: number): boolean {
+  return maxSeq - cursor > DELTA_MAX_CHANGES;
 }
 
 /** Classificação de erro PostgREST/RLS/JWT/época (puro/testável). */
@@ -1324,8 +1345,10 @@ export async function initCloud(opts: {
       const { data: status, error: statusError } = await sb
         .rpc('sync_cursor_status', { p_cursor: syncState.seq });
       if (statusError) throw statusError;
-      const st = status as { cursorValid?: boolean; dataEpoch?: number } | null;
+      const st = status as { cursorValid?: boolean; dataEpoch?: number; maxSeq?: number } | null;
       if (!st?.cursorValid || st.dataEpoch !== knownEpoch) return false;
+      // Delta maior que a base inteira não compensa: leitura completa.
+      if (typeof st.maxSeq === 'number' && deltaTooBig(syncState.seq, st.maxSeq)) return false;
       const changes = await fetchAllPages<Row>(async (from, to) => {
         const { data, error } = await sb.from('sync_changes').select('*')
           .gt('seq', syncState.seq as number)

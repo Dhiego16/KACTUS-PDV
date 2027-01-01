@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { DB, ServiceOrder, User } from '../types';
 import { brl, dayISO, dayReportCsv, daysSince, fmtDateTime, monthProfit, orderCommission, orderTotal, saleOrderNumbers, todayISO, topDefects, topProductsByMargin, uid } from '../store';
-import { importedPaidMethod, importedPaidOrders, importedPaidTotal } from '../importedPaid';
+import { importedPaidDay, importedPaidMethod, importedPaidOrders, importedPaidTotal } from '../importedPaid';
 import { PrintDoc, PrintPreview } from './PrintDoc';
 import { SALE_PRINT_FORMATS, type PrintFormat } from '../printFormat';
 import FinancialReport from './FinancialReport';
@@ -40,8 +40,14 @@ export default function Dashboard({
   // do PDV (R$ 0 hoje / R$ 370 no mês) e escondiam o que entrou
   // pelas OS. Mesma regra do fechamento/relatório, sem duplicar
   // OS cobrada por venda aqui; sem forma ainda = "Não informado".
-  const importedToday = importedPaidOrders(db, (day) => day === today);
-  const importedMonth = importedPaidOrders(db, (day) => day.slice(0, 7) === month);
+  // Uma varredura só das OS importadas pagas (01/01/2027): antes eram
+  // 9 (hoje, mês e cada um dos 7 dias) sobre a base inteira por render.
+  const importedAll = useMemo(
+    () => importedPaidOrders(db, () => true).map((o) => ({ order: o, day: importedPaidDay(o) })),
+    [db],
+  );
+  const importedToday = importedAll.filter((x) => x.day === today).map((x) => x.order);
+  const importedMonth = importedAll.filter((x) => x.day.slice(0, 7) === month).map((x) => x.order);
   const totalToday = salesToday.reduce((s, x) => s + x.total, 0) + importedPaidTotal(importedToday);
   const totalMonth = salesMonth.reduce((s, x) => s + x.total, 0) + importedPaidTotal(importedMonth);
   // Saídas = despesa + sangria. Suprimento é entrada (não é saída).
@@ -99,7 +105,7 @@ export default function Dashboard({
       d.setDate(d.getDate() - i);
       const iso = todayISO(d);
       const total = db.sales.filter((s) => dayISO(s.createdAt) === iso).reduce((s, x) => s + x.total, 0)
-        + importedPaidTotal(importedPaidOrders(db, (day) => day === iso));
+        + importedPaidTotal(importedAll.filter((x) => x.day === iso).map((x) => x.order));
       days.push({ label: d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }), total });
     }
     return days;
