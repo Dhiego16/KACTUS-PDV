@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DB, Notification, User } from '../types';
 import { whatsappLink } from '../store';
-import { loadSeenIds, pickNewToasts, saveSeenIds } from '../statusToast';
+import { loadSeenIds, pickNewToasts, pruneSentToasts, saveSeenIds } from '../statusToast';
 
 // Tempo que o aviso da frente fica na tela antes de sair sozinho.
 // Os de trás da pilha NÃO contam esse tempo: só começam quando viram
@@ -56,10 +56,15 @@ export function StatusToasts({
     prevRef.current = db.notifications;
     seenRef.current = seen;
     saveSeenIds(localStorage, seen);
-    if (fresh.length > 0) {
-      fresh.forEach((n) => remainingRef.current.set(n.id, AUTO_DISMISS_MS));
-      setToasts((t) => [...fresh, ...t].slice(0, 10));
-    }
+    fresh.forEach((n) => remainingRef.current.set(n.id, AUTO_DISMISS_MS));
+    // Entra o novo e sai da pilha quem já foi enviado/descartado (ex.:
+    // o programinha mandou sozinho com o toast ainda na tela).
+    setToasts((t) => {
+      const base = fresh.length > 0 ? [...fresh, ...t] : t;
+      const pruned = pruneSentToasts(base, db.notifications);
+      if (fresh.length === 0 && pruned.length === t.length) return t;
+      return pruned.slice(0, 10);
+    });
   }, [db.notifications, user.id, user.role]);
 
   const dismiss = (id: string) => {

@@ -12,7 +12,7 @@ const t = await import(out + '?v=' + Date.now());
 const tecnico = { id: 'u-tecnico', name: 'Técnico' };
 const caixa = { id: 'u-caixa', name: 'Atendente' };
 
-function notif(id, createdBy) {
+function notif(id, createdBy, extra = {}) {
   return {
     id,
     orderId: 'o1',
@@ -22,6 +22,7 @@ function notif(id, createdBy) {
     status: 'pendente',
     createdAt: new Date().toISOString(),
     ...(createdBy ? { createdBy } : {}),
+    ...extra,
   };
 }
 
@@ -99,4 +100,44 @@ function notif(id, createdBy) {
   assert.equal(t.loadSeenIds(fake).size, 0);
 }
 
-console.log('statusToast: 9 grupos OK');
+// 10. Aviso já enviado NÃO vira toast ao entrar como dono/atendente
+// (relato 01/01/2027: enviado automaticamente e a notificação chegava)
+{
+  for (const extra of [
+    { status: 'enviado', sentVia: 'automatico' },
+    { status: 'enviado', sentVia: 'manual' },
+    { status: 'enviado', sentVia: 'oficial' },
+    { status: 'descartado' },
+  ]) {
+    const { toasts, seen } = t.pickNewToasts(
+      [], [notif('n1', tecnico, extra)], new Set(), caixa.id, 'caixa');
+    assert.equal(toasts.length, 0, JSON.stringify(extra));
+    assert.equal(seen.has('n1'), true); // visto: não volta depois
+    const admin = t.pickNewToasts(
+      [], [notif('n1', tecnico, extra)], new Set(), 'u-admin', 'admin');
+    assert.equal(admin.toasts.length, 0, JSON.stringify(extra));
+  }
+  // Pendente do mesmo lote continua avisando normalmente
+  const mixed = t.pickNewToasts([], [
+    notif('n1', tecnico, { status: 'enviado', sentVia: 'automatico' }),
+    notif('n2', tecnico),
+  ], new Set(), caixa.id, 'caixa');
+  assert.deepEqual(mixed.toasts.map((x) => x.id), ['n2']);
+}
+
+// 11. pruneSentToasts: toast na tela sai quando o aviso é enviado
+{
+  const onScreen = [notif('n1', tecnico), notif('n2', tecnico), notif('n3', tecnico)];
+  const current = [
+    notif('n1', tecnico, { status: 'enviado', sentVia: 'automatico' }),
+    notif('n2', tecnico), // continua pendente: fica
+    // n3 sumiu da lista: mantém (não é prova de envio)
+  ];
+  assert.deepEqual(t.pruneSentToasts(onScreen, current).map((x) => x.id), ['n2', 'n3']);
+  assert.deepEqual(
+    t.pruneSentToasts(onScreen, [notif('n2', tecnico, { status: 'descartado' })])
+      .map((x) => x.id),
+    ['n1', 'n3']);
+}
+
+console.log('statusToast: 11 grupos OK');
