@@ -343,8 +343,15 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         clearRefreshCookie(res);
         return send(res, 200, { ok: true });
       }
+      // Encerrar sessões: TODOS os aparelhos, inclusive este. O RPC
+      // revoga refresh + aparelhos confiáveis e sobe o token_version
+      // (JWT vigente morre na hora). Aqui limpamos também os cookies
+      // deste aparelho; a tela sai da sessão ao receber o ok e a
+      // próxima entrada volta a ser PIN + Face ID.
       if (action === 'revokeSessions') {
         await deps.rpc('auth_revoke_refresh_tokens', { p_user_id: userId });
+        clearTrustedCookie(res);
+        clearRefreshCookie(res);
         return send(res, 200, { ok: true });
       }
       return send(res, 400, { error: 'Ação desconhecida.' });

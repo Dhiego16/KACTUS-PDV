@@ -47,10 +47,12 @@ export default function Notifications({
   db,
   update,
   user,
+  onOwnerSessionsRevoked,
 }: {
   db: DB;
   update: (fn: (d: DB) => void) => void;
   user: User;
+  onOwnerSessionsRevoked?: () => void;
 }) {
   const [tab, setTab] = useState<'avisos' | 'modelos' | 'loja' | 'equipe'>('avisos');
   const [editingId, setEditingId] = useState('');
@@ -665,7 +667,7 @@ export default function Notifications({
         </div>
       )}
 
-      {tab === 'loja' && isAdmin && <PasskeyOwner />}
+      {tab === 'loja' && isAdmin && <PasskeyOwner onSessionsRevoked={onOwnerSessionsRevoked} />}
 
       {tab === 'loja' && isAdmin && WHATSAPP_OFFICIAL_ENABLED && (
         <WhatsappOfficial

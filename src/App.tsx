@@ -1196,7 +1196,7 @@ export default function App() {
         {tab === 'devices' && <DeviceSales db={db} update={update} user={user} />}
         {tab === 'receivables' && <Receivables db={db} update={update} user={user} />}
         {tab === 'nfse' && <NfseTab db={db} user={user} onInvoicesChanged={setNfseInvoices} />}
-        {tab === 'notices' && (user.role === 'tecnico' ? <TechnicianSettings user={user} /> : <Notifications db={db} update={update} user={user} />)}
+        {tab === 'notices' && (user.role === 'tecnico' ? <TechnicianSettings user={user} /> : <Notifications db={db} update={update} user={user} onOwnerSessionsRevoked={logout} />)}
         </Suspense>
       </main>
       {/* Barrinha liquid glass do celular: uma cápsula só. Ao tocar em

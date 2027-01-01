@@ -7,7 +7,7 @@ import {
   type PasskeyAttempt, type PasskeyInfo,
 } from '../passkey';
 
-export default function PasskeyOwner() {
+export default function PasskeyOwner({ onSessionsRevoked }: { onSessionsRevoked?: () => void }) {
   const [creds, setCreds] = useState<PasskeyInfo[] | null>(null);
   const [attempts, setAttempts] = useState<PasskeyAttempt[]>([]);
   const [showAllAttempts, setShowAllAttempts] = useState(false);
@@ -80,8 +80,14 @@ export default function PasskeyOwner() {
       </div>
       <div className="toolbar">
         <button className="btn secondary" disabled={busy} onClick={async () => {
-          if (!await confirmPopup('Encerrar as sessões do Dono em todos os aparelhos? Quem estiver logado como Dono vai precisar entrar de novo.', 'Encerrar sessões')) return;
-          try { await revokeOwnerSessions(); void alertPopup('Sessões do Dono encerradas nos outros aparelhos.'); }
+          if (!await confirmPopup('Encerrar as sessões do Dono em todos os aparelhos, inclusive este? Ao concluir, este aparelho também sai da sessão do Dono. Na volta, cada aparelho entra com PIN + Face ID de novo.', 'Encerrar sessões')) return;
+          try {
+            await revokeOwnerSessions();
+            // Sai deste aparelho também, na hora (limpa a cópia local
+            // pelo mesmo caminho do botão Sair).
+            if (onSessionsRevoked) onSessionsRevoked();
+            else void alertPopup('Sessões do Dono encerradas em todos os aparelhos, inclusive este. Saia e entre de novo com PIN + Face ID.');
+          }
           catch (err) { void alertPopup(err instanceof Error ? err.message : 'Não foi possível encerrar.'); }
         }}>Encerrar sessões do Dono em todos os aparelhos</button>
       </div>
