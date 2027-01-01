@@ -300,6 +300,9 @@ export function setTrustedCookie(res: ApiResponse, token: string): void {
 export function readTrustedCookie(req: ApiRequest): string | null {
   return readCookie(req, TRUSTED_COOKIE);
 }
+export function clearTrustedCookie(res: ApiResponse): void {
+  appendCookie(res, cookieValue(TRUSTED_COOKIE, '', 0));
+}
 
 /** Usuário + credencial como as RPCs auth_lookup_* devolvem. */
 export interface AuthLookup {

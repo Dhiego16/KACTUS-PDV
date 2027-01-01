@@ -13,7 +13,8 @@ import { rateLimited } from './_lib/rateLimit.js';
 import { resolveBackend } from './_lib/backend.js';
 import { randomBytes } from 'node:crypto';
 import {
-  asAuthLookup, getSupabaseDeps, newRefreshToken, newTrustedToken,
+  asAuthLookup, clearRefreshCookie, clearTrustedCookie, getSupabaseDeps,
+  newRefreshToken, newTrustedToken, readRefreshCookie,
   refreshExpiresAt, setRefreshCookie, setTrustedCookie, sha256Hex, signStaffJwt,
   SUPABASE_MISSING_ERROR, trustedExpiresAt, verifyPasskeyPending, verifyStaffJwt,
   type SupabaseDeps,
@@ -322,6 +323,23 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
       if (action === 'attempts') {
         const rows = await deps.rest('passkey_login_attempts?select=kind,ip,created_at&order=created_at.desc&limit=20');
         return send(res, 200, { attempts: Array.isArray(rows) ? rows : [] });
+      }
+      // Esquecer este aparelho SEM revogar a chave: apaga a lembrança
+      // de 30 dias (e a sessão deste aparelho), então a próxima
+      // entrada volta a ser PIN + Face ID. É o caminho de teste real
+      // do Face ID — revogar a chave, ao contrário, volta ao PIN
+      // sozinho (sem chave cadastrada o PIN abre para recadastrar).
+      if (action === 'forgetDevice') {
+        await deps.rpc('auth_revoke_trusted_devices', { p_user_id: userId });
+        const refresh = readRefreshCookie(req);
+        if (refresh) {
+          await deps.rpc('auth_revoke_refresh_token', {
+            p_token_hash: sha256Hex(refresh),
+          }).catch(() => null);
+        }
+        clearTrustedCookie(res);
+        clearRefreshCookie(res);
+        return send(res, 200, { ok: true });
       }
       if (action === 'revokeSessions') {
         await deps.rpc('auth_revoke_refresh_tokens', { p_user_id: userId });

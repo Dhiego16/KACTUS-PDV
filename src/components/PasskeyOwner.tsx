@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import { fmtDateTime } from '../store';
 import {
-  listPasskeyAttempts, listPasskeys, passkeySupported, registerPasskey, revokeOwnerSessions, revokePasskey,
+  forgetThisDevice, listPasskeyAttempts, listPasskeys, passkeySupported, registerPasskey,
+  revokeOwnerSessions, revokePasskey,
   type PasskeyAttempt, type PasskeyInfo,
 } from '../passkey';
 
@@ -70,6 +71,13 @@ export default function PasskeyOwner() {
             }}>Revogar</button>
           </div>
         ))}
+      <div className="toolbar">
+        <button className="btn secondary" disabled={busy || !creds?.length} onClick={async () => {
+          if (!await confirmPopup('Esquecer este aparelho? A chave continua cadastrada, mas a próxima entrada aqui volta a pedir PIN + Face ID. Para testar o Face ID de verdade, é este botão — não revogue a chave.', 'Esquecer este aparelho')) return;
+          try { await forgetThisDevice(); void alertPopup('Aparelho esquecido. Saia e entre de novo: vai pedir o PIN e a confirmação do Face ID.'); }
+          catch (err) { void alertPopup(err instanceof Error ? err.message : 'Não foi possível esquecer este aparelho.'); }
+        }}>Esquecer este aparelho (pedir Face ID na próxima entrada)</button>
+      </div>
       <div className="toolbar">
         <button className="btn secondary" disabled={busy} onClick={async () => {
           if (!await confirmPopup('Encerrar as sessões do Dono em todos os aparelhos? Quem estiver logado como Dono vai precisar entrar de novo.', 'Encerrar sessões')) return;

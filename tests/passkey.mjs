@@ -9,6 +9,7 @@ const sb = await import(join(tmpdir(), '_lib/supabase.mjs') + '?v=' + Date.now()
 assert.equal(api.rpIdFromHost('kactus-pdv.vercel.app:443'), 'kactus-pdv.vercel.app');
 
 const creds = [];
+const forgotten = [];
 let approval = null;
 const challenges = [];
 const deps = {
@@ -17,6 +18,7 @@ const deps = {
     if (name === 'auth_lookup_user_by_id') return { user: { id: 'u-admin', authUuid: 'uuid-1', name: 'Dono', role: 'admin', active: true }, credential: { tokenVersion: 1, hash: 'h', salt: 's', mustChangePin: false } };
     if (name === 'auth_record_login_success' || name === 'auth_create_trusted_device') return name === 'auth_create_trusted_device' ? true : { tokenVersion: 1 };
     if (name === 'consume_rate_limit' || name === 'auth_begin_login_attempt') return true;
+    if (name === 'auth_revoke_trusted_devices' || name === 'auth_revoke_refresh_token') { forgotten.push(name); return true; }
     if (name === 'auth_create_passkey_approval') { approval = { id: '123e4567-e89b-12d3-a456-426614174099', user: args.p_user_id, hash: args.p_secret_hash, status: 'pending' }; return approval.id; }
     if (name === 'auth_passkey_approval_status') return approval && args.p_id === approval.id && args.p_user_id === approval.user ? approval.status : null;
     if (name === 'auth_consume_passkey_approval') { if (approval?.status === 'approved') { approval.status = 'consumed'; return true; } return false; }
@@ -213,4 +215,17 @@ assert.match(migRp, /kactus-pdv\.vercel\.app/);
 const frontPasskey = readFileSync('src/passkey.ts', 'utf8');
 assert.match(frontPasskey, /approveOrigin/, 'tela usa a origem de aprovação do servidor');
 assert.match(frontPasskey, /kactus-pdv-teste\.cj22233333\.workers\.dev/, 'origem do teste é conhecida na tela');
+// Esquecer este aparelho: apaga lembrança+sessão deste aparelho,
+// limpa os cookies e NÃO revoga a chave (próxima entrada PIN+Face ID).
+creds.find((c) => c.credential_id === 'cred-vercel').revoked_at = null;
+res = fakeRes();
+await handler(req({ action: 'forgetDevice' }, { authorization: `Bearer ${token}`, cookie: 'pdv_trusted=abc; pdv_refresh=def' }), res);
+assert.equal(res.code, 200);
+assert.deepEqual(forgotten.slice(-2), ['auth_revoke_trusted_devices', 'auth_revoke_refresh_token']);
+const forgetCookies = [].concat(res.headers['Set-Cookie'] || []).join('\n');
+assert.match(forgetCookies, /pdv_trusted=;.*Max-Age=0/, 'limpa cookie do aparelho confiável');
+assert.match(forgetCookies, /pdv_refresh=;.*Max-Age=0/, 'limpa cookie da sessão');
+assert.equal(creds.find((c) => c.credential_id === 'cred-vercel').revoked_at, null, 'chave continua cadastrada');
+assert.match(passkeyOwner, /Esquecer este aparelho/, 'botão de esquecer aparelho na tela');
+assert.match(passkeyOwner, /não revogue a chave/, 'tela explica a diferença para revogar');
 console.log('passkey: ok');

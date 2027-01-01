@@ -70,6 +70,11 @@ export async function listPasskeyAttempts(): Promise<PasskeyAttempt[]> {
   const r = await call({ action: 'attempts' }, true);
   return r.ok ? ((r.data.attempts ?? []) as PasskeyAttempt[]) : [];
 }
+/** Esquecer este aparelho mantendo a chave: próxima entrada pede PIN + Face ID. */
+export async function forgetThisDevice(): Promise<void> {
+  const r = await call({ action: 'forgetDevice' }, true);
+  if (!r.ok) throw new Error(String(r.data.error || 'Não foi possível esquecer este aparelho.'));
+}
 export async function revokeOwnerSessions(): Promise<void> {
   const r = await call({ action: 'revokeSessions' }, true);
   if (!r.ok) throw new Error(String(r.data.error || 'Não foi possível encerrar as sessões.'));
