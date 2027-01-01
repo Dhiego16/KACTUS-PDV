@@ -129,6 +129,19 @@ t('fechamento da loja: segura 31/12 17h até sábado 02/01 8h, sem perder', () =
   assert.equal(un.isUnitvSendTime(new Date('2027-01-02T11:00:00Z')), true);
 });
 
+t('fechamento: produção segura todos; teste só libera aviso de OS', () => {
+  const feriado = new Date('2027-01-01T19:00:00Z'); // 01/01 16h Brasília
+  assert.equal(un.closureHoldsAutoNotice('os', false, feriado), true);
+  assert.equal(un.closureHoldsAutoNotice('unitv', false, feriado), true);
+  assert.equal(un.closureHoldsAutoNotice('os', true, feriado), false);
+  // No teste, UniTV/SHOficina seguem segurados: nada para cliente real.
+  assert.equal(un.closureHoldsAutoNotice('unitv', true, feriado), true);
+  assert.equal(un.closureHoldsAutoNotice(undefined, true, feriado), true);
+  const aberto = new Date('2027-01-02T15:00:00Z'); // sábado 12h
+  assert.equal(un.closureHoldsAutoNotice('os', false, aberto), false);
+  assert.equal(un.closureHoldsAutoNotice('unitv', false, aberto), false);
+});
+
 t('feriado: aviso segurado sai na volta do PC, dentro da retenção', () => {
   // Nasce 31/12 (vence hoje), loja fechada 31/12 e 01/01, PC volta
   // sábado 02/01 de manhã: sai segurado, uma vez só.

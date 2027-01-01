@@ -49,7 +49,7 @@ import {
   claimNotification, getIdToken, heartbeatWhatsappSender, registrarBloqueioWhatsapp,
 } from './cloud';
 import {
-  isStoreClosed, planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
+  closureHoldsAutoNotice, planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
 } from './unitvNotices';
 import {
   isShofNotice, planShofNotices, repararAvisosShof, shofNoticeSendable,
@@ -327,8 +327,12 @@ export default function App() {
         // (feriado/recesso) nenhum aviso automático sai: fica
         // segurado na fila e sai na reabertura, sem perder.
         const officialCfg = normalizeWhatsappOfficialConfig(dbRef.current.settings.whatsappOfficial);
-        const pendentes = isStoreClosed() ? [] : dbRef.current.notifications.filter(
+        // Cópia de teste (build com VITE_PDV_TESTE=1): aviso de OS sai
+        // mesmo no fechamento, para provar o automático no notebook.
+        const ambienteTeste = import.meta.env.VITE_PDV_TESTE === '1';
+        const pendentes = dbRef.current.notifications.filter(
           (n) => deveEnviarAutomatico(n) &&
+            !closureHoldsAutoNotice(n.kind, ambienteTeste) &&
             (!(officialCfg.enabled && officialCfg.mode === 'oficial') || (officialCfg.fallbackLocal && Boolean(n.officialError))) &&
             (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)) &&
             (!isShofNotice(n) || shofNoticeSendable(n, dbRef.current)) &&

@@ -199,6 +199,24 @@ export function isStoreClosed(now: Date = new Date()): boolean {
   return STORE_CLOSED_PERIODS.some((p) => local >= p.from && local < p.to);
 }
 
+/**
+ * Fechamento da loja segura este aviso automático? Em produção segura
+ * TODOS (sai na reabertura). Exceção só da cópia de TESTE
+ * (VITE_PDV_TESTE=1 no build dela): aviso de OS sai mesmo no feriado,
+ * para o Dhiego provar o envio automático no notebook com o WhatsApp
+ * pessoal dele. UniTV/SHOficina continuam segurados também no teste —
+ * a base de teste tem assinante real importado e nada pode sair para
+ * cliente de verdade pelo número pessoal.
+ */
+export function closureHoldsAutoNotice(
+  kind: string | undefined,
+  testEnv: boolean,
+  now: Date = new Date(),
+): boolean {
+  if (!isStoreClosed(now)) return false;
+  return !(testEnv && kind === 'os');
+}
+
 /** Agora é horário comercial em Brasília? (seg–sáb, 8h–19h,
  * fora de fechamento da loja) */
 export function isUnitvSendTime(now: Date = new Date()): boolean {
