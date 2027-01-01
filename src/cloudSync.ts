@@ -13,6 +13,19 @@ import { defaultSettings, normalizeDB, seedDB } from './store';
 
 export type PdvBackend = 'supabase';
 
+/** Chave pública do Supabase íntegra: publishable nova
+ * (`sb_publishable_` + sufixo) ou anon legada (JWT de 3 partes).
+ * Prefixo sozinho/truncado (build de 01/01/2027 subiu só
+ * "sb_publishable_" e a nuvem respondeu "Invalid API key") falha
+ * fechado aqui, com erro de configuração, em vez de fingir que é
+ * problema de conexão no aparelho. */
+export function isValidSupabasePublicKey(key: string | undefined): boolean {
+  const k = (key ?? '').trim();
+  if (/^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(k)) return true;
+  const parts = k.split('.');
+  return parts.length === 3 && parts.every((p) => /^[A-Za-z0-9_-]{10,}$/.test(p));
+}
+
 /** Backend único: Supabase (Firestore fechado em 30/12/2026, caminho
  * removido do código). VITE_PDV_BACKEND antigo é ignorado, salvo se
  * apontar para outro banco — aí falha fechado com erro explícito em
@@ -24,7 +37,7 @@ export function pdvBackendFromEnv(
   if (raw && raw !== 'supabase') {
     return { error: `Backend de dados desconhecido (VITE_PDV_BACKEND="${raw}") — sincronização desligada por segurança.` };
   }
-  if (!env.VITE_SUPABASE_URL || !(env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY)) {
+  if (!env.VITE_SUPABASE_URL || !isValidSupabasePublicKey(env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY)) {
     return { error: 'Supabase não configurado neste aparelho (faltam VITE_SUPABASE_URL/VITE_SUPABASE_ANON_KEY).' };
   }
   return { backend: 'supabase' };

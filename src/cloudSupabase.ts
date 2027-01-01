@@ -47,6 +47,7 @@ import {
   diffIsEmpty,
   diffTouchedKeys,
   docsToDb,
+  isValidSupabasePublicKey,
   emptyCloudDocs,
   outboxStorageKey,
   parseOutbox,
@@ -659,8 +660,8 @@ export function getSupabaseConfig(): SupabaseConfig | null {
   // anon/publishable: sozinha não lê nada (anon sem policies); a
   // segurança vem da RLS + JWT da loja. Service role NUNCA no cliente.
   const anonKey = env.VITE_SUPABASE_ANON_KEY ?? env.VITE_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !anonKey) return null;
-  return { url, anonKey };
+  if (!url || !isValidSupabasePublicKey(anonKey)) return null;
+  return { url, anonKey: anonKey as string };
 }
 
 /** Claims do JWT sem verificar assinatura (só para exp/identidade;

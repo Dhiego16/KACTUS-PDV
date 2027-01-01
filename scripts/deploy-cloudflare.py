@@ -10,6 +10,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -44,7 +45,33 @@ def call(method, path, body=None, raw=None, content_type="application/json", bea
             return e.code, {"raw": txt[:1000]}
 
 
+def conferir_chave_publica():
+    """Barra build com chave pública truncada/ausente (01/01/2027 o
+    bundle subiu só com "sb_publishable_" e a sincronização quebrou
+    com "Invalid API key" em todos os aparelhos). Não imprime a chave."""
+    achou_url = False
+    for root, _dirs, names in os.walk(DIST):
+        for name in names:
+            if not name.endswith(".js"):
+                continue
+            texto = open(os.path.join(root, name), encoding="utf-8", errors="ignore").read()
+            if "supabase.co" in texto:
+                achou_url = True
+            for chave in re.findall(r'VITE_SUPABASE_(?:ANON|PUBLISHABLE)_KEY:"([^"]*)"', texto):
+                if re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]{20,}", chave):
+                    return True
+                partes = chave.split(".")
+                if len(partes) == 3 and all(re.fullmatch(r"[A-Za-z0-9_-]{10,}", p) for p in partes):
+                    return True
+                print(f"ERRO: chave pública do Supabase truncada/inválida no bundle ({len(chave)} caracteres). Build refeito com a chave inteira antes de publicar.")
+                return False
+    print("ERRO: chave pública do Supabase não encontrada no bundle" + ("" if achou_url else " (nem a URL)") + ".")
+    return False
+
+
 def main():
+    if not conferir_chave_publica():
+        return 1
     files = {}
     manifest = {}
     for root, _dirs, names in os.walk(DIST):

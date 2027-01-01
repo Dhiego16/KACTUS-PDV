@@ -8,7 +8,11 @@ Endereço de produção: https://kactus-pdv.cj22233333.workers.dev
   (`supabase/functions/pdv-api/index.ts`, empacotada com esbuild
   `--platform=node --format=esm`).
 - Build da tela: `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` do projeto
-  real; nunca `VITE_PDV_TESTE` em produção.
+  real; nunca `VITE_PDV_TESTE` em produção. A chave pública vai INTEIRA
+  (publishable de 46 caracteres, via API de gestão do Supabase, gravada em
+  `.env.production.local`, fora do git): em 01/01/2027 um build subiu só com
+  o prefixo `sb_publishable_` e a sincronização quebrou com "Invalid API
+  key". O `deploy-cloudflare.py` agora barra bundle com chave truncada.
 - Publicar tela/Worker: `python3 scripts/deploy-cloudflare.py`
   (usa a conexão Cloudflare já autorizada; nenhum segredo no repo).
 - Secrets da Edge Function (só nomes): `PDV_JWT_SECRET`,

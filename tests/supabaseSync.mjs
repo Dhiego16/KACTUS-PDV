@@ -217,10 +217,18 @@ await t('backend único Supabase: exige env, outro valor falha fechado', () => {
   assert.deepEqual(
     cs.pdvBackendFromEnv({
       VITE_PDV_BACKEND: 'supabase', VITE_SUPABASE_URL: 'https://x.supabase.co',
-      VITE_SUPABASE_ANON_KEY: 'anon',
+      VITE_SUPABASE_ANON_KEY: 'sb_publishable_chaveDeTeste1234567890',
     }),
     { backend: 'supabase' },
   );
+  // Regressão 01/01/2027: bundle com só o prefixo da chave subiu e a
+  // nuvem respondeu "Invalid API key" — truncada falha fechado.
+  assert.equal(cs.isValidSupabasePublicKey('sb_publishable_'), false, 'prefixo sozinho não é chave');
+  assert.equal(cs.isValidSupabasePublicKey('sb_publishable_chaveDeTeste1234567890'), true);
+  assert.equal(cs.isValidSupabasePublicKey('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.assinaturaDeTeste123'), true, 'anon legada JWT vale');
+  assert.ok('error' in cs.pdvBackendFromEnv({
+    VITE_SUPABASE_URL: 'https://x.supabase.co', VITE_SUPABASE_ANON_KEY: 'sb_publishable_',
+  }), 'chave truncada não sincroniza');
   assert.ok('error' in cs.pdvBackendFromEnv({ VITE_PDV_BACKEND: 'outro' }));
 });
 
