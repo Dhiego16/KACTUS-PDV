@@ -108,6 +108,7 @@ export default function Orders({
     const message = buildNotificationMessage(db.settings, order, name, status);
     return {
       id: uid(),
+      kind: 'os' as const,
       orderId: order.id,
       orderNumber: order.number,
       phone,

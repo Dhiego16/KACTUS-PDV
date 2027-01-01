@@ -131,15 +131,26 @@ t('fechamento da loja: segura 31/12 17h até sábado 02/01 8h, sem perder', () =
 
 t('fechamento: produção segura todos; teste só libera aviso de OS', () => {
   const feriado = new Date('2027-01-01T19:00:00Z'); // 01/01 16h Brasília
-  assert.equal(un.closureHoldsAutoNotice('os', false, feriado), true);
-  assert.equal(un.closureHoldsAutoNotice('unitv', false, feriado), true);
-  assert.equal(un.closureHoldsAutoNotice('os', true, feriado), false);
-  // No teste, UniTV/SHOficina seguem segurados: nada para cliente real.
-  assert.equal(un.closureHoldsAutoNotice('unitv', true, feriado), true);
-  assert.equal(un.closureHoldsAutoNotice(undefined, true, feriado), true);
+  const os = { id: 'abc123', kind: 'os' };
+  // Aviso de OS real nasce SEM kind (ausente = OS) e a leitura da
+  // nuvem também não preenche — era o furo de 01/01/2027 16h16.
+  const osSemKind = { id: 'def456' };
+  const unitv = { id: 'unitv-x-2027-01-01-hoje', kind: 'unitv' };
+  const shof = { id: 'shof-os-10501-pronto' };
+  const lembrete = { id: 'ghi789', kind: 'os', reminderType: 'os-parada' };
+  assert.equal(un.closureHoldsAutoNotice(os, false, feriado), true);
+  assert.equal(un.closureHoldsAutoNotice(osSemKind, false, feriado), true);
+  assert.equal(un.closureHoldsAutoNotice(unitv, false, feriado), true);
+  assert.equal(un.closureHoldsAutoNotice(os, true, feriado), false);
+  assert.equal(un.closureHoldsAutoNotice(osSemKind, true, feriado), false);
+  // No teste, UniTV/SHOficina/lembrete seguem segurados: nada para
+  // cliente real pelo WhatsApp pessoal.
+  assert.equal(un.closureHoldsAutoNotice(unitv, true, feriado), true);
+  assert.equal(un.closureHoldsAutoNotice(shof, true, feriado), true);
+  assert.equal(un.closureHoldsAutoNotice(lembrete, true, feriado), true);
   const aberto = new Date('2027-01-02T15:00:00Z'); // sábado 12h
-  assert.equal(un.closureHoldsAutoNotice('os', false, aberto), false);
-  assert.equal(un.closureHoldsAutoNotice('unitv', false, aberto), false);
+  assert.equal(un.closureHoldsAutoNotice(osSemKind, false, aberto), false);
+  assert.equal(un.closureHoldsAutoNotice(unitv, false, aberto), false);
 });
 
 t('feriado: aviso segurado sai na volta do PC, dentro da retenção', () => {

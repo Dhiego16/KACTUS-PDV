@@ -209,12 +209,20 @@ export function isStoreClosed(now: Date = new Date()): boolean {
  * cliente de verdade pelo número pessoal.
  */
 export function closureHoldsAutoNotice(
-  kind: string | undefined,
+  n: { id: string; kind?: string; reminderType?: string },
   testEnv: boolean,
   now: Date = new Date(),
 ): boolean {
   if (!isStoreClosed(now)) return false;
-  return !(testEnv && kind === 'os');
+  // Aviso de OS nasce SEM kind (ausente = OS, ver types.ts; a leitura
+  // da nuvem só preenche kind para UniTV). Olhar só kind === 'os'
+  // segurava o aviso de OS também no teste (relato 01/01/2027 16h16:
+  // reabriu o programinha, mudou a OS e nada saiu). SHOficina também
+  // não tem kind — identifica pelo prefixo do id — e lembrete manual
+  // (OS parada/conta a receber) segue segurado: só o aviso de status
+  // da OS lançado no PDV sai no teste.
+  const avisoOsDoPdv = n.kind !== 'unitv' && !n.id.startsWith('shof-os-') && !n.reminderType;
+  return !(testEnv && avisoOsDoPdv);
 }
 
 /** Agora é horário comercial em Brasília? (seg–sáb, 8h–19h,

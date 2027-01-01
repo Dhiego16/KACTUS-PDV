@@ -332,7 +332,7 @@ export default function App() {
         const ambienteTeste = import.meta.env.VITE_PDV_TESTE === '1';
         const pendentes = dbRef.current.notifications.filter(
           (n) => deveEnviarAutomatico(n) &&
-            !closureHoldsAutoNotice(n.kind, ambienteTeste) &&
+            !closureHoldsAutoNotice(n, ambienteTeste) &&
             (!(officialCfg.enabled && officialCfg.mode === 'oficial') || (officialCfg.fallbackLocal && Boolean(n.officialError))) &&
             (n.kind !== 'unitv' || unitvNoticeSendable(n, dbRef.current)) &&
             (!isShofNotice(n) || shofNoticeSendable(n, dbRef.current)) &&
