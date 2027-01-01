@@ -149,12 +149,21 @@ export function createSupabaseLoginHandler(
       // válida dele também conta. Aparelho novo pede PIN + Face ID
       // (a tela chama /api/passkey na sequência, inclusive QR).
       if (user.role === 'admin') {
+        // Uma vez cadastrado Face ID, revogar NÃO desliga a trava:
+        // qualquer linha (ativa ou revogada) mantém o Dono protegido.
+        // Sem chave ativa, aparelho desconhecido não entra só com PIN;
+        // recadastro só de aparelho conhecido/sessão válida do Dono.
         const creds = (typeof deps.rest === 'function'
           ? await deps.rest(
-            `passkey_credentials?select=credential_id&user_id=eq.${encodeURIComponent(user.id)}&revoked_at=is.null&limit=1`,
-          ).catch(() => [])
-          : []) as unknown[];
-        if (Array.isArray(creds) && creds.length > 0) {
+            `passkey_credentials?select=credential_id,revoked_at&user_id=eq.${encodeURIComponent(user.id)}`,
+          ).catch(() => null)
+          : null) as Array<{ revoked_at?: string | null }> | null;
+        if (!Array.isArray(creds)) {
+          send(res, 503, { error: 'Não foi possível confirmar a proteção do Dono agora. Tente de novo.' });
+          return;
+        }
+        if (creds.length > 0) {
+          const hasActive = creds.some((c) => !c.revoked_at);
           let knownDevice = false;
           const trusted = readTrustedCookie(req);
           if (trusted) {
@@ -178,8 +187,15 @@ export function createSupabaseLoginHandler(
           }
           if (typeof deps.rest === 'function') await deps.rest('passkey_login_attempts', {
             method: 'POST',
-            body: { user_id: user.id, kind: knownDevice ? 'pin_aparelho_conhecido' : 'pin_ok_aguardando_faceid', ip: clientIp(req) },
+            body: { user_id: user.id, kind: knownDevice ? 'pin_aparelho_conhecido' : hasActive ? 'pin_ok_aguardando_faceid' : 'pin_ok_sem_chave_ativa', ip: clientIp(req) },
           }).catch(() => null);
+          if (!knownDevice && !hasActive) {
+            send(res, 403, {
+              requiresPasskeyEnrollment: true,
+              error: 'PIN certo, mas a chave Face ID foi revogada. Por segurança, aparelho novo não entra só com PIN: recadastre o Face ID num aparelho já conhecido do Dono (Dados da loja) e tente de novo.',
+            });
+            return;
+          }
           if (!knownDevice) {
             send(res, 200, {
               requiresPasskey: true,

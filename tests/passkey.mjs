@@ -86,6 +86,7 @@ const pinHash = cryptoLib.hashPin('7391');
 let knownOwner = null;
 let trustedOwner = null;
 const attempts = [];
+let loginCreds = [{ credential_id: 'cred-1', revoked_at: null }];
 const pinCertoRpcs = [];
 const loginDeps = {
   jwtSecret: 'segredo-de-teste',
@@ -99,7 +100,7 @@ const loginDeps = {
     return null;
   },
   async rest(path, init = {}) {
-    if (path.startsWith('passkey_credentials?select')) return [{ credential_id: 'cred-1' }];
+    if (path.startsWith('passkey_credentials?select')) return loginCreds;
     if (path === 'passkey_login_attempts') { attempts.push(init.body.kind); return null; }
     return null;
   },
@@ -124,10 +125,22 @@ trustedOwner = null;
 res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }, { cookie: 'pdv_trusted=velho' }), res);
 assert.equal(res.body.requiresPasskey, true, 'confiável inválido pede Face ID');
 assert.deepEqual(attempts, ['pin_ok_aguardando_faceid', 'pin_aparelho_conhecido', 'pin_aparelho_conhecido', 'pin_ok_aguardando_faceid']);
+// Revogar a última chave NÃO libera PIN em aparelho novo; aparelho
+// conhecido entra para recadastrar.
+loginCreds = [{ credential_id: 'cred-1', revoked_at: new Date().toISOString() }];
+trustedOwner = null; knownOwner = null;
+res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }), res);
+assert.equal(res.code, 403, 'revogada: PIN sozinho em aparelho novo bloqueado');
+assert.equal(res.body.requiresPasskeyEnrollment, true);
+assert.equal(res.body.token, undefined);
+knownOwner = 'u-admin';
+res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }, { cookie: 'pdv_refresh=abc' }), res);
+assert.ok(res.body.token, 'aparelho conhecido entra para recadastrar');
+loginCreds = [{ credential_id: 'cred-1', revoked_at: null }]; knownOwner = null;
 // PIN certo (mesmo aguardando Face ID) não conta como falha:
 // zera a trava e devolve o crédito do rate limit a cada acerto.
-assert.equal(pinCertoRpcs.filter((n) => n === 'auth_reset_login_attempts').length, 4, 'PIN certo zera contador de falhas');
-assert.equal(pinCertoRpcs.filter((n) => n === 'refund_rate_limit').length, 4, 'PIN certo devolve crédito do rate limit');
+assert.equal(pinCertoRpcs.filter((n) => n === 'auth_reset_login_attempts').length, 6, 'PIN certo zera contador de falhas');
+assert.equal(pinCertoRpcs.filter((n) => n === 'refund_rate_limit').length, 6, 'PIN certo devolve crédito do rate limit');
 assert.match(app, /res\.status === 429/, 'tela mostra o limite de tentativas, não senha incorreta');
 const mig4 = readFileSync('supabase/migrations/20261231000024_login_pin_certo_nao_trava.sql', 'utf8');
 assert.match(mig4, /auth_reset_login_attempts/); assert.match(mig4, /refund_rate_limit/);
@@ -138,6 +151,8 @@ assert.match(mig2, /passkey_login_attempts/); assert.match(mig2, /auth_refresh_t
 const mig3 = readFileSync('supabase/migrations/20261231000023_faceid_aparelho_confiavel.sql', 'utf8');
 assert.match(mig3, /trusted_devices/); assert.match(mig3, /auth_rotate_trusted_device/);
 assert.match(mig3, /auth_revoke_trusted_devices/); assert.match(mig3, /service_role/);
+knownOwner = null; trustedOwner = null;
+res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }), res);
 assert.ok(res.body.pendingToken, 'PIN certo emite token pendente curto');
 assert.equal(sb.verifyStaffJwt(deps, res.body.pendingToken), null, 'token pendente nao e sessao');
 assert.equal(sb.verifyPasskeyPending(deps, res.body.pendingToken)?.appUserId, 'u-admin');

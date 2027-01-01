@@ -830,6 +830,7 @@ export default function App() {
         error?: string;
         mustChangePin?: boolean;
         requiresPasskey?: boolean;
+        requiresPasskeyEnrollment?: boolean;
       };
       // Dono com Face ID cadastrado, aparelho novo: PIN certo não
       // abre sozinho — confirma na chave cadastrada (Face ID aqui ou
@@ -861,6 +862,10 @@ export default function App() {
         } catch (err) {
           setLoginError(err instanceof Error ? err.message : 'PIN certo, mas falta confirmar com Face ID para abrir o Dono neste aparelho.');
         }
+        return;
+      }
+      if (data.requiresPasskeyEnrollment) {
+        setLoginError(data.error || 'Recadastre o Face ID num aparelho conhecido do Dono.');
         return;
       }
       if (!res.ok || !data.token || !data.user) {

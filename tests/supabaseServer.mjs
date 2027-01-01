@@ -58,6 +58,7 @@ function makeDeps({ failRpc = false } = {}) {
       : null;
   const deps = {
     jwtSecret: 'segredo-de-teste',
+    async rest() { return []; }, // sem Face ID cadastrado neste fake
     async rpc(name, args) {
       if (failRpc) throw new supabaseMod.SupabaseUnavailableError('fake down');
       switch (name) {

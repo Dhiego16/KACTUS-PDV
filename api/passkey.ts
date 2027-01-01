@@ -318,6 +318,10 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
           method: 'PATCH', body: { revoked_at: new Date().toISOString() },
         });
         await deps.rpc('auth_revoke_trusted_devices', { p_user_id: userId }).catch(() => null);
+        // Revogar não libera PIN em aparelho novo. Este aparelho,
+        // onde o Dono já está logado, continua conhecido para ele
+        // recadastrar a chave; os demais perdem a lembrança.
+        await trustThisDevice(deps, res, userId);
         return send(res, 200, { ok: true });
       }
       if (action === 'attempts') {
@@ -326,9 +330,7 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
       }
       // Esquecer este aparelho SEM revogar a chave: apaga a lembrança
       // de 30 dias (e a sessão deste aparelho), então a próxima
-      // entrada volta a ser PIN + Face ID. É o caminho de teste real
-      // do Face ID — revogar a chave, ao contrário, volta ao PIN
-      // sozinho (sem chave cadastrada o PIN abre para recadastrar).
+      // entrada volta a ser PIN + Face ID. É o caminho de teste real.
       if (action === 'forgetDevice') {
         await deps.rpc('auth_revoke_trusted_devices', { p_user_id: userId });
         const refresh = readRefreshCookie(req);

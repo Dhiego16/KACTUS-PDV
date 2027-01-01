@@ -45,8 +45,8 @@ export default function PasskeyOwner() {
         Aparelho novo ou depois de 30 dias sem entrar: PIN + Face ID de novo.
         Sem código autenticador: é só Face ID/chave de acesso + PIN.
         Cadastre no seu iPhone primeiro; no PC, cadastre de novo se quiser usar o
-        Windows Hello dele. Perdeu todos os aparelhos cadastrados? Fala comigo no chat
-        que revogo as chaves depois de confirmar que é você — o PIN volta a abrir.
+        Windows Hello dele. Revogar a chave não libera o PIN em aparelho novo: sem chave ativa,
+        aparelho desconhecido fica bloqueado até recadastrar o Face ID num aparelho já conhecido.
       </p>
       {!supported && <p className="notice">Este navegador não suporta chave de acesso. Abra o PDV no Safari do iPhone ou no Chrome/Edge do PC.</p>}
       <div className="toolbar">
@@ -65,8 +65,8 @@ export default function PasskeyOwner() {
               {c.backedUp ? ' · sincronizada na conta do aparelho' : ''}
             </span>
             <button className="btn ghost" disabled={busy} onClick={async () => {
-              if (!await confirmPopup(`Revogar a chave “${c.name}”? Esse aparelho volta a entrar só com PIN.`, 'Revogar chave')) return;
-              try { await revokePasskey(c.id); await refresh(); void alertPopup('Chave revogada.'); }
+              if (!await confirmPopup(`Revogar a chave “${c.name}”? Aparelho novo não entra só com PIN; se for a última chave, recadastre neste aparelho conhecido.`, 'Revogar chave')) return;
+              try { await revokePasskey(c.id); await refresh(); void alertPopup('Chave revogada. Aparelho novo continua bloqueado só com PIN; recadastre o Face ID aqui se era a última chave.'); }
               catch (err) { void alertPopup(err instanceof Error ? err.message : 'Não foi possível revogar.'); }
             }}>Revogar</button>
           </div>

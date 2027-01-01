@@ -21,6 +21,7 @@ function res() {
 }
 const downDeps = {
   jwtSecret: 'teste',
+  async rest() { return []; },
   rpc: async () => { throw new Error('banco fora'); },
 };
 let r = res();
@@ -37,7 +38,8 @@ await loginMod.createSupabaseLoginHandler(null, {})(
 assert.equal(r.statusCode, 503);
 
 // Credencial errada de verdade continua genérica.
-const emptyDeps = { jwtSecret: 'teste', rpc: async (name) => name === 'consume_rate_limit' ? true : null };
+const emptyDeps = { jwtSecret: 'teste',
+  async rest() { return []; }, rpc: async (name) => name === 'consume_rate_limit' ? true : null };
 r = res();
 await loginMod.createSupabaseLoginHandler(emptyDeps, {})(
   { method: 'POST', headers: {}, body: { username: 'ninguem', pin: '9999' } }, r);

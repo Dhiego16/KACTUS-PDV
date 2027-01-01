@@ -69,6 +69,7 @@ function makeDeps() {
   ];
   const deps = {
     jwtSecret: 'segredo-de-teste',
+    async rest() { return []; },
     async rpc(name, args) {
       switch (name) {
         case 'auth_lookup_user': {
