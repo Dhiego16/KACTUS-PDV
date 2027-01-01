@@ -19,31 +19,36 @@ import {
   type SupabaseDeps,
 } from './_lib/supabase.js';
 import { dbErrorMessage } from './_lib/dbError.js';
+import {
+  credRpId, DEFAULT_RP_ID, isAllowedRpId, originForRpId, originFromReq,
+} from './_lib/passkeyRp.js';
+
+export { originFromReq, rpIdFromHost } from './_lib/passkeyRp.js';
 
 export const RP_NAME = "Kactu's PDV";
-export function rpIdFromHost(host: string): string {
-  return host.split(':')[0].toLowerCase();
-}
-const RP_ALLOWLIST = new Set(['kactus-pdv.vercel.app', 'localhost', '127.0.0.1']);
-export function originFromReq(req: ApiRequest): { rpID: string; origin: string } {
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'kactus-pdv.vercel.app').split(',')[0].trim();
-  const rpID = rpIdFromHost(host);
-  if (!RP_ALLOWLIST.has(rpID)) return { rpID: 'kactus-pdv.vercel.app', origin: 'https://kactus-pdv.vercel.app' };
-  const proto = rpID === 'localhost' || rpID === '127.0.0.1' ? 'http' : 'https';
-  return { rpID, origin: `${proto}://${host}` };
-}
+// Domínios aceitos e escopo das chaves por domínio: ver
+// _lib/passkeyRp.ts. Chave de um domínio não entra em outro.
 
 interface CredRow {
   credential_id: string; user_id: string; public_key: string; counter: number;
   transports: string[]; device_type: string; backed_up: boolean; name: string;
+  rp_id?: string | null;
   created_at: string; last_used_at: string | null; revoked_at: string | null;
 }
 const enc = q;
 
-async function activeCreds(deps: SupabaseDeps, userId?: string): Promise<CredRow[]> {
+async function allActiveCreds(deps: SupabaseDeps, userId?: string): Promise<CredRow[]> {
   const q = userId ? `&user_id=eq.${enc(userId)}` : '';
   const rows = await deps.rest(`passkey_credentials?select=*&revoked_at=is.null${q}`);
   return Array.isArray(rows) ? (rows as CredRow[]) : [];
+}
+/** Só as chaves DESTE domínio: passkey de outro endereço não entra,
+ * não é oferecida e não bloqueia o cadastro neste. Filtro aqui (não
+ * na consulta) para linha antiga sem rp_id valer como domínio atual
+ * e o código rodar antes/depois da migration do rp_id. */
+async function activeCreds(deps: SupabaseDeps, rpID: string, userId?: string): Promise<CredRow[]> {
+  const rows = await allActiveCreds(deps, userId);
+  return rows.filter((c) => credRpId(c) === rpID);
 }
 async function saveChallenge(deps: SupabaseDeps, purpose: string, challenge: string, userId: string | null): Promise<string | null> {
   const rows = (await deps.rest('passkey_challenges', {
@@ -121,7 +126,7 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         if (rateLimited(`passkey:${clientIp(req)}`, 20, 15 * 60_000) || !(await persistentRate(deps, req, 'options'))) {
           return send(res, 429, { error: 'Muitas tentativas. Aguarde um pouco ou entre com o PIN.' });
         }
-        const creds = await activeCreds(deps);
+        const creds = await activeCreds(deps, rpID);
         if (!creds.length) return send(res, 404, { error: 'Nenhuma chave de acesso cadastrada ainda. Entre com o PIN e cadastre em Dados da loja.' });
         const options = await generateAuthenticationOptions({
           rpID, userVerification: 'required',
@@ -136,7 +141,7 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         }
         const response = body.response as { id?: string } | undefined;
         if (!response?.id) return send(res, 400, { error: 'Resposta da chave de acesso inválida.' });
-        const creds = await activeCreds(deps);
+        const creds = await activeCreds(deps, rpID);
         const cred = creds.find((c) => c.credential_id === response.id);
         if (!cred) {
           return send(res, 401, { error: 'Não foi possível confirmar a chave de acesso. Entre com o PIN.' });
@@ -210,7 +215,18 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
             p_user_id: pending.appUserId, p_secret_hash: sha256Hex(secret), p_expires_at: expiresAt,
           }).catch(() => null);
           if (typeof id !== 'string' || !id) return send(res, 503, { error: 'Não foi possível gerar o QR agora. Tente de novo.' });
-          return send(res, 200, { approvalId: id, secret, expiresAt });
+          // Troca de domínio: se neste endereço ainda não há chave,
+          // mas há em outro domínio conhecido, o QR abre LÁ (onde o
+          // Face ID confere) e a sessão nasce aqui; depois o Dono
+          // cadastra a chave deste domínio em Dados da loja. Sem
+          // isso, PIN+Face ID travaria a entrada no endereço novo.
+          let approveOrigin: string | null = null;
+          const mine = await allActiveCreds(deps, pending.appUserId).catch(() => [] as CredRow[]);
+          if (mine.length && !mine.some((c) => credRpId(c) === rpID)) {
+            const other = mine.map((c) => credRpId(c)).find((rp) => isAllowedRpId(rp));
+            if (other) approveOrigin = originForRpId(other);
+          }
+          return send(res, 200, { approvalId: id, secret, expiresAt, approveOrigin });
         }
         const approvalId = typeof body.approvalId === 'string' ? body.approvalId : '';
         if (!/^[0-9a-f-]{36}$/i.test(approvalId)) return send(res, 400, { error: 'QR inválido.' });
@@ -234,14 +250,14 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
       const userId = admin.user.id;
 
       if (action === 'list') {
-        const creds = await activeCreds(deps, userId);
+        const creds = await activeCreds(deps, rpID, userId);
         return send(res, 200, { credentials: creds.map((c) => ({
-          id: c.credential_id, name: c.name, deviceType: c.device_type, backedUp: c.backed_up,
+          id: c.credential_id, name: c.name, rpId: credRpId(c), deviceType: c.device_type, backedUp: c.backed_up,
           createdAt: c.created_at, lastUsedAt: c.last_used_at,
         })) });
       }
       if (action === 'registerOptions') {
-        const creds = await activeCreds(deps, userId);
+        const creds = await activeCreds(deps, rpID, userId);
         const options = await generateRegistrationOptions({
           rpName: RP_NAME, rpID, userName: admin.user.name, userDisplayName: admin.user.name,
           userID: Buffer.from(userId),
@@ -275,13 +291,17 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
             counter: info.credential.counter, transports: info.credential.transports ?? [],
             device_type: info.credentialDeviceType, backed_up: info.credentialBackedUp,
             name: name.slice(0, 60), revoked_at: null,
+            // Domínio atual omite: coluna tem esse padrão e o código
+            // roda igual antes da migration em produção. Domínio
+            // novo grava o rp_id (migration aplicada naquele banco).
+            ...(rpID !== DEFAULT_RP_ID ? { rp_id: rpID } : {}),
           },
         });
         await trustThisDevice(deps, res, userId);
         return send(res, 200, { ok: true });
       }
       if (action === 'stepupOptions') {
-        const creds = await activeCreds(deps, userId);
+        const creds = await activeCreds(deps, rpID, userId);
         if (!creds.length) return send(res, 404, { error: 'Nenhuma chave de acesso cadastrada.' });
         const options = await generateAuthenticationOptions({
           rpID, userVerification: 'required',

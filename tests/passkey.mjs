@@ -161,4 +161,56 @@ const mig5 = readFileSync('supabase/migrations/20261231000025_passkey_aprovacao_
 assert.match(mig5, /passkey_approvals/); assert.match(mig5, /auth_consume_passkey_approval/); assert.match(mig5, /service_role/);
 assert.match(app, /approvalQr/, 'tela mostra QR de aprovacao');
 assert.match(app, /aprovar/, 'iPhone abre tela de confirmacao');
+
+// ---- Domínio novo (cópia Cloudflare): chave é por domínio ----
+// Host do teste entra na lista; host desconhecido cai no atual
+// (verificação falha fechada, nunca abre).
+const TEST_HOST = 'kactus-pdv-teste.cj22233333.workers.dev';
+assert.deepEqual(
+  api.originFromReq({ headers: { 'x-forwarded-host': TEST_HOST } }),
+  { rpID: TEST_HOST, origin: `https://${TEST_HOST}` },
+);
+// Gateway da Edge Function sobrescreve x-forwarded-host: o cabeçalho
+// próprio do Worker manda.
+assert.equal(
+  api.originFromReq({ headers: { 'x-pdv-origin-host': TEST_HOST, 'x-forwarded-host': 'akoyflkpeyxwryyskouz.supabase.co' } }).rpID,
+  TEST_HOST,
+);
+assert.deepEqual(
+  api.originFromReq({ headers: { host: 'exemplo-invasor.com' } }),
+  { rpID: 'kactus-pdv.vercel.app', origin: 'https://kactus-pdv.vercel.app' },
+);
+// Domínio definitivo futuro entra por variável do servidor.
+assert.equal(
+  api.originFromReq({ headers: { host: 'pdv.exemplo.com.br' } }, { PASSKEY_EXTRA_RP_IDS: 'pdv.exemplo.com.br' }).rpID,
+  'pdv.exemplo.com.br',
+);
+const reqHost = (host, body, headers = {}) => ({ method: 'POST', headers: { host, ...headers }, body });
+// Chave antiga sem rp_id = domínio atual; chave do teste só no teste.
+creds.push({ credential_id: 'cred-vercel', user_id: 'u-admin', public_key: 'x', counter: 0, transports: [], name: 'iPhone', created_at: new Date().toISOString(), last_used_at: null, revoked_at: null });
+creds.push({ credential_id: 'cred-teste', user_id: 'u-admin', public_key: 'x', counter: 0, transports: [], name: 'iPhone teste', rp_id: TEST_HOST, created_at: new Date().toISOString(), last_used_at: null, revoked_at: null });
+res = fakeRes(); await handler(reqHost('kactus-pdv.vercel.app', { action: 'loginOptions' }), res);
+assert.equal(res.code, 200);
+assert.deepEqual(res.body.options.allowCredentials.map((c) => c.id), ['cred-vercel'], 'domínio atual não oferece chave do teste');
+res = fakeRes(); await handler(reqHost(TEST_HOST, { action: 'loginOptions' }), res);
+assert.equal(res.code, 200);
+assert.equal(res.body.options.rpId, TEST_HOST);
+assert.deepEqual(res.body.options.allowCredentials.map((c) => c.id), ['cred-teste'], 'teste não oferece chave do domínio atual');
+// Cadastro no domínio novo: rp.id novo e exclude só das chaves dele.
+res = fakeRes(); await handler(reqHost(TEST_HOST, { action: 'registerOptions' }, { authorization: `Bearer ${token}` }), res);
+assert.equal(res.code, 200);
+assert.equal(res.body.options.rp.id, TEST_HOST);
+assert.deepEqual(res.body.options.excludeCredentials.map((c) => c.id), ['cred-teste']);
+// Sem chave neste domínio, mas com chave no atual: QR de aprovação
+// aponta para o domínio que tem a chave (sessão nasce aqui).
+creds.find((c) => c.credential_id === 'cred-teste').revoked_at = new Date().toISOString();
+res = fakeRes(); await handler(reqHost(TEST_HOST, { action: 'approvalCreate', pendingToken: sb.signPasskeyPending(deps, 'u-admin', 1) }), res);
+assert.equal(res.code, 200);
+assert.equal(res.body.approveOrigin, 'https://kactus-pdv.vercel.app', 'QR aprova onde a chave existe');
+const migRp = readFileSync('supabase/migrations/20270101000001_passkey_rp_id.sql', 'utf8');
+assert.match(migRp, /add column if not exists rp_id/);
+assert.match(migRp, /kactus-pdv\.vercel\.app/);
+const frontPasskey = readFileSync('src/passkey.ts', 'utf8');
+assert.match(frontPasskey, /approveOrigin/, 'tela usa a origem de aprovação do servidor');
+assert.match(frontPasskey, /kactus-pdv-teste\.cj22233333\.workers\.dev/, 'origem do teste é conhecida na tela');
 console.log('passkey: ok');

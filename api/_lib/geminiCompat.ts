@@ -1,7 +1,8 @@
 // Pesquisa de compatibilidade com Gemini (plano gratuito), pedido do
 // Dhiego em 27/12/2026. A chave vive SÓ na variável de ambiente
-// GEMINI_API_KEY do Vercel (servidor); nunca vai para o navegador nem
-// para o repo. Sem chave, cota esgotada ou erro, o endpoint responde
+// GEMINI_API_KEY do servidor (Vercel hoje; na cópia Cloudflare,
+// secret GEMINI_API_KEY da Edge Function do Supabase); nunca vai
+// para o navegador nem para o repo. Sem chave, cota esgotada ou erro, o endpoint responde
 // available:false e a tela cai para a pesquisa pública atual.
 //
 // Entrada: só o nome do modelo do celular e o tipo. Nenhum dado de

@@ -103,7 +103,17 @@ export async function createApprovalQr(pendingToken: string): Promise<ApprovalQr
   if (!r.ok || !r.data.approvalId || !r.data.secret) {
     throw new Error(String(r.data.error || 'Não foi possível gerar o QR. Digite o PIN de novo.'));
   }
-  const qrUrl = `${window.location.origin}/?aprovar=${r.data.approvalId}.${r.data.secret}`;
+  // Troca de domínio: o servidor pode mandar o QR para o endereço
+  // onde a chave do Dono já existe (passkey não atravessa domínio).
+  // Só origens conhecidas do PDV são aceitas aqui.
+  const knownOrigins = new Set([
+    'https://kactus-pdv.vercel.app',
+    'https://kactus-pdv-teste.cj22233333.workers.dev',
+  ]);
+  const approveOrigin = typeof r.data.approveOrigin === 'string' && knownOrigins.has(r.data.approveOrigin)
+    ? r.data.approveOrigin
+    : window.location.origin;
+  const qrUrl = `${approveOrigin}/?aprovar=${r.data.approvalId}.${r.data.secret}`;
   return { approvalId: r.data.approvalId, qrUrl, expiresAt: r.data.expiresAt };
 }
 

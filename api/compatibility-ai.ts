@@ -5,7 +5,8 @@
 // logado do PDV (qualquer papel), com conferência do papel/
 // token_version ATUAIS no banco, igual ao change-pin. Backend único:
 // Supabase (Firestore fechado em 30/12/2026). A chave do Gemini vive
-// só na variável GEMINI_API_KEY do Vercel e nunca sai do servidor.
+// só na variável GEMINI_API_KEY do servidor (Vercel hoje; na
+// cópia Cloudflare, secret da Edge Function) e nunca sai dele.
 //
 // Entrada: { model, kind? } — só o nome do modelo e o tipo
 // ("capa" | "pelicula" | "ambos"). Nenhum dado de cliente.
