@@ -3,6 +3,7 @@ import { getIdToken } from '../cloud';
 import { fmtDate } from '../store';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import { confirmOwnerPasskey } from '../passkey';
+import { SkeletonLinhas } from './Skeleton';
 
 /**
  * Instalação segura do certificado A1 (31/12/2026), só do Dono.
@@ -168,7 +169,7 @@ export default function NfseCertificate() {
     <div style={{ border: '1px solid var(--border, #334155)', borderRadius: 12, padding: 12, marginBottom: 12 }}>
       <h3 style={{ marginTop: 0 }}>Certificado digital A1 da loja</h3>
       {loading ? (
-        <p className="muted small">Conferindo o certificado instalado…</p>
+        <SkeletonLinhas linhas={3} />
       ) : cert ? (
         <p className="muted small">
           <strong>Instalado:</strong> {cert.subject} · {cert.holderKind === 'cpf' ? 'CPF' : 'CNPJ'} {cert.cnpjMasked}

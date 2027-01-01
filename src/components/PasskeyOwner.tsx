@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import { fmtDateTime } from '../store';
+import { SkeletonLinhas } from './Skeleton';
 import {
   forgetThisDevice, listPasskeyAttempts, listPasskeys, passkeySupported, registerPasskey,
   revokeOwnerSessions, revokePasskey,
@@ -55,7 +56,7 @@ export default function PasskeyOwner({ onSessionsRevoked }: { onSessionsRevoked?
           {busy ? 'Aguardando confirmação…' : 'Cadastrar Face ID neste aparelho'}
         </button>
       </div>
-      {creds === null ? <p className="muted small">Carregando chaves…</p>
+      {creds === null ? <SkeletonLinhas linhas={2} />
         : creds.length === 0 ? <p className="muted small">Nenhuma chave cadastrada ainda.</p>
         : creds.map((c) => (
           <div key={c.id} className="toolbar" style={{ justifyContent: 'space-between' }}>

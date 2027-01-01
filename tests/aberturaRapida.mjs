@@ -78,12 +78,12 @@ await t('fetchAllPages com base vazia/pequena não inventa linha', async () => {
   assert.deepEqual(few, [1, 2, 3]);
 });
 
-await t('Painel entra direto (sem chunk) e Suspense mostra Carregando', () => {
+await t('Painel entra direto (sem chunk) e Suspense mostra skeleton', () => {
   const app = readFileSync('src/App.tsx', 'utf8');
   assert.match(app, /import Dashboard from '\.\/components\/Dashboard'/);
   assert.doesNotMatch(app, /const Dashboard = lazy/);
   assert.doesNotMatch(app, /Suspense fallback=\{null\}/);
-  assert.match(app, /Carregando…/);
+  assert.match(app, /<SkeletonAba tab=\{tab\} \/>/);
 });
 
 await t('Dashboard varre OS importadas uma vez só por render', () => {

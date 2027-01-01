@@ -3,6 +3,7 @@ import type { Compatibility as CompatEntry, DB, User } from '../types';
 import { brl, canSeeProduct, uid } from '../store';
 import { confirmPopup } from '../popupQueue';
 import { getIdToken } from '../cloud';
+import { SkeletonPainel } from './Skeleton';
 import {
   BASE_COMPATIBILITIES,
   COMPAT_KIND_LABEL,
@@ -300,6 +301,8 @@ export default function Compatibility({
           </p>
         )}
       </div>
+
+      {researching && <SkeletonPainel linhas={4} />}
 
       {effectiveSelected && !known && (
         <div className="notice" style={{ marginBottom: 12 }}>

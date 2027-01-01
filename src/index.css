@@ -938,3 +938,29 @@ kbd {
      ficar escondida atrás da logo/nome. */
   .nfse-card { scroll-margin-top: 96px; }
 }
+
+/* ---------- Skeleton de carregamento ---------- */
+/* Esqueleto no formato do conteúdo, com brilho passando. Entrada com
+   atraso curto: se o conteúdo chega rápido (cache), nem aparece. */
+.skeleton-wrap { animation: sk-in .25s ease .15s both; }
+@keyframes sk-in { from { opacity: 0; } to { opacity: 1; } }
+.sk {
+  border-radius: 6px;
+  background: linear-gradient(100deg, var(--blue-light) 40%, #23466b 50%, var(--blue-light) 60%);
+  background-size: 200% 100%;
+  animation: sk-shine 1.4s ease-in-out infinite;
+}
+@keyframes sk-shine {
+  from { background-position: 120% 0; }
+  to { background-position: -80% 0; }
+}
+.sk-line { max-width: 100%; }
+.sk-row {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 16px; padding: 13px 0; border-bottom: 1px solid var(--line);
+}
+.sk-row:last-child { border-bottom: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .sk { animation: none; }
+  .skeleton-wrap { animation: none; }
+}

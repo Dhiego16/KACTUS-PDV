@@ -3,6 +3,7 @@ import type { DB, User } from '../types';
 import { brl, formatCpfCnpj, orderTotal } from '../store';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import NfsePanel from './NfsePanel';
+import { SkeletonLista } from './Skeleton';
 import {
   nfseCompetence,
   nfseDiscardDraft,
@@ -474,7 +475,7 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
           </div>
         )}
         {error && <p className="error">{error}</p>}
-        {!state && !error && <p className="muted">Carregando notas…</p>}
+        {!state && !error && <SkeletonLista linhas={4} />}
       </div>
 
       {filter !== 'sem-nota' && visibleInvoices.map((i) => {

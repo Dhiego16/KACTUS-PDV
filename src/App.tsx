@@ -30,6 +30,7 @@ const DeviceSales = lazy(() => import('./components/DeviceSales'));
 const Receivables = lazy(() => import('./components/Receivables'));
 const NfseTab = lazy(() => import('./components/NfseTab'));
 import StatusLookup from './components/StatusLookup';
+import { SkeletonAba } from './components/Skeleton';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
 import { initialTabForRole, type AppTab } from './initialTab';
@@ -1186,7 +1187,7 @@ export default function App() {
             <strong>Sem internet neste aparelho.</strong> Você entrou com os dados guardados aqui; salvando local e, quando a conexão voltar, sincroniza sozinho com os outros aparelhos.
           </div>
         )}
-        <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Carregando…</p>}>
+        <Suspense fallback={<SkeletonAba tab={tab} />}>
         {tab === 'dashboard' && <Dashboard db={db} update={update} user={user} onOpenOrder={(o) => { setInitialOrderId(o.id); setTab('orders'); }} />}
         {tab === 'orders' && <Orders db={db} update={update} user={user} prefillCustomerId={newOrderCustomerId} onPrefillConsumed={() => setNewOrderCustomerId(null)} initialOrderId={initialOrderId} onInitialOrderConsumed={() => { setInitialOrderId(null); try { const u = new URL(window.location.href); u.searchParams.delete('os'); window.history.replaceState(null, '', u); } catch { /* ok */ } }} />}
         {tab === 'pos' && <Pos db={db} update={update} user={user} />}
