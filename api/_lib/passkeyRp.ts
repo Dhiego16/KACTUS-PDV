@@ -17,10 +17,12 @@ import type { ApiRequest } from './http.js';
 
 export const DEFAULT_RP_ID = 'kactus-pdv.vercel.app';
 export const TEST_RP_ID = 'kactus-pdv-teste.cj22233333.workers.dev';
+export const PRODUCTION_RP_ID = 'kactus-pdv.cj22233333.workers.dev';
 
 const BASE_RP_ALLOWLIST = new Set([
   DEFAULT_RP_ID,
   TEST_RP_ID,
+  PRODUCTION_RP_ID,
   'localhost',
   '127.0.0.1',
 ]);

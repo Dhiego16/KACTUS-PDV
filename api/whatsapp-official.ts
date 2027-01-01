@@ -23,7 +23,7 @@ export function createWhatsappOfficialHandler(deps:SupabaseDeps|null,env:Record<
    if(action==='state'){
     if(caller.user.role!=='admin')return send(res,403,{error:'WhatsApp oficial é só do Dono.'});
     let replies:Row[]=[]; try{replies=await deps.rest('whatsapp_official_replies?select=id,phone,body,received_at&order=received_at.desc&limit=10') as Row[]}catch{}
-    return send(res,200,{config:cfg,secretsReady,encryptionReady:waEncryptionReady(env),missing,webhookUrl:'https://kactus-pdv.vercel.app/api/whatsapp-webhook',replies:Array.isArray(replies)?replies:[]});
+    return send(res,200,{config:cfg,secretsReady,encryptionReady:waEncryptionReady(env),missing,webhookUrl:`https://${String(req.headers['x-pdv-origin-host']||req.headers.host||'kactus-pdv.cj22233333.workers.dev').split(',')[0].trim()}/api/whatsapp-webhook`,replies:Array.isArray(replies)?replies:[]});
    }
    if(action==='saveSecrets'||action==='removeSecrets'||action==='test'){
     if(caller.user.role!=='admin')return send(res,403,{error:'WhatsApp oficial é só do Dono.'});

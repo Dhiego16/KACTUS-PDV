@@ -114,6 +114,7 @@ export async function createApprovalQr(pendingToken: string): Promise<ApprovalQr
   const knownOrigins = new Set([
     'https://kactus-pdv.vercel.app',
     'https://kactus-pdv-teste.cj22233333.workers.dev',
+    'https://kactus-pdv.cj22233333.workers.dev',
   ]);
   const approveOrigin = typeof r.data.approveOrigin === 'string' && knownOrigins.has(r.data.approveOrigin)
     ? r.data.approveOrigin

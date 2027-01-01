@@ -1090,6 +1090,7 @@ export default function App() {
               <p className="muted">PIN certo. Aponte a câmera do iPhone do Dono para este QR e confirme com Face ID. Vale por 3 minutos; depois este aparelho fica lembrado por 30 dias.</p>
               <div dangerouslySetInnerHTML={{ __html: qrSvg(approvalQr.qrUrl, 52) }} />
               <p className="muted">Aguardando confirmação no iPhone…</p>
+              <p><a href={approvalQr.qrUrl} target="_blank" rel="noreferrer">Estou no iPhone do Dono: confirmar aqui</a></p>
               <button className="link-btn" onClick={() => setApprovalQr(null)}>Cancelar</button>
             </div>
           )}

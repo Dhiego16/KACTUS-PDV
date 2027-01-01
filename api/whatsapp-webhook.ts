@@ -18,7 +18,7 @@ export function createWhatsappWebhookHandler(deps:SupabaseDeps|null,env:Record<s
   let secretRow:Row|undefined;
   try{const rows=await deps.rest('whatsapp_official_secrets?id=eq.1&select=*') as Row[];secretRow=Array.isArray(rows)?rows[0]:undefined}catch{}
   if(req.method==='GET'){
-   const url=new URL(req.url||'/api/whatsapp-webhook','https://kactus-pdv.vercel.app');
+   const url=new URL(req.url||'/api/whatsapp-webhook','https://kactus-pdv.cj22233333.workers.dev');
    const verify=secretRow?decryptWa(env,WA_VERIFY_AAD,str(secretRow.webhook_verify_ciphertext)):'';
    if(url.searchParams.get('hub.mode')==='subscribe'&&verify&&url.searchParams.get('hub.verify_token')===verify){
      const challenge=url.searchParams.get('hub.challenge')||'';

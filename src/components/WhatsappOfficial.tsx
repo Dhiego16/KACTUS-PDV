@@ -63,7 +63,7 @@ export default function WhatsappOfficial({config,save,osThisMonth,subscriptions}
   </div>
   <div className="toolbar"><button className="btn secondary" disabled={busy} onClick={()=>void saveSecrets()}>Guardar segredos no servidor</button>
   {secretsReady&&<button className="btn ghost" disabled={busy} onClick={async()=>{if(await confirmPopup('Remover token e segredos do servidor? O oficial para de enviar até configurar de novo.','Remover segredos')){const r=await call({action:'removeSecrets',confirm:true});if(r.ok)setSecretsReady(false);void alertPopup(r.ok?'Segredos removidos.':String(r.data.error||'Não consegui remover.'))}}}>Remover segredos</button>}</div>
-  <p className="small">Webhook para cadastrar na Meta: <strong>https://kactus-pdv.vercel.app/api/whatsapp-webhook</strong>, campo <strong>messages</strong>. Ele registra entregue/lido/falha e resposta do cliente; resposta abre janela de 24h para texto livre, fora dela sai modelo aprovado.</p>
+  <p className="small">Webhook para cadastrar na Meta: <strong>{window.location.origin}/api/whatsapp-webhook</strong>, campo <strong>messages</strong>. Ele registra entregue/lido/falha e resposta do cliente; resposta abre janela de 24h para texto livre, fora dela sai modelo aprovado.</p>
   <h3>Modelos para aprovar na Meta</h3>
   <p className="small"><strong>{cfg.templateOs}</strong> e <strong>{cfg.templateUnitv}</strong>, categoria Utilidade, idioma {cfg.templateLanguage}, corpo sugerido: “Olá! {'{{1}}'}”. O PDV coloca o aviso inteiro no parâmetro. Sem promoção no texto, para continuar utilidade.</p>
   <h3>Custo estimado</h3>

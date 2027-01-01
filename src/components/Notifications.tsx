@@ -653,7 +653,7 @@ export default function Notifications({
           </p>
           <a
             className="btn"
-            href="https://drive.usercontent.google.com/download?id=1rHcZ5iwFvymhEq2zKF8Lnq0B6oP3RuA1&export=download&confirm=t"
+            href="https://drive.usercontent.google.com/download?id=1cTxBZJOjprE2DvXyJvLyRl3aw5GzYMDE&export=download&confirm=t"
             rel="noreferrer"
           >
             Baixar instalador para Windows
