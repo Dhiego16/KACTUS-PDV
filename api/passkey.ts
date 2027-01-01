@@ -172,7 +172,9 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         if (!lookup || lookup.user.active === false || lookup.user.role !== 'admin') {
           return send(res, 401, { error: 'Não foi possível confirmar a chave de acesso. Entre com o PIN.' });
         }
-        await deps.rest('passkey_login_attempts', { method: 'POST', body: { user_id: cred.user_id, kind: 'faceid_ok', ip: clientIp(req) } }).catch(() => null);
+        // Só confirmação de entrada (aparelho novo) entra no
+        // histórico; step-up já logado (ex.: certificado) não polui.
+        if (purpose === 'login') await deps.rest('passkey_login_attempts', { method: 'POST', body: { user_id: cred.user_id, kind: 'faceid_ok', ip: clientIp(req) } }).catch(() => null);
         if (purpose === 'stepup') return send(res, 200, { ok: true, confirmedAt: new Date().toISOString() });
         // Confirmação por QR: o iPhone só aprova a entrada do PC,
         // sem receber sessão nova aqui.
@@ -325,7 +327,10 @@ export function createPasskeyHandler(deps: SupabaseDeps | null) {
         return send(res, 200, { ok: true });
       }
       if (action === 'attempts') {
-        const rows = await deps.rest('passkey_login_attempts?select=kind,ip,created_at&order=created_at.desc&limit=20');
+        // Tela mostra só acesso estranho: PIN errado e aparelho
+        // desconhecido. Linha antiga de aparelho conhecido (antes
+        // de 01/01/2027) fica fora da exibição.
+        const rows = await deps.rest('passkey_login_attempts?select=kind,ip,created_at&kind=neq.pin_aparelho_conhecido&order=created_at.desc&limit=20');
         return send(res, 200, { attempts: Array.isArray(rows) ? rows : [] });
       }
       // Esquecer este aparelho SEM revogar a chave: apaga a lembrança

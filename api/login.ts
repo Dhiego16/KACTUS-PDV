@@ -185,9 +185,14 @@ export function createSupabaseLoginHandler(
               : null;
             knownDevice = owner === user.id;
           }
-          if (typeof deps.rest === 'function') await deps.rest('passkey_login_attempts', {
+          // Histórico visível é só acesso estranho (pedido dele em
+          // 01/01/2027): PIN errado e aparelho desconhecido. Entrada
+          // normal de aparelho conhecido não grava, para não poluir
+          // a tela. A trava de força bruta conta em outro lugar
+          // (auth_begin_login_attempt/rate limit) e não muda.
+          if (!knownDevice && typeof deps.rest === 'function') await deps.rest('passkey_login_attempts', {
             method: 'POST',
-            body: { user_id: user.id, kind: knownDevice ? 'pin_aparelho_conhecido' : hasActive ? 'pin_ok_aguardando_faceid' : 'pin_ok_sem_chave_ativa', ip: clientIp(req) },
+            body: { user_id: user.id, kind: hasActive ? 'pin_ok_aguardando_faceid' : 'pin_ok_sem_chave_ativa', ip: clientIp(req) },
           }).catch(() => null);
           if (!knownDevice && !hasActive) {
             send(res, 403, {

@@ -100,7 +100,7 @@ export default function PasskeyOwner({ onSessionsRevoked }: { onSessionsRevoked?
               {fmtDateTime(a.created_at)} · {{
                 pin_errado: 'PIN errado',
                 pin_ok_aguardando_faceid: 'PIN certo em aparelho novo, aguardando Face ID',
-                pin_aparelho_conhecido: 'PIN em aparelho conhecido',
+                pin_ok_sem_chave_ativa: 'PIN certo em aparelho novo, bloqueado sem chave ativa',
                 faceid_ok: 'Face ID confirmado',
                 faceid_falha: 'Face ID recusado/desconhecido',
               }[a.kind] || a.kind}{a.ip ? ` · ${a.ip}` : ''}

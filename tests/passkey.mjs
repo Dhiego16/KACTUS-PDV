@@ -76,6 +76,9 @@ const passkeyOwner = readFileSync('src/components/PasskeyOwner.tsx', 'utf8');
 assert.match(passkeyOwner, /attempts\.slice\(0, 3\)/, 'histórico recolhido mostra só 3');
 assert.match(passkeyOwner, /Ver tudo/, 'botão para abrir o histórico todo');
 assert.match(passkeyOwner, /Mostrar menos/, 'botão para recolher de novo');
+assert.doesNotMatch(passkeyOwner, /pin_aparelho_conhecido/, 'tela não lista aparelho conhecido');
+const passkeyApiSrc = readFileSync('api/passkey.ts', 'utf8');
+assert.match(passkeyApiSrc, /kind=neq\.pin_aparelho_conhecido/, 'leitura do histórico filtra conhecido antigo');
 const cert = readFileSync('src/components/NfseCertificate.tsx', 'utf8');
 assert.match(cert, /confirmOwnerPasskey/);
 // Trava PIN+Face ID: Dono com chave cadastrada, PIN certo em aparelho
@@ -124,7 +127,9 @@ assert.match(setCookies, /pdv_refresh=.+HttpOnly/, 'sessão também emitida');
 trustedOwner = null;
 res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }, { cookie: 'pdv_trusted=velho' }), res);
 assert.equal(res.body.requiresPasskey, true, 'confiável inválido pede Face ID');
-assert.deepEqual(attempts, ['pin_ok_aguardando_faceid', 'pin_aparelho_conhecido', 'pin_aparelho_conhecido', 'pin_ok_aguardando_faceid']);
+// Histórico visível é só acesso estranho: aparelho conhecido entra
+// e NÃO aparece; aparelho desconhecido aparece.
+assert.deepEqual(attempts, ['pin_ok_aguardando_faceid', 'pin_ok_aguardando_faceid'], 'conhecido não polui o histórico');
 // Revogar a última chave NÃO libera PIN em aparelho novo; aparelho
 // conhecido entra para recadastrar.
 loginCreds = [{ credential_id: 'cred-1', revoked_at: new Date().toISOString() }];
@@ -137,6 +142,11 @@ knownOwner = 'u-admin';
 res = fakeRes(); await login(req({ username: 'dono', pin: '7391' }, { cookie: 'pdv_refresh=abc' }), res);
 assert.ok(res.body.token, 'aparelho conhecido entra para recadastrar');
 loginCreds = [{ credential_id: 'cred-1', revoked_at: null }]; knownOwner = null;
+// PIN errado aparece no histórico; desconhecido sem chave ativa
+// também; conhecido (acima) não.
+res = fakeRes(); await login(req({ username: 'dono', pin: '0000' }), res);
+assert.equal(res.code, 401, 'PIN errado recusado');
+assert.deepEqual(attempts, ['pin_ok_aguardando_faceid', 'pin_ok_aguardando_faceid', 'pin_ok_sem_chave_ativa', 'pin_errado'], 'só acesso estranho no histórico');
 // PIN certo (mesmo aguardando Face ID) não conta como falha:
 // zera a trava e devolve o crédito do rate limit a cada acerto.
 assert.equal(pinCertoRpcs.filter((n) => n === 'auth_reset_login_attempts').length, 6, 'PIN certo zera contador de falhas');
