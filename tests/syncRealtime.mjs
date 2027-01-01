@@ -82,4 +82,17 @@ assert.equal(
   'toast não dispara em quem fez',
 );
 
+// 6. Atraso de ~10s do toast (relato 01/01/2027): status e aviso
+//    sobem na MESMA gravação (um update só em saveOrderStatus) e a
+//    fila drena diff que entrou durante o envio, em vez de segurar
+//    até o retry de 10s.
+const saveStatus = orders.slice(orders.indexOf('function saveOrderStatus'));
+const saveStatusBody = saveStatus.slice(0, saveStatus.indexOf('\n  return ('));
+assert.equal((saveStatusBody.match(/update\(\(d\) =>/g) || []).length, 1, 'status+aviso num update só');
+assert.ok(saveStatusBody.includes('d.notifications.unshift(notice)'), 'aviso nasce junto do status');
+assert.ok(!saveStatusBody.includes('notify(updated'), 'sem segunda gravação separada');
+assert.ok(cloud.includes('const attempted = new Set<Diff>()'), 'fila marca quem já tentou nesta leva');
+assert.ok(cloud.includes('while (!stopped)'), 'fila drena até esvaziar, incluindo diff novo durante o envio');
+assert.ok(!cloud.includes('for (const d of [...outbox])'), 'sem foto fixa da fila (era o atraso de 10s)');
+
 console.log('syncRealtime: ok');

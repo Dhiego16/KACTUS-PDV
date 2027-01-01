@@ -1178,17 +1178,26 @@ export async function initCloud(opts: {
     flushing = true;
     try {
       const blockedKeys = new Set<string>();
-      for (const d of [...outbox]) {
-        if (stopped) break;
+      const attempted = new Set<Diff>();
+      // Drena até esvaziar, incluindo diff que entrou DURANTE o envio:
+      // com a foto fixa [...outbox], o segundo diff (ex.: aviso logo
+      // após mudar o status) ficava fora da leva e só subia no retry
+      // de 10s — OS mudava na hora no outro aparelho e o toast
+      // chegava ~10s depois (relato 01/01/2027). Quem falhou entra em
+      // attempted e espera o retry; quem está atrás de chave
+      // bloqueada também espera, sem laço.
+      while (!stopped) {
+        const d = outbox.find((x) => !attempted.has(x)
+          && !diffTouchedKeys(x).some((k) => blockedKeys.has(k)));
+        if (!d) break;
+        attempted.add(d);
         const idx = outbox.indexOf(d);
-        if (idx < 0) continue;
         if ((d.dataEpoch ?? 0) !== knownEpoch) {
           outbox.splice(idx, 1);
           persistOutbox();
           continue;
         }
         const keys = diffTouchedKeys(d);
-        if (keys.some((k) => blockedKeys.has(k))) continue;
         try {
           await applyDiff(d);
           const at = outbox.indexOf(d);

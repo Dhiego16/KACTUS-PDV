@@ -98,7 +98,7 @@ export default function Orders({
   useEffect(() => { setShown(LIST_PAGE_SIZE); }, [search, statusFilter, techFilter]);
   const visible = pageOf(filtered, shown);
 
-  function notify(order: ServiceOrder, status: OrderStatus) {
+  function buildNotice(order: ServiceOrder, status: OrderStatus) {
     const name = customerName(order.customerId);
     const phone = customerPhone(order.customerId);
     // O aviso interno nasce SEMPRE, mesmo sem telefone do cliente: é ele
@@ -106,17 +106,22 @@ export default function Orders({
     // Sem telefone, só não há WhatsApp para enviar (a aba Avisos mostra
     // "sem telefone" e esconde o botão de envio).
     const message = buildNotificationMessage(db.settings, order, name, status);
+    return {
+      id: uid(),
+      orderId: order.id,
+      orderNumber: order.number,
+      phone,
+      message,
+      status: 'pendente' as const,
+      createdAt: new Date().toISOString(),
+      createdBy: { id: user.id, name: user.name },
+    };
+  }
+
+  function notify(order: ServiceOrder, status: OrderStatus) {
+    const notice = buildNotice(order, status);
     update((d) => {
-      d.notifications.unshift({
-        id: uid(),
-        orderId: order.id,
-        orderNumber: order.number,
-        phone,
-        message,
-        status: 'pendente',
-        createdAt: new Date().toISOString(),
-        createdBy: { id: user.id, name: user.name },
-      });
+      d.notifications.unshift(notice);
     });
   }
 
@@ -146,6 +151,11 @@ export default function Orders({
   function saveOrderStatus(order: ServiceOrder, status: OrderStatus) {
     const deliveredAt = status === 'Entregue' ? todayISO() : order.deliveredAt || '';
     const statusChangedAt = new Date().toISOString();
+    const updated = { ...order, status, deliveredAt, statusChangedAt };
+    const notice = buildNotice(updated, status);
+    // Status e aviso na MESMA gravação: sobem num diff só e chegam
+    // juntos no outro aparelho. Em duas gravações, a OS mudava na
+    // hora no PC e o toast só aparecia ~10s depois (relato 01/01/2027).
     update((d) => {
       const o = d.orders.find((x) => x.id === order.id);
       if (o) {
@@ -153,10 +163,9 @@ export default function Orders({
         o.statusChangedAt = statusChangedAt;
         if (status === 'Entregue' && !o.deliveredAt) o.deliveredAt = todayISO();
       }
+      d.notifications.unshift(notice);
     });
-    const updated = { ...order, status, deliveredAt, statusChangedAt };
     setSelected(updated);
-    notify(updated, status);
   }
 
   return (
