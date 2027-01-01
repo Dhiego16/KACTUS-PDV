@@ -655,7 +655,7 @@ export default function Notifications({
           </p>
           <a
             className="btn"
-            href="https://drive.usercontent.google.com/download?id=1cTxBZJOjprE2DvXyJvLyRl3aw5GzYMDE&export=download&confirm=t"
+            href="https://github.com/Dhiego16/KACTUS-PDV/releases/download/kactus-local-v1.0.6/KactusLocal-Setup-1.0.6.exe"
             rel="noreferrer"
           >
             Baixar instalador para Windows
