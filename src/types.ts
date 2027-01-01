@@ -410,8 +410,9 @@ export interface DB {
   deviceSales: DeviceSale[];
   receivables: Receivable[];
   commissionRules: CommissionRule[];
-  /** Créditos restantes no painel de revenda, lançados manualmente
-   * (meta/panelCredits). O PDV avisa quando baixa de 5. */
+  /** Créditos restantes no painel de revenda (meta/panelCredits):
+   * saldo lançado manualmente ao recarregar, e cada renovação no PDV
+   * baixa sozinha (1 por mês do plano). Avisa quando baixa de 5. */
   panelCredits: number;
   /** Compatibilidades confirmadas na loja (cadastro manual). A base de
    * referência do sistema não mora aqui. Sobrevive à limpeza total:

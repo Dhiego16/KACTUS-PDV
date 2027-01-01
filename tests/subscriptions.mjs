@@ -54,6 +54,32 @@ t('renovar vencido recomeça de hoje; trimestral/anual somam o período', () => 
   assert.equal(subs.renewalExpiresAt(mk('2027-02-15', 'anual'), TODAY), '2028-02-15');
 });
 
+t('renovar baixa crédito do painel sozinho: 1 por mês do plano, sem negativo', () => {
+  assert.equal(subs.renewalCreditsCost('mensal'), 1);
+  assert.equal(subs.renewalCreditsCost('trimestral'), 3);
+  assert.equal(subs.renewalCreditsCost('anual'), 12);
+  assert.equal(subs.panelCreditsAfterRenewal(18, 'mensal'), 17);
+  assert.equal(subs.panelCreditsAfterRenewal(18, 'trimestral'), 15);
+  assert.equal(subs.panelCreditsAfterRenewal(18, 'anual'), 6);
+  // Saldo lançado menor que o consumo (ou zerado/nunca lançado): zera,
+  // nunca fica negativo.
+  assert.equal(subs.panelCreditsAfterRenewal(2, 'trimestral'), 0);
+  assert.equal(subs.panelCreditsAfterRenewal(0, 'mensal'), 0);
+  assert.equal(subs.panelCreditsAfterRenewal(-5, 'mensal'), 0);
+  assert.equal(subs.panelCreditsAfterRenewal(Number.NaN, 'mensal'), 0);
+  // A baixa entra no mesmo diff da renovação (venda + vencimento +
+  // créditos sobem juntos, sem esperar digitar o novo saldo).
+  const db = store.seedDB();
+  db.subscriptions.push(mk('2026-12-30'));
+  db.panelCredits = 18;
+  const next = structuredClone(db);
+  next.subscriptions[0].expiresAt = subs.renewalExpiresAt(next.subscriptions[0], TODAY);
+  next.panelCredits = subs.panelCreditsAfterRenewal(next.panelCredits, next.subscriptions[0].plan);
+  const diff = cloud.diffDB(db, next);
+  assert.equal(diff.panelCredits, 17);
+  assert.ok(cloud.diffTouchedKeys(diff).includes('meta/panelCredits'));
+});
+
 t('fim de mês não estoura: 31/01 + mensal vence 28/02', () => {
   assert.equal(subs.addPlanMonths('2027-01-31', 'mensal'), '2027-02-28');
 });

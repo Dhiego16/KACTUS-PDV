@@ -4,7 +4,9 @@ import { brl, fmtDate, todayISO, uid, whatsappLink } from '../store';
 import {
   addPlanMonths,
   LOW_CREDITS_THRESHOLD,
+  panelCreditsAfterRenewal,
   PLAN_LABELS,
+  renewalCreditsCost,
   renewalExpiresAt,
   renewalItemName,
   sortSubscriptions,
@@ -298,9 +300,17 @@ export default function Subscriptions({
       cashier: user.name,
       createdAt: new Date().toISOString(),
     };
+    // Crédito do painel baixa sozinho na mesma gravação da venda e do
+    // vencimento (01/01/2027): mensal 1, trimestral 3, anual 12 — sem
+    // precisar digitar o novo saldo depois. Saldo menor que o consumo
+    // zera e o aviso final manda conferir/recarregar o painel.
+    const creditsCost = renewalCreditsCost(renewing.plan);
+    const creditsBefore = Math.max(0, Math.floor(db.panelCredits || 0));
+    const creditsAfter = panelCreditsAfterRenewal(creditsBefore, renewing.plan);
     update((d) => {
       d.sales.push(sale);
       d.nextSaleNumber = Math.max(d.nextSaleNumber + 1, number + 1);
+      d.panelCredits = panelCreditsAfterRenewal(d.panelCredits, renewing.plan);
       const s = d.subscriptions.find((x) => x.id === renewing.id);
       if (s) {
         s.expiresAt = newExpiry;
@@ -338,6 +348,10 @@ export default function Subscriptions({
     setRenewing(null);
     await alertPopup(
       `Renovado! Venda #${number} de ${brl(sale.total)} (${payment}) e novo vencimento em ${fmtDate(newExpiry)}. ` +
+      `Créditos no painel: ${creditsBefore} → ${creditsAfter} (baixou ${creditsCost} sozinho). ` +
+      (creditsBefore < creditsCost
+        ? 'O saldo lançado era menor que o consumo — confira e recarregue o painel, e lance o saldo certo na faixa de créditos. '
+        : '') +
       `WhatsApp: ${rotuloEstadoConfirmacao(confirmacao.estado)}${confirmacao.motivo ? ` — ${confirmacao.motivo}` : ''} ` +
       'Lembrete: renovar aqui só atualiza o controle/caixa do PDV — não renova no painel UniTV. Ative lá também.',
     );
@@ -499,6 +513,11 @@ export default function Subscriptions({
           {lowCredits
             ? ' · créditos baixos, hora de recarregar o painel'
             : ` · avisa quando baixar de ${LOW_CREDITS_THRESHOLD}`}
+          <br />
+          <span className="muted small">
+            Renovar baixa o crédito sozinho (mensal 1, trimestral 3, anual 12);
+            digitar aqui só quando recarregar o painel ou corrigir o saldo.
+          </span>
         </span>
         <span className="subs-credits-edit">
           <input
@@ -698,7 +717,10 @@ export default function Subscriptions({
               </div>
             )}
             <p className="muted small">
-              Confirmar gera a venda no caixa, empurra o vencimento e manda a confirmação
+              Confirmar gera a venda no caixa, empurra o vencimento, baixa{' '}
+              <strong>{renewalCreditsCost(renewing.plan)} crédito(s) do painel sozinho</strong>{' '}
+              ({Math.max(0, Math.floor(db.panelCredits || 0))} →{' '}
+              {panelCreditsAfterRenewal(db.panelCredits, renewing.plan)}) e manda a confirmação
               no WhatsApp do assinante (sem usuário/senha).{' '}
               <strong>Renovar aqui só atualiza o controle/caixa do PDV — não renova no painel UniTV.</strong>
             </p>

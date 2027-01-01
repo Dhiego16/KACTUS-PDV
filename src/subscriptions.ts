@@ -32,6 +32,23 @@ export const EXPIRING_WINDOW_DAYS = 3;
 /** Abaixo disto a faixa de créditos do painel vira aviso. */
 export const LOW_CREDITS_THRESHOLD = 5;
 
+/** Créditos do painel que uma renovação consome: 1 por mês do plano
+ * (mensal 1, trimestral 3, anual 12) — mesma conta do valor. */
+export function renewalCreditsCost(plan: SubscriptionPlan): number {
+  return PLAN_MONTHS[plan];
+}
+
+/**
+ * Saldo de créditos depois de renovar (01/01/2027, pedido do Dhiego):
+ * apertar Renovar já baixa o crédito sozinho, sem ele precisar digitar
+ * o novo saldo na mão. Nunca fica negativo — saldo lançado menor que o
+ * consumo zera (e a tela avisa para conferir/recarregar o painel).
+ */
+export function panelCreditsAfterRenewal(current: number, plan: SubscriptionPlan): number {
+  const saldo = Number.isFinite(current) ? Math.max(0, Math.floor(current)) : 0;
+  return Math.max(0, saldo - renewalCreditsCost(plan));
+}
+
 export type SubscriptionState = 'ativo' | 'vencendo' | 'vencido';
 
 export interface SubscriptionStatus {
