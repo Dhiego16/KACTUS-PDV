@@ -99,10 +99,15 @@ t('validação do cadastro', () => {
 
 t('WhatsApp muda com o status e nunca leva senha', () => {
   const vencendo = subs.subscriptionWhatsappMessage(mk('2026-12-30'), 'João Silva', "Kactu's", TODAY);
-  assert.match(vencendo, /vence em 2 dias \(30\/12\/2026\)/);
+  assert.match(vencendo, /vence em 2 dias, 30\/12\/2026/);
   const vencido = subs.subscriptionWhatsappMessage(mk('2026-12-24'), 'João Silva', "Kactu's", TODAY);
   assert.match(vencido, /venceu em 24\/12\/2026/);
   const ativo = subs.subscriptionWhatsappMessage(mk('2027-02-15'), 'João Silva', "Kactu's", TODAY);
+  // Sem parênteses, só o valor em negrito (02/01/2027).
+  for (const m of [vencendo, vencido, ativo]) {
+    assert.doesNotMatch(m, /[()]/);
+    assert.match(m, /\*R\$\s[\d.,]+\*/);
+  }
   assert.match(ativo, /ativa até 15\/02\/2027/);
   assert.equal(subs.renewalItemName(mk('2027-01-28')), 'Assinatura UniTV — Plano Mensal (joao.silva)');
 });

@@ -81,16 +81,20 @@ export function unitvNoticeAgeDays(
   return Math.round(ms / 86400000);
 }
 
-/** Frase do vencimento no tempo certo (pedido do Dhiego em
- * 02/01/2027: aviso do Carlos, vencido em 01/01, dizia "tem
- * vencimento em 01/01/2027" — o certo é "venceu em"). Data futura
- * = "vence em"; hoje = "vence hoje"; passada = "venceu em". */
+/** Frase do vencimento no tempo certo (pedidos do Dhiego em
+ * 02/01/2027, caso Carlos): ontem = "venceu ontem"; hoje = "vence
+ * hoje"; amanhã = "vence amanhã"; demais datas = "venceu em
+ * DD/MM/AAAA" ou "vence em DD/MM/AAAA". */
 export function unitvVencimentoPhrase(expiresAt: string, today: string = todayISO()): string {
   const exp = expiresAt.slice(0, 10);
   const data = fmtDate(expiresAt);
-  if (exp > today) return `vence em ${data}`;
-  if (exp === today) return `vence hoje (${data})`;
-  return `venceu em ${data}`;
+  const dias = Math.round(
+    (Date.parse(exp + 'T12:00:00Z') - Date.parse(today + 'T12:00:00Z')) / 86400000,
+  );
+  if (dias === -1) return 'venceu ontem';
+  if (dias === 0) return 'vence hoje';
+  if (dias === 1) return 'vence amanhã';
+  return dias > 0 ? `vence em ${data}` : `venceu em ${data}`;
 }
 
 function unitvNoticeMessage(
@@ -98,9 +102,11 @@ function unitvNoticeMessage(
 ): string {
   const first = (name || '').trim().split(/\s+/)[0] || 'tudo bem';
   const price = s.price > 0 ? s.price : planPrice(s.plan);
-  const plan = `plano ${PLAN_LABELS[s.plan].toLowerCase()} (${brl(price)})`;
+  // Sem parênteses e só o valor em negrito do WhatsApp (pedido do
+  // Dhiego em 02/01/2027).
+  const plan = `plano ${PLAN_LABELS[s.plan].toLowerCase()} de *${brl(price)}*`;
   const vencido = s.expiresAt.slice(0, 10) < today;
-  return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV (${plan}) ${unitvVencimentoPhrase(s.expiresAt, today)}. Quer renovar pra ${vencido ? 'voltar a assistir' : 'não ficar sem'}? É só responder aqui que a gente ativa pra você.`;
+  return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV, ${plan}, ${unitvVencimentoPhrase(s.expiresAt, today)}. Quer renovar pra ${vencido ? 'voltar a assistir' : 'não ficar sem'}? É só responder aqui que a gente ativa pra você.`;
 }
 
 /** Aviso pendente segurado (feriado/PC desligado) pode atravessar o
@@ -115,9 +121,17 @@ export function refreshUnitvNoticeMessages(
   for (const n of db.notifications) {
     if (n.kind !== 'unitv' || n.status !== 'pendente' || !n.cycleExpiresAt) continue;
     const data = fmtDate(n.cycleExpiresAt).replace(/\//g, '\\/');
-    const re = new RegExp(`(?:tem vencimento em|vence em|venceu em) ${data}|vence hoje \\(${data}\\)`);
-    if (!re.test(n.message)) continue;
-    const message = n.message.replace(re, unitvVencimentoPhrase(n.cycleExpiresAt, today));
+    const re = new RegExp(
+      `(?:tem vencimento em|vence em|venceu em) ${data}`
+      + `|vence hoje(?:[ ,]+\\(?${data}\\)?)?|vence amanhã|venceu ontem`,
+    );
+    let message = n.message.replace(re, unitvVencimentoPhrase(n.cycleExpiresAt, today));
+    // Modelo antigo com plano/valor entre parênteses: tira os
+    // parênteses e deixa só o valor em negrito (02/01/2027).
+    message = message.replace(
+      /UniTV \(plano (\S+) \((R\$\s[^)]+)\)\)/g,
+      'UniTV, plano $1 de *$2*,',
+    );
     if (message !== n.message) out.push({ id: n.id, message });
   }
   return out;

@@ -63,14 +63,20 @@ t('redação no tempo certo: vence em / vence hoje / venceu em', () => {
   const [futuro] = plan(db([sub('a', '2027-01-01')]), '2026-12-29');
   assert.match(futuro.message, /vence em 01\/01\/2027/);
   const [hoje] = plan(db([sub('a', '2027-01-01')]), '2027-01-01');
-  assert.match(hoje.message, /vence hoje \(01\/01\/2027\)/);
+  assert.match(hoje.message, /vence hoje\./);
   const [passado] = plan(db([sub('a', '2027-01-01')]), '2027-01-02');
   assert.equal(passado.unitvStage, 'vencido');
-  assert.match(passado.message, /venceu em 01\/01\/2027/);
+  assert.match(passado.message, /venceu ontem\./);
   assert.doesNotMatch(passado.message, /tem vencimento/);
+  // Sem parênteses, só o valor em negrito (02/01/2027).
+  assert.doesNotMatch(futuro.message, /[()]/);
+  assert.doesNotMatch(passado.message, /[()]/);
+  assert.match(passado.message, /plano mensal de \*R\$\s?30,00\*/);
   assert.equal(un.unitvVencimentoPhrase('2027-01-01', '2026-12-29'), 'vence em 01/01/2027');
-  assert.equal(un.unitvVencimentoPhrase('2027-01-01', '2027-01-01'), 'vence hoje (01/01/2027)');
-  assert.equal(un.unitvVencimentoPhrase('2027-01-01', '2027-01-02'), 'venceu em 01/01/2027');
+  assert.equal(un.unitvVencimentoPhrase('2027-01-01', '2027-01-01'), 'vence hoje');
+  assert.equal(un.unitvVencimentoPhrase('2027-01-02', '2027-01-01'), 'vence amanhã');
+  assert.equal(un.unitvVencimentoPhrase('2027-01-01', '2027-01-02'), 'venceu ontem');
+  assert.equal(un.unitvVencimentoPhrase('2027-01-01', '2027-01-03'), 'venceu em 01/01/2027');
 });
 
 t('pendente segurado atravessa o vencimento: texto reescrito', () => {
@@ -82,12 +88,12 @@ t('pendente segurado atravessa o vencimento: texto reescrito', () => {
   // No dia seguinte, vira "venceu em", preservando o resto.
   const [fix] = un.refreshUnitvNoticeMessages(comPendente, '2027-01-02');
   assert.equal(fix.id, aviso.id);
-  assert.match(fix.message, /venceu em 01\/01\/2027/);
+  assert.match(fix.message, /venceu ontem/);
   assert.doesNotMatch(fix.message, /vence hoje/);
   // Texto antigo "tem vencimento em" também é corrigido.
-  const antigo = { ...aviso, message: aviso.message.replace(/vence hoje \(01\/01\/2027\)/, 'tem vencimento em 01/01/2027') };
+  const antigo = { ...aviso, message: aviso.message.replace(/vence hoje/, 'tem vencimento em 01/01/2027') };
   const [fix2] = un.refreshUnitvNoticeMessages(db(d.subscriptions, [antigo]), '2027-01-02');
-  assert.match(fix2.message, /venceu em 01\/01\/2027/);
+  assert.match(fix2.message, /venceu ontem/);
   // Enviado/descartado não se reescreve.
   assert.deepEqual(un.refreshUnitvNoticeMessages(db(d.subscriptions, [{ ...aviso, status: 'enviado' }]), '2027-01-02'), []);
 });
@@ -203,7 +209,7 @@ t('feriado: aviso segurado sai na volta do PC, dentro da retenção', () => {
   assert.deepEqual(un.staleUnitvNoticeIds(comPendente, '2027-01-05'), [aviso.id]);
   // Nasce "vence hoje"; segurado até 02/01, o texto é reescrito
   // para "venceu em" antes de sair (02/01/2027).
-  assert.match(aviso.message, /vence hoje \(31\/12\/2026\)/);
+  assert.match(aviso.message, /vence hoje\./);
   const [fix] = un.refreshUnitvNoticeMessages(comPendente, '2027-01-02');
   assert.match(fix.message, /venceu em 31\/12\/2026/);
   // Renovou enquanto segurado: descarta, não cobra ciclo morto.

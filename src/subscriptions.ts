@@ -171,15 +171,17 @@ export function subscriptionWhatsappMessage(
 ): string {
   const st = subscriptionStatus(sub, today);
   const first = (customerName || '').trim().split(/\s+/)[0] || 'tudo bem';
-  const plan = `plano ${PLAN_LABELS[sub.plan].toLowerCase()} (${brl(sub.price)})`;
+  // Sem parênteses e só o valor em negrito do WhatsApp (02/01/2027).
+  const plan = `plano ${PLAN_LABELS[sub.plan].toLowerCase()} de *${brl(sub.price)}*`;
   if (st.state === 'vencido') {
-    return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV (${plan}) venceu em ${fmtDate(sub.expiresAt)}. Quer renovar pra voltar a assistir? É só responder aqui que a gente ativa pra você.`;
+    const quando = st.daysRemaining === -1 ? 'venceu ontem' : `venceu em ${fmtDate(sub.expiresAt)}`;
+    return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV, ${plan}, ${quando}. Quer renovar pra voltar a assistir? É só responder aqui que a gente ativa pra você.`;
   }
   if (st.state === 'vencendo') {
     const when = st.daysRemaining === 0 ? 'hoje' : st.daysRemaining === 1 ? 'amanhã' : `em ${st.daysRemaining} dias`;
-    return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV (${plan}) vence ${when} (${fmtDate(sub.expiresAt)}). Quer renovar agora pra não ficar sem? É só responder aqui.`;
+    return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV, ${plan}, vence ${when}, ${fmtDate(sub.expiresAt)}. Quer renovar agora pra não ficar sem? É só responder aqui.`;
   }
-  return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV (${plan}) está ativa até ${fmtDate(sub.expiresAt)}. Qualquer coisa, chama a gente por aqui.`;
+  return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV, ${plan}, está ativa até ${fmtDate(sub.expiresAt)}. Qualquer coisa, chama a gente por aqui.`;
 }
 
 
