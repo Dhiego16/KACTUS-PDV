@@ -34,16 +34,16 @@ export function readJsonBody(req: ApiRequest): Record<string, unknown> {
 }
 
 export function clientIp(req: ApiRequest): string {
-  // Header da plataforma primeiro; XFF cru: último salto (o primeiro é
-  // forjável pelo cliente e furava limite por IP).
-  const vercel = req.headers['x-vercel-forwarded-for'];
-  const real = req.headers['x-real-ip'];
-  const pick = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v || '').split(',')[0].trim();
-  if (pick(vercel)) return pick(vercel);
-  if (pick(real)) return pick(real);
-  const fwd = req.headers['x-forwarded-for'];
-  const list = (Array.isArray(fwd) ? fwd.join(',') : fwd || '').split(',').map((x) => x.trim()).filter(Boolean);
-  return list[list.length - 1] || req.socket?.remoteAddress || 'unknown';
+  // Só o IP que a nossa borda gravou: o Worker da Cloudflare apaga
+  // qualquer header de IP vindo do cliente (x-vercel-forwarded-for da
+  // era Vercel, x-real-ip, x-forwarded-for — todos forjáveis) e grava
+  // x-pdv-client-ip a partir do cf-connecting-ip, assinado; a Edge
+  // Function confere a assinatura antes de repassar (chamada direta à
+  // Edge sem assinatura cai no cf-connecting-ip do par real).
+  const v = req.headers['x-pdv-client-ip'];
+  const ip = (Array.isArray(v) ? v[0] : v || '').split(',')[0].trim();
+  if (/^[0-9a-fA-F:.]{3,45}$/.test(ip)) return ip;
+  return req.socket?.remoteAddress || 'unknown';
 }
 
 /** Encoder de valor em filtro PostgREST (encodeURIComponent deixa ()'*!). */

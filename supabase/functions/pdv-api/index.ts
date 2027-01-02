@@ -27,7 +27,31 @@ Deno.serve(async (request: Request) => {
   if (raw) { try { body = JSON.parse(raw); } catch { body = raw; } }
   const headers: Record<string, string> = {};
   request.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
-  if (headers['cf-connecting-ip']) headers['x-real-ip'] = headers['cf-connecting-ip'];
+  // IP confiável: o Worker grava x-pdv-client-ip a partir do
+  // cf-connecting-ip da borda e assina com segredo compartilhado.
+  // Assinatura válida = veio do Worker. Sem assinatura válida
+  // (chamada direta à Edge), vale o cf-connecting-ip que a
+  // Cloudflare do Supabase pôs com o IP real de quem conectou.
+  // Header de IP mandado pelo cliente nunca é aceito.
+  const ipSecret = Deno.env.get('PDV_IP_SIGNING_SECRET') || '';
+  const claimedIp = headers['x-pdv-client-ip'] || '';
+  const claimedSig = headers['x-pdv-client-ip-sig'] || '';
+  let ipOk = false;
+  if (ipSecret && claimedIp && /^[0-9a-f]{64}$/.test(claimedSig)) {
+    try {
+      const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(ipSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+      const sigBytes = new Uint8Array(claimedSig.match(/../g)!.map((h) => parseInt(h, 16)));
+      ipOk = await crypto.subtle.verify('HMAC', key, sigBytes, new TextEncoder().encode(claimedIp));
+    } catch { ipOk = false; }
+  }
+  if (!ipOk) {
+    if (headers['cf-connecting-ip']) headers['x-pdv-client-ip'] = headers['cf-connecting-ip'];
+    else delete headers['x-pdv-client-ip'];
+  }
+  delete headers['x-pdv-client-ip-sig'];
+  delete headers['x-vercel-forwarded-for'];
+  delete headers['x-real-ip'];
+  delete headers['x-forwarded-for'];
   let status = 200;
   let payload: unknown = {};
   const outHeaders = new Headers({ 'Content-Type': 'application/json' });

@@ -56,27 +56,59 @@ export function createWhatsappOfficialHandler(deps:SupabaseDeps|null,env:Record<
     if(!cfg.enabled||cfg.mode!=='oficial')return send(res,200,{ok:true,sent:0,skipped:'desligado'});
     if(missing.length||!accessToken)return send(res,200,{ok:true,sent:0,skipped:'incompleto',missing});
     if(isStoreClosedWa())return send(res,200,{ok:true,sent:0,skipped:'loja-fechada'});
-    const rows=await deps.rest('notifications?status=eq.pendente&phone=neq.&select=*&order=created_at.asc&limit=20') as Row[];
+    const rows=await deps.rest(`notifications?status=eq.pendente&phone=neq.&and=(or(claim_until.is.null,claim_until.lt.${encodeURIComponent(new Date().toISOString())}),or(claim_by.is.null,claim_by.neq.whatsapp-oficial-enviando))&select=*&order=created_at.asc&limit=20`) as Row[];
     let sent=0; const errors:string[]=[];
     for(const n of Array.isArray(rows)?rows:[]){
       const restricted=n.kind==='unitv'||n.reminder_type||String(n.id).startsWith('shof-')||n.created_by_id==='shoficina';
       if(restricted&&!isBusinessTime())continue;
+      // Envio anterior incerto (Meta pode ter aceito e a gravação
+      // falhou): nunca reenviar, para não duplicar para o cliente.
+      if(n.claim_by==='whatsapp-oficial-enviando')continue;
+      const phone=normalizeWaPhone(str(n.phone));
       const now=new Date(), until=new Date(now.getTime()+5*60000).toISOString();
       const claimed=await deps.rest(`notifications?id=eq.${encodeURIComponent(str(n.id))}&status=eq.pendente&or=(claim_until.is.null,claim_until.lt.${encodeURIComponent(now.toISOString())})`,{method:'PATCH',body:{claim_by:'whatsapp-oficial',claim_name:'WhatsApp oficial Meta',claim_at:now.toISOString(),claim_until:until},prefer:'return=representation'}) as Row[];
       if(!Array.isArray(claimed)||!claimed.length)continue;
+      // Telefone ruim não trava a fila: marca o erro, segura só esta
+      // mensagem por 24h e segue para as outras.
+      if(phone.length<12||phone.length>13||!phone.startsWith('55')){
+        const msg='Telefone inválido para WhatsApp oficial; conferir o cadastro.';
+        errors.push(msg);
+        await deps.rest(`notifications?id=eq.${encodeURIComponent(str(n.id))}`,{method:'PATCH',body:{official_status:'falhou',official_error:msg,auto_error:msg,claim_by:'whatsapp-oficial',claim_until:new Date(Date.now()+24*3600000).toISOString()},prefer:'return=minimal'}).catch(()=>{});
+        continue;
+      }
+      let messageId='';
       try{
-        const phone=normalizeWaPhone(str(n.phone));
         let within=false;
         try{const conv=await deps.rest(`whatsapp_official_conversations?phone=eq.${encodeURIComponent(phone)}&select=last_inbound_at`) as Row[];const last=Array.isArray(conv)?Date.parse(str(conv[0]?.last_inbound_at)):NaN;within=Number.isFinite(last)&&Date.now()-last<24*3600000}catch{}
-        const messageId=await metaSend({phoneNumberId:cfg.phoneNumberId,token:accessToken,fetchFn,graphVersion:env.WHATSAPP_GRAPH_VERSION,payload:buildWaPayload({phone,message:str(n.message),within24h:within,templateName:n.kind==='unitv'?cfg.templateUnitv:cfg.templateOs,language:cfg.templateLanguage})});
-        await deps.rest(`notifications?id=eq.${encodeURIComponent(str(n.id))}`,{method:'PATCH',body:{status:'enviado',sent_via:'oficial',sent_at:new Date().toISOString(),official_message_id:messageId,official_status:'aceito',official_error:null,auto_error:null,claim_by:null,claim_name:null,claim_at:null,claim_until:null},prefer:'return=minimal'});
-        sent++;
+        // Marca "enviando" antes de chamar a Meta: se cair depois do
+        // aceite e antes de gravar, a próxima rodada não reenvia.
+        await deps.rest(`notifications?id=eq.${encodeURIComponent(str(n.id))}`,{method:'PATCH',body:{claim_by:'whatsapp-oficial-enviando',claim_until:new Date(Date.now()+30*60000).toISOString()},prefer:'return=minimal'});
+        messageId=await metaSend({phoneNumberId:cfg.phoneNumberId,token:accessToken,fetchFn,graphVersion:env.WHATSAPP_GRAPH_VERSION,payload:buildWaPayload({phone,message:str(n.message),within24h:within,templateName:n.kind==='unitv'?cfg.templateUnitv:cfg.templateOs,language:cfg.templateLanguage})});
       }catch(e){
         const msg=e instanceof Error?e.message:'Falha no WhatsApp oficial.';
         errors.push(msg);
-        await deps.rest(`notifications?id=eq.${encodeURIComponent(str(n.id))}`,{method:'PATCH',body:{official_status:'falhou',official_error:msg,auto_error:cfg.fallbackLocal?`Oficial falhou; reserva atual pode enviar. ${msg}`:msg,claim_by:null,claim_name:null,claim_at:null,claim_until:null},prefer:'return=minimal'}).catch(()=>{});
-        if(!cfg.fallbackLocal)break;
+        if(msg.startsWith('Meta recusou')){
+          // Meta recusou de verdade: seguro tentar depois, com
+          // espera de 15 min e sem bloquear o resto da fila.
+          await deps.rest(`notifications?id=eq.${encodeURIComponent(str(n.id))}`,{method:'PATCH',body:{official_status:'falhou',official_error:msg,auto_error:cfg.fallbackLocal?`Oficial falhou; reserva atual pode enviar. ${msg}`:msg,claim_by:cfg.fallbackLocal?null:'whatsapp-oficial',claim_name:cfg.fallbackLocal?null:'WhatsApp oficial Meta',claim_at:cfg.fallbackLocal?null:now.toISOString(),claim_until:cfg.fallbackLocal?null:new Date(Date.now()+15*60000).toISOString()},prefer:'return=minimal'}).catch(()=>{});
+        }else{
+          // Rede/timeout: a Meta pode ter aceito. Mantém a marca de
+          // envio incerto para não duplicar; fica visível no erro.
+          await deps.rest(`notifications?id=eq.${encodeURIComponent(str(n.id))}`,{method:'PATCH',body:{official_error:`Envio incerto (não reenviado para não duplicar): ${msg}`,auto_error:`Envio oficial incerto; conferir antes de reenviar. ${msg}`,claim_by:'whatsapp-oficial-enviando',claim_until:new Date(Date.now()+24*3600000).toISOString()},prefer:'return=minimal'}).catch(()=>{});
+        }
+        continue;
       }
+      // Meta aceitou: gravar com retentativa. Se o banco falhar, a
+      // marca "enviando" fica e a mensagem não é reenviada.
+      let gravou=false;
+      for(let tentativa=0;tentativa<3&&!gravou;tentativa++){
+        try{
+          await deps.rest(`notifications?id=eq.${encodeURIComponent(str(n.id))}`,{method:'PATCH',body:{status:'enviado',sent_via:'oficial',sent_at:new Date().toISOString(),official_message_id:messageId,official_status:'aceito',official_error:null,auto_error:null,claim_by:null,claim_name:null,claim_at:null,claim_until:null},prefer:'return=minimal'});
+          gravou=true;
+        }catch{/* tenta de novo */}
+      }
+      if(gravou)sent++;
+      else errors.push('Meta aceitou mas não consegui gravar; mensagem marcada como envio incerto para não duplicar.');
     }
     return send(res,200,{ok:true,sent,errors});
    }

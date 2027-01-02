@@ -33,6 +33,7 @@ export function createWhatsappWebhookHandler(deps:SupabaseDeps|null,env:Record<s
   const sigHeader=req.headers['x-hub-signature-256']; const signature=Array.isArray(sigHeader)?sigHeader[0]:sigHeader||'';
   if(!verifyMetaSignature(raw,signature,appSecret))return send(res,403,{error:'assinatura recusada'});
   let payload:any; try{payload=JSON.parse(raw)}catch{return send(res,400,{error:'json inválido'})}
+  let falhas=0;
   for(const entry of payload?.entry||[])for(const change of entry?.changes||[]){
    const value=change?.value||{};
    for(const st of value.statuses||[]){
@@ -43,16 +44,20 @@ export function createWhatsappWebhookHandler(deps:SupabaseDeps|null,env:Record<s
      if(status==='entregue')body.official_delivered_at=at;
      if(status==='lido'){body.official_read_at=at;body.official_delivered_at=at}
      if(status==='falhou')body.official_error=str(st.errors?.[0]?.message||st.errors?.[0]?.title||'Meta informou falha na entrega.');
-     await deps.rest(`notifications?official_message_id=eq.${encodeURIComponent(str(st.id))}`,{method:'PATCH',body,prefer:'return=minimal'}).catch(()=>{});
+     await deps.rest(`notifications?official_message_id=eq.${encodeURIComponent(str(st.id))}`,{method:'PATCH',body,prefer:'return=minimal'}).catch(()=>{falhas++});
    }
    for(const msg of value.messages||[]){
      const phone=normalizeWaPhone(str(msg.from)); if(!phone||!msg.id)continue;
      const at=msg.timestamp?new Date(Number(msg.timestamp)*1000).toISOString():new Date().toISOString();
      const text=str(msg.text?.body||msg.button?.text||msg.interactive?.button_reply?.title||msg.interactive?.list_reply?.title||`[${str(msg.type)||'mensagem'} recebida]`);
-     await deps.rest('whatsapp_official_conversations?on_conflict=phone',{method:'POST',body:{phone,last_inbound_at:at,last_message_id:str(msg.id),updated_at:new Date().toISOString()},prefer:'resolution=merge-duplicates,return=minimal'}).catch(()=>{});
-     await deps.rest('whatsapp_official_replies?on_conflict=id',{method:'POST',body:{id:str(msg.id),phone,body:text.slice(0,2000),received_at:at},prefer:'resolution=ignore-duplicates,return=minimal'}).catch(()=>{});
+     await deps.rest('whatsapp_official_conversations?on_conflict=phone',{method:'POST',body:{phone,last_inbound_at:at,last_message_id:str(msg.id),updated_at:new Date().toISOString()},prefer:'resolution=merge-duplicates,return=minimal'}).catch(()=>{falhas++});
+     await deps.rest('whatsapp_official_replies?on_conflict=id',{method:'POST',body:{id:str(msg.id),phone,body:text.slice(0,2000),received_at:at},prefer:'resolution=ignore-duplicates,return=minimal'}).catch(()=>{falhas++});
    }
   }
+  // Falha ao gravar responde erro para a Meta reenviar o evento
+  // (as gravações são idempotentes); responder 200 perdia a
+  // resposta do cliente para sempre.
+  if(falhas)return send(res,500,{error:'falha ao gravar evento'});
   return send(res,200,{ok:true});
  }
 }

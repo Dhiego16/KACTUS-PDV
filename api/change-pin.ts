@@ -115,12 +115,27 @@ export function createSupabaseChangePinHandler(deps: SupabaseDeps | null) {
           return;
         }
         const cred = target.credential;
+        // Mesma trava do login: reserva a tentativa antes de conferir
+        // (teto de 5 mesmo em paralelo; travado nem confere). Antes as
+        // falhas eram contadas mas o bloqueio nunca era conferido, e
+        // uma sessão aberta tentava o PIN atual sem limite.
+        if (cred?.salt && cred?.hash) {
+          const allowed = await deps.rpc('auth_begin_login_attempt', { p_user_id: userId });
+          if (allowed !== true) {
+            verifyPin(currentPin, { salt: '00'.repeat(16), hash: '00'.repeat(64) });
+            send(res, 401, { error: GENERIC_LOGIN_ERROR });
+            return;
+          }
+        }
         const ok =
           cred?.salt && cred?.hash
             ? verifyPin(currentPin, { salt: cred.salt, hash: cred.hash })
             : SEED_USER_IDS.includes(userId) && bootstrapPin() !== null && currentPin === bootstrapPin();
         if (!ok) {
-          await deps.rpc('auth_record_login_failure', { p_user_id: userId }).catch(() => null);
+          // Com hash, a reserva acima já contou a tentativa.
+          if (!(cred?.salt && cred?.hash)) {
+            await deps.rpc('auth_record_login_failure', { p_user_id: userId }).catch(() => null);
+          }
           send(res, 401, { error: GENERIC_LOGIN_ERROR });
           return;
         }
