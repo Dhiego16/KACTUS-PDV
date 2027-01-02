@@ -14,14 +14,14 @@ const ids = (tabs) => tabs.map((t) => t.id);
 // Dono: sem Venda (pos) nem Venda de aparelho (devices), pedido do
 // Dhiego em 02/01/2027; celular Painel/OS/Caixa/Receber + Mais.
 assert.deepEqual(ids(menu.visibleTabsForRole('admin')), [
-  'dashboard', 'orders', 'cash', 'receivables',
-  'stock', 'customers', 'compat', 'subscriptions', 'nfse', 'notices',
-]);
+  'orders', 'customers', 'compat', 'stock', 'subscriptions',
+  'dashboard', 'cash', 'receivables', 'nfse', 'notices',
+], 'Dono na ordem agrupada atendimento, loja, financeira, sistema');
 let bottom = menu.bottomTabsForRole('admin');
 assert.deepEqual(ids(bottom.main), ['dashboard', 'orders', 'cash', 'receivables']);
 assert.deepEqual(ids(bottom.more), [
-  'stock', 'customers', 'compat', 'subscriptions', 'nfse', 'notices',
-], 'restante do Dono fica no Mais, sem Venda nem Aparelho');
+  'customers', 'compat', 'stock', 'subscriptions', 'nfse', 'notices',
+], 'Mais do Dono na ordem agrupada, sem Venda nem Aparelho');
 assert.ok(ids(menu.visibleTabsForRole('caixa')).includes('pos'), 'atendente continua com Venda');
 assert.ok(ids(menu.visibleTabsForRole('caixa')).includes('devices'), 'atendente continua com Venda de aparelho');
 
@@ -31,6 +31,13 @@ assert.ok(!ids(menu.visibleTabsForRole('caixa')).includes('dashboard'));
 bottom = menu.bottomTabsForRole('caixa');
 assert.deepEqual(ids(bottom.main), ['orders', 'pos', 'cash', 'devices']);
 assert.ok(ids(bottom.more).includes('notices'), 'Configurações da atendente no Mais');
+assert.deepEqual(ids(menu.visibleTabsForRole('caixa')), [
+  'orders', 'pos', 'devices', 'customers', 'compat', 'stock',
+  'subscriptions', 'cash', 'receivables', 'nfse', 'notices',
+], 'atendente na ordem agrupada, Venda e Aparelho no atendimento');
+assert.deepEqual(ids(bottom.more), [
+  'customers', 'compat', 'stock', 'subscriptions', 'receivables', 'nfse', 'notices',
+], 'Mais da atendente na ordem agrupada');
 assert.ok(ids(bottom.more).includes('nfse') && ids(bottom.more).includes('subscriptions'));
 
 // Técnico: só OS, Compatibilidade e Configurações, todas na barrinha.
@@ -68,4 +75,7 @@ assert.match(css, /bottom: calc\(16px \+ env\(safe-area-inset-bottom\)\)/, 'barr
 assert.match(css, /calc\(144px \+ env\(safe-area-inset-bottom\)\)/, 'respiro no fim das telas do celular');
 assert.match(css, /var\(--nav-count, 5\)/, 'lente usa a contagem de abas do login');
 
+assert.match(app, /menu-sep/, 'espacinho entre grupos no PC');
+assert.match(app, /menu-sep-more/, 'espacinho entre grupos no Mais do celular');
+assert.match(css, /\.sidebar \{\n  width: 96px;/, 'barrinha não alargou');
 console.log('menuNav ok');

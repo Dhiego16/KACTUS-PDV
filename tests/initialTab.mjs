@@ -24,8 +24,8 @@ assert.doesNotMatch(app, /role === 'admin' \? 'dashboard' : 'orders'/);
 // As telas iniciais são visíveis para cada função no menu
 // (régua das abas em src/menuNav.ts desde a remodelagem de 02/01/2027).
 const menuNav = readFileSync('src/menuNav.ts', 'utf8');
-assert.match(menuNav, /\{ id: 'pos', label: 'PDV — Caixa', short: 'PDV', roles: \['caixa'\] \}/); // Dono sem Venda (02/01/2027)
-assert.match(menuNav, /\{ id: 'orders', label: 'Ordens de serviço', short: 'OS', roles: \['admin', 'caixa', 'tecnico'\] \}/);
-assert.match(menuNav, /\{ id: 'dashboard', label: 'Painel do dono', short: 'Painel', roles: \['admin'\] \}/);
+assert.match(menuNav, /\{ id: 'pos', label: 'PDV — Caixa', short: 'PDV', roles: \['caixa'\], group: 'atendimento' \}/); // Dono sem Venda (02/01/2027)
+assert.match(menuNav, /\{ id: 'orders', label: 'Ordens de serviço', short: 'OS', roles: \['admin', 'caixa', 'tecnico'\], group: 'atendimento' \}/);
+assert.match(menuNav, /\{ id: 'dashboard', label: 'Painel do dono', short: 'Painel', roles: \['admin'\], group: 'financeira' \}/);
 
 console.log('initialTab: ok');

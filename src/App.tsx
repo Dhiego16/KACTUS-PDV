@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DB, User } from './types';
 import { loadDB, localCacheSavedAt, normalizeDB, refreshOrderNoticeMessages, roleLabel, saveDB, canSeeProduct, uid } from './store';
 import { clearLocalSnapshot, loadLocalSnapshot, shouldUseSnapshot, snapshotRecordCount } from './localSnapshot';
@@ -1200,9 +1200,12 @@ export default function App() {
           </div>
         </div>
         <nav aria-label="Navegação principal">
-          {visibleTabs.map((t) => (
+          {visibleTabs.map((t, i) => (
+            <Fragment key={t.id}>
+              {i > 0 && visibleTabs[i - 1].group !== t.group && (
+                <span className="menu-sep" aria-hidden="true" />
+              )}
             <button
-              key={t.id}
               className={tab === t.id ? 'active' : ''}
               title={tabLabelForRole(t.id, t.label, user.role)}
               aria-current={tab === t.id ? 'page' : undefined}
@@ -1214,6 +1217,7 @@ export default function App() {
                 <span className={`badge${t.id === 'stock' ? ' badge-red' : ''}`}>{badgeFor(t.id)}</span>
               )}
             </button>
+            </Fragment>
           ))}
         </nav>
         <div className="foot">
@@ -1277,8 +1281,11 @@ export default function App() {
         <div className="more-panel" aria-hidden={!showMoreTabs}>
           <div className="more-panel-inner">
             {moreTabs.map((t, i) => (
+              <Fragment key={t.id}>
+                {i > 0 && moreTabs[i - 1].group !== t.group && (
+                  <span className="menu-sep-more" aria-hidden="true" />
+                )}
               <button
-                key={t.id}
                 tabIndex={showMoreTabs ? 0 : -1}
                 style={{ '--i': i } as React.CSSProperties}
                 className={tab === t.id ? 'active' : ''}
@@ -1287,6 +1294,7 @@ export default function App() {
                 <span className="more-item-label"><MenuIcon id={t.id} size={20} />{tabLabelForRole(t.id, t.label, user.role)}</span>
                 {badgeFor(t.id) > 0 && <span className={`badge${t.id === 'stock' ? ' badge-red' : ''}`}>{badgeFor(t.id)}</span>}
               </button>
+              </Fragment>
             ))}
             <p
               className="more-cloud small"

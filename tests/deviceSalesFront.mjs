@@ -185,7 +185,7 @@ t('termo novo sem ressalva de seminovo; 1 mês no singular; 0 sem garantia', () 
 
 t('aba Venda de aparelho: dono e atendente veem, técnico não; tela ligada', () => {
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.match(readFileSync('src/menuNav.ts', 'utf8'), /\{ id: 'devices', label: 'Venda de aparelho', short: 'Aparelho', roles: \['caixa'\] \}/); // Dono sem Venda de aparelho (02/01/2027)
+  assert.match(readFileSync('src/menuNav.ts', 'utf8'), /\{ id: 'devices', label: 'Venda de aparelho', short: 'Aparelho', roles: \['caixa'\], group: 'atendimento' \}/); // Dono sem Venda de aparelho (02/01/2027)
   assert.match(app, /import\('\.\/components\/DeviceSales'\)/);
   assert.match(app, /tab === 'devices' && <DeviceSales/);
   // Barrinha: nome curto 'Aparelho', completo na dica (menuNav).
