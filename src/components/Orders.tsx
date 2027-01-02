@@ -12,6 +12,7 @@ import { assistanceCustomers, hasExactCustomer, searchCustomers } from '../custo
 import { LIST_PAGE_SIZE, nextShown, pageOf } from '../pagination';
 import PendingOrders from './PendingOrders';
 import NfsePanel from './NfsePanel';
+import { BrandInput } from './BrandInput';
 import { canDeleteOrderRole, deleteOrderFromDb, orderDeleteBlocker, orderDeleteConfirmText } from '../orderDelete';
 import { nfseOrderState } from '../nfse';
 
@@ -350,6 +351,11 @@ function OrderForm({
   // assinante UniTV misturado — só cliente da assistência com nome
   // parecido aparece; sem nome igual, botão de adicionar novo cliente.
   const assistance = useMemo(() => assistanceCustomers(db), [db]);
+  // Marcas já usadas (OS + vendas de aparelho) para as sugestões.
+  const usedBrands = useMemo(
+    () => [...db.orders, ...(db.deviceSales ?? [])].map((x) => x.deviceBrand),
+    [db],
+  );
   const initialCustomer = initialCustomerId
     ? assistance.find((c) => c.id === initialCustomerId)
     : undefined;
@@ -538,7 +544,7 @@ function OrderForm({
             </div>
           )}
           <div className="grid-4">
-            <div className="field"><label>Marca</label><input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="Samsung, Apple…" /></div>
+            <div className="field"><label>Marca</label><BrandInput value={brand} onChange={setBrand} usedBrands={usedBrands} /></div>
             <div className="field"><label>Modelo</label><input value={model} onChange={(e) => setModel(e.target.value)} placeholder="Galaxy A14, iPhone 11…" /></div>
             <div className="field"><label>IMEI (opcional)</label><input value={imei} onChange={(e) => setImei(e.target.value)} /></div>
             {canSeeDevicePassword(user.role) && (

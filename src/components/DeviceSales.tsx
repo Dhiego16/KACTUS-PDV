@@ -10,6 +10,7 @@ import { LIST_PAGE_SIZE, nextShown, pageOf } from '../pagination';
 import { reserveSaleNumber, reserveDeviceSaleNumber, DataEpochChangedError } from '../cloud';
 import { confirmPopup } from '../popupQueue';
 import { PrintDoc, PrintPreview } from './PrintDoc';
+import { BrandInput } from './BrandInput';
 import { OS_PRINT_FORMAT } from '../printFormat';
 
 // Venda de aparelhos (desenho aprovado pelo Dhiego em 29/12/2026,
@@ -437,6 +438,11 @@ function DeviceSaleForm({
   // sem despejar a base e sem assinante UniTV misturado; sem nome
   // igual, botão de adicionar novo cliente.
   const assistance = useMemo(() => assistanceCustomers(db), [db]);
+  // Marcas já usadas (vendas de aparelho + OS) para as sugestões.
+  const usedBrands = useMemo(
+    () => [...(db.deviceSales ?? []), ...db.orders].map((x) => x.deviceBrand),
+    [db],
+  );
   const [customerId, setCustomerId] = useState('');
   const [customerQuery, setCustomerQuery] = useState('');
   const selectedCustomer = assistance.find((c) => c.id === customerId);
@@ -683,7 +689,7 @@ function DeviceSaleForm({
           <div className="grid-4">
             <div className="field">
               <label>Marca</label>
-              <input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="Samsung, Apple…" />
+              <BrandInput value={brand} onChange={setBrand} usedBrands={usedBrands} />
             </div>
             <div className="field">
               <label>Modelo</label>
