@@ -433,9 +433,11 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
           <div className="field"><label>Buscar OS, cliente, número ou chave</label>
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar…" />
           </div>
-          <div className="field"><label>Mês para exportar (contador)</label>
-            <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-          </div>
+          {user.role === 'admin' && (
+            <div className="field"><label>Mês para exportar (contador)</label>
+              <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+            </div>
+          )}
         </div>
         <div className="actions">
           {([
@@ -449,13 +451,17 @@ export default function NfseTab({ db, user, onInvoicesChanged }: {
           ] as [Filter, string][]).map(([id, label]) => (
             <button key={id} className={filter === id ? 'btn' : 'btn secondary'} onClick={() => setFilter(id)}>{label}</button>
           ))}
-          <button className="btn secondary" onClick={() => baixar(
-            `nfse-lista-${month}.csv`,
-            new Blob([nfseMonthCsv(invoices, db.orders, month)], { type: 'text/csv' }),
-          )}>Exportar lista do mês</button>
-          <button className="btn secondary" disabled={busy === 'xmls'} onClick={() => void exportarXmls()}>
-            {busy === 'xmls' ? 'Exportando…' : 'Baixar XMLs do mês'}
-          </button>
+          {user.role === 'admin' && (
+            <>
+              <button className="btn secondary" onClick={() => baixar(
+                `nfse-lista-${month}.csv`,
+                new Blob([nfseMonthCsv(invoices, db.orders, month)], { type: 'text/csv' }),
+              )}>Exportar lista do mês</button>
+              <button className="btn secondary" disabled={busy === 'xmls'} onClick={() => void exportarXmls()}>
+                {busy === 'xmls' ? 'Exportando…' : 'Baixar XMLs do mês'}
+              </button>
+            </>
+          )}
           {user.role === 'admin' && (
             <button className="btn secondary" disabled={busy === 'sync-cancel'} onClick={() => void conferirCancelamentos()}>
               {busy === 'sync-cancel' ? 'Conferindo cancelamentos…' : 'Conferir cancelamentos no sistema nacional'}

@@ -112,11 +112,11 @@ export default function Stock({
                     onChange={(e) => update((d) => { const x = d.products.find((y) => y.id === p.id); if (x) x.targetStock = Number(e.target.value) > 0 ? Number(e.target.value) : undefined; })} />
                   {p.supplier && <div className="muted small">{p.supplier}</div>}
                 </td>
-                <td><button className="link-btn" onClick={async () => {
+                <td>{user.role === 'admin' && <button className="link-btn" onClick={async () => {
                   const inUse = db.orders.some((o) => o.parts.some((x) => x.productId === p.id));
                   if (inUse) { await alertPopup(`Não dá para excluir ${p.name}: ela já foi usada numa OS. Zere o estoque se não quiser mais vender.`); return; }
                   if (await confirmPopup(`Excluir ${p.name} do estoque?`, 'Excluir produto')) update((d) => { d.products = d.products.filter((x) => x.id !== p.id); });
-                }}>Excluir</button></td>
+                }}>Excluir</button>}</td>
               </tr>
             ))}
             {filtered.length === 0 && <tr><td colSpan={8}><div className="empty">Nenhum produto. Cadastre peças e acessórios para vender e usar nas OS.</div></td></tr>}

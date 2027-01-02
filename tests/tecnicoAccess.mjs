@@ -18,13 +18,13 @@ for (const t of ['dashboard', 'pos', 'cash', 'stock', 'customers', 'subscription
   assert.equal(ra.tabAllowedForRole(t, 'caixa'), true);
 }
 assert.equal(ra.tabLabelForRole('notices', 'Avisos e configurações', 'tecnico'), 'Configurações');
-assert.equal(ra.tabLabelForRole('notices', 'Avisos e configurações', 'caixa'), 'Avisos e configurações');
+assert.equal(ra.tabLabelForRole('notices', 'Avisos e configurações', 'caixa'), 'Configurações'); // atendente também só senha (02/01/2027)
 assert.equal(ra.shortTabLabelForRole('notices', 'Avisos', 'tecnico'), 'Config.');
 
 const app = fs.readFileSync('src/App.tsx', 'utf8');
 assert.match(app, /\{ id: 'stock', label: 'Estoque', roles: \['admin', 'caixa'\] \}/, 'estoque fora do técnico');
-assert.match(app, /user\.role === 'tecnico' \? <TechnicianSettings/, 'técnico cai na configuração básica');
-assert.match(app, /user\.role !== 'tecnico' && <StatusToasts/, 'sem toast de aviso para o técnico');
+assert.match(app, /settingsOnlyRole\(user\.role\) \? <TechnicianSettings/, 'técnico/atendente caem na configuração básica');
+assert.match(app, /user\.role === 'admin' && <StatusToasts/, 'toast de aviso só do Dono');
 
 const settings = fs.readFileSync('src/components/TechnicianSettings.tsx', 'utf8');
 assert.match(settings, /Trocar minha senha/);

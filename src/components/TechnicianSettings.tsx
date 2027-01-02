@@ -3,12 +3,15 @@ import type { User } from '../types';
 import { getIdToken } from '../cloud';
 import { newPinError } from '../pinPolicy';
 import { alertPopup } from '../popupQueue';
+import { roleLabel } from '../store';
 
 /**
- * Configurações básicas do Técnico (31/12/2026): só trocar a própria
- * senha. Sem avisos, mensagens automáticas, dados da loja ou equipe —
- * isso é do dono/atendente. O servidor já só aceita troca da própria
- * senha com a atual (api/change-pin); aqui é a tela mínima.
+ * Configurações básicas do Técnico (31/12/2026) e da Atendente
+ * (02/01/2027): só trocar a própria senha. Sem avisos, mensagens
+ * automáticas, dados da loja ou equipe — isso é só do Dono. O
+ * servidor só aceita troca da própria senha com a atual
+ * (api/change-pin) e barra gravar configuração/dados da loja e
+ * editar/descartar aviso com esses logins; aqui é a tela mínima.
  */
 export default function TechnicianSettings({ user }: { user: User }) {
   const [currentPin, setCurrentPin] = useState('');
@@ -68,7 +71,7 @@ export default function TechnicianSettings({ user }: { user: User }) {
   return (
     <div>
       <h1>Configurações</h1>
-      <p className="subtitle">{user.name} • Técnico</p>
+      <p className="subtitle">{user.name} • {roleLabel(user.role)}</p>
       <div className="panel" style={{ maxWidth: 520 }}>
         <h2>Trocar minha senha</h2>
         <form onSubmit={submit}>

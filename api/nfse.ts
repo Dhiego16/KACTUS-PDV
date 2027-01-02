@@ -320,6 +320,9 @@ export function createNfseHandler(
       }
 
       if (action === 'xmls') {
+        if (caller.user.role !== 'admin') {
+          return send(res, 403, { error: 'Exportar os XMLs do mês é só do Dono.' });
+        }
         const month = str(body.month);
         if (!/^\d{4}-\d{2}$/.test(month)) return send(res, 400, { error: 'Informe o mês (AAAA-MM).' });
         const rows = (await deps.rest(
@@ -749,6 +752,9 @@ export function createNfseHandler(
       }
 
       if (action === 'cancel') {
+        if (caller.user.role !== 'admin') {
+          return send(res, 403, { error: 'Cancelar nota fiscal é só do Dono.' });
+        }
         const invoiceId = str(body.invoiceId);
         const reasonCode = num(body.reasonCode);
         const reason = str(body.reason).trim();

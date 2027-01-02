@@ -504,6 +504,7 @@ await t('exportação do mês: CSV e ZIP de XMLs', async () => {
 
 await t('endpoint lista/XMLs do mês e rascunho automático incompleto', async () => {
   const users = {
+    'u-admin': { id: 'u-admin', authUuid: '00000000-0000-4000-8000-000000000001', name: 'Dono', role: 'admin', active: true },
     'u-caixa': { id: 'u-caixa', authUuid: '00000000-0000-4000-8000-000000000002', name: 'Atendente', role: 'caixa', active: true },
     'u-tecnico': { id: 'u-tecnico', authUuid: '00000000-0000-4000-8000-000000000003', name: 'Técnico', role: 'tecnico', active: true },
   };
@@ -549,7 +550,17 @@ await t('endpoint lista/XMLs do mês e rascunho automático incompleto', async (
   const list = await call(users['u-caixa'], { action: 'list' });
   assert.equal(list.status, 200);
   assert.equal(list.payload.invoices.length, 1);
-  const xmls = await call(users['u-caixa'], { action: 'xmls', month: '2026-12' });
+  // Ideia 4 (02/01/2027): exportar XMLs do mês e cancelar nota é só
+  // do Dono; atendente continua listando, rascunhando e emitindo.
+  const xmlsCaixa = await call(users['u-caixa'], { action: 'xmls', month: '2026-12' });
+  assert.equal(xmlsCaixa.status, 403, 'atendente não exporta XMLs do mês');
+  const cancelCaixa = await call(users['u-caixa'], {
+    action: 'cancel', invoiceId: 'i1', reasonCode: 1,
+    reason: 'nota emitida em duplicidade para a mesma OS',
+  });
+  assert.equal(cancelCaixa.status, 403, 'atendente não cancela nota');
+  const xmls = await call(users['u-admin'], { action: 'xmls', month: '2026-12' });
+  assert.equal(xmls.status, 200);
   assert.equal(xmls.payload.files.length, 1);
   assert.equal(xmls.payload.files[0].xml, '<NFSe/>');
   // Rascunho automático incompleto (só nome, serviço zerado) entra na fila.

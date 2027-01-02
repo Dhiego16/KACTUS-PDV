@@ -309,7 +309,7 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
             )}
           </>
         )}
-        {invoice?.hasXml && (
+        {invoice?.hasXml && user.role === 'admin' && (
           <button className="btn secondary" disabled={busy !== ''} onClick={() => void nfseDownloadXml(invoice.id).catch((e) => setError(e instanceof Error ? e.message : 'Falha no XML.'))}>
             Baixar XML (arquivo do contador)
           </button>
@@ -329,7 +329,7 @@ export default function NfsePanel({ db, order, user, onEmitted, onChanged }: {
         )}
       </div>
 
-      {invoice?.status === 'autorizada' && (
+      {invoice?.status === 'autorizada' && user.role === 'admin' && (
         <div style={{ marginTop: 12 }}>
           <div className="grid-2">
             <div className="field"><label>Motivo do cancelamento</label>

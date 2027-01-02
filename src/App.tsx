@@ -34,7 +34,7 @@ import { SkeletonAba } from './components/Skeleton';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
 import { initialTabForRole, type AppTab } from './initialTab';
-import { shortTabLabelForRole, tabAllowedForRole, tabLabelForRole } from './roleAccess';
+import { settingsOnlyRole, shortTabLabelForRole, tabAllowedForRole, tabLabelForRole } from './roleAccess';
 import {
   deveEnviarAutomatico, gatewayDefinirOficial, gatewayEnviar, gatewayEstadoEnvio,
   gatewayStatus, loadWhatsappConfig,
@@ -257,10 +257,14 @@ export default function App() {
     function gerarAvisosUnitv() {
       const atual = dbRef.current;
       const novos = planUnitvNotices(atual);
-      const velhos = staleUnitvNoticeIds(atual);
+      // Descartar aviso velho e reescrever texto de pendente é só do
+      // Dono (02/01/2027): a atendente não vê nem edita aviso, e o
+      // servidor barra — gerar esse diff no aparelho dela envenenaria
+      // a fila offline. Aviso novo ela continua gerando normalmente.
+      const velhos = user?.role === 'admin' ? staleUnitvNoticeIds(atual) : [];
       // Pendente segurado que atravessou o vencimento: texto no
       // tempo certo ("venceu em", pedido do Dhiego em 02/01/2027).
-      const textos = refreshUnitvNoticeMessages(atual);
+      const textos = user?.role === 'admin' ? refreshUnitvNoticeMessages(atual) : [];
       if (!novos.length && !velhos.length && !textos.length) return;
       update((d) => {
         for (const n of novos) {
@@ -504,11 +508,13 @@ export default function App() {
               const x = d.notifications.find((y) => y.id === reparo.id);
               if (x && x.status === 'pendente') {
                 x.phone = reparo.phone;
-                x.message = reparo.message;
+                // Texto do aviso só o Dono edita (servidor barra a
+                // atendente); telefone é reparo operacional do sync.
+                if (user?.role === 'admin') x.message = reparo.message;
                 delete x.autoError;
               }
             }
-            for (const id of velhos) {
+            for (const id of user?.role === 'admin' ? velhos : []) {
               const x = d.notifications.find((y) => y.id === id);
               if (x && x.status === 'pendente') x.status = 'descartado';
             }
@@ -1137,7 +1143,7 @@ export default function App() {
       : id === 'subscriptions'
       ? subsBadge
       : id === 'notices'
-      ? (user.role === 'tecnico' ? 0 : db.notifications.filter((n) => n.status === 'pendente').length)
+      ? (user.role === 'admin' ? db.notifications.filter((n) => n.status === 'pendente').length : 0)
       : id === 'stock'
         ? db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length
         : 0;
@@ -1145,7 +1151,7 @@ export default function App() {
   return (
     <div className="shell">
       <PopupHost />
-      {user.role !== 'tecnico' && <StatusToasts db={db} user={user} onOpenNotices={() => setTab('notices')} />}
+      {user.role === 'admin' && <StatusToasts db={db} user={user} onOpenNotices={() => setTab('notices')} />}
       <aside className="sidebar">
         <div className="brand">
           <img src={LOGO_DATA_URI} alt="Kactu's Assistência Técnica" />
@@ -1158,7 +1164,7 @@ export default function App() {
           {visibleTabs.map((t) => (
             <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
               {tabLabelForRole(t.id, t.label, user.role)}
-              {t.id === 'notices' && user.role !== 'tecnico' && db.notifications.filter((n) => n.status === 'pendente').length > 0 && (
+              {t.id === 'notices' && user.role === 'admin' && db.notifications.filter((n) => n.status === 'pendente').length > 0 && (
                 <span className="badge">{db.notifications.filter((n) => n.status === 'pendente').length}</span>
               )}
               {t.id === 'stock' && db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length > 0 && (
@@ -1207,7 +1213,7 @@ export default function App() {
         {tab === 'devices' && <DeviceSales db={db} update={update} user={user} />}
         {tab === 'receivables' && <Receivables db={db} update={update} user={user} />}
         {tab === 'nfse' && <NfseTab db={db} user={user} onInvoicesChanged={setNfseInvoices} />}
-        {tab === 'notices' && (user.role === 'tecnico' ? <TechnicianSettings user={user} /> : <Notifications db={db} update={update} user={user} onOwnerSessionsRevoked={logout} />)}
+        {tab === 'notices' && (settingsOnlyRole(user.role) ? <TechnicianSettings user={user} /> : <Notifications db={db} update={update} user={user} onOwnerSessionsRevoked={logout} />)}
         </Suspense>
       </main>
       {/* Barrinha liquid glass do celular: uma cápsula só. Ao tocar em
