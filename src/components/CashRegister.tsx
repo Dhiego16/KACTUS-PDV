@@ -3,6 +3,7 @@ import type { DB, User } from '../types';
 import { brl, cashSalesTotal, expectedCashBalance, fmtDateTime, nonCashSalesTotal, todayISO, uid } from '../store';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import DayClose from './DayClose';
+import DaySummary from './DaySummary';
 
 export default function CashRegister({
   db,
@@ -92,7 +93,9 @@ export default function CashRegister({
       <h1>Caixa</h1>
       <p className="subtitle">Abertura e fechamento do caixa do dia, sangria e suprimento. O saldo esperado conta só o dinheiro da gaveta (abertura + vendas em dinheiro + suprimento − despesas − sangrias); Pix e cartão aparecem separados e não entram no esperado.</p>
 
-      <DayClose db={db} />
+      {/* Resumo do dia é só do Dono (02/01/2027): contagem por forma,
+          sem gaveta. A atendente segue com o fechamento dela. */}
+      {user.role === 'admin' ? <DaySummary db={db} /> : <DayClose db={db} />}
 
       {!openSession && (
         <div className="panel">
