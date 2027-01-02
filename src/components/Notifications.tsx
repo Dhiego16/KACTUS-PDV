@@ -21,6 +21,7 @@ import NfseCertificate from './NfseCertificate';
 import WhatsappOfficial from './WhatsappOfficial';
 import PasskeyOwner from './PasskeyOwner';
 import { normalizeWhatsappOfficialConfig, WHATSAPP_OFFICIAL_ENABLED } from '../whatsappOfficial';
+import { ordenarAvisosPorData } from '../noticesOrder';
 import {
   listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, verificarAtualizacaoPrograma, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
   type InstalledPrinter, type PrinterKind,
@@ -581,7 +582,7 @@ export default function Notifications({
             </div>
           </div>
           {db.notifications.length === 0 && <p className="muted">Nenhum aviso gerado ainda. Abra uma OS ou mude o status de uma OS existente.</p>}
-          {db.notifications.map((n) => (
+          {ordenarAvisosPorData(db.notifications).map((n) => (
             <div key={n.id} style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <strong>{n.kind === 'unitv' ? (n.title || 'UniTV') : `OS #${n.orderNumber}`} — {n.phone || 'cliente sem telefone (aviso interno)'}</strong>
