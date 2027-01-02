@@ -57,4 +57,14 @@ assert.match(mobile, /\.pin-liquid\.bubble \{ height: 204px; \}/, 'área cresce 
 assert.match(mobile, /\.pin-liquid\.bubble\.ok \.pin-bubble \{[^}]*46, 204, 113/, 'detalhe verde no acerto');
 assert.match(mobile, /\.pin-liquid\.bubble\.error \.pin-bubble \{[^}]*255, 77, 77/, 'detalhe vermelho no erro');
 assert.match(base, /\.pin-bubble \{ display: none; \}/, 'PC sem bolha, campo como sempre');
+// Bug 02/01/2027: verde preso ao sair. Entrar, sair (inclusive
+// encerrar sessões, que chama logout), trocar senha obrigatória e
+// cancelar/expirar QR voltam ao login com caixinhas limpas.
+assert.match(app, /function resetPinBubble\(\) \{\s*setPin\(''\);\s*setPinPhase\('typing'\);\s*setPinFocused\(false\);\s*pinAutoTriedRef\.current = '';/, 'reset zera PIN, fase, foco e guarda automática');
+assert.match(app, /function enterApp\([^)]*\) \{\s*resetPinBubble\(\);/, 'entrar verde já zera a bolha');
+assert.match(app, /function logout\(\) \{[\s\S]*?setUser\(null\);\s*setUsername\(''\);\s*resetPinBubble\(\);/, 'sair volta com caixinhas vazias, sem verde preso');
+assert.match(app, /onOwnerSessionsRevoked=\{logout\}/, 'encerrar sessões usa o mesmo sair zerado');
+assert.match(app, /setMustChange\(null\);\s*resetPinBubble\(\);/, 'troca obrigatória volta limpa ao login');
+assert.match(app, /setApprovalQr\(null\); resetPinBubble\(\); setLoginError\(''\); \}\}>Cancelar/, 'cancelar QR volta limpo');
+assert.match(app, /setApprovalQr\(null\);\s*resetPinBubble\(\);\s*setLoginError\(err instanceof Error/, 'QR expirado volta limpo');
 console.log('pinLiquid ok');

@@ -89,6 +89,15 @@ export default function App() {
   const [pinPhase, setPinPhase] = useState<'typing' | 'checking' | 'ok' | 'error'>('typing');
   const pinInputRef = useRef<HTMLInputElement | null>(null);
   const pinAutoTriedRef = useRef('');
+  // Volta ao login sempre com a bolha zerada (bug 02/01/2027): sem
+  // isto o verde do acerto ficava preso ao sair e as caixinhas só
+  // reapareciam depois de errar a senha.
+  function resetPinBubble() {
+    setPin('');
+    setPinPhase('typing');
+    setPinFocused(false);
+    pinAutoTriedRef.current = '';
+  }
   const [loginError, setLoginError] = useState('');
   // Aprovação por QR: PIN certo no PC/programa instalado, Face ID no iPhone.
   const [approvalQr, setApprovalQr] = useState<{ pendingToken: string; approvalId: string; qrUrl: string } | null>(null);
@@ -658,6 +667,7 @@ export default function App() {
   // Senha fraca/óbvia (mustChangePin) não entra: vai para a tela de
   // troca obrigatória antes de qualquer uso.
   function enterApp(u: User, mustChangePin: boolean, currentPin = '') {
+    resetPinBubble();
     saveSessionMarker(u, mustChangePin);
     if (mustChangePin) {
       setMustChange({ user: u, currentPin });
@@ -782,6 +792,7 @@ export default function App() {
         if (!vivo) return;
         clearInterval(timer);
         setApprovalQr(null);
+        resetPinBubble();
         setLoginError(err instanceof Error ? err.message : 'Este QR expirou. Digite o PIN de novo.');
       }
     }, 2000);
@@ -977,6 +988,7 @@ export default function App() {
         return;
       }
       setMustChange(null);
+      resetPinBubble();
       setNewPin('');
       setNewPin2('');
       setLoginError('Senha trocada. Entre com a senha nova.');
@@ -1014,7 +1026,10 @@ export default function App() {
     setDb(seed);
     setUser(null);
     setUsername('');
-    setPin('');
+    resetPinBubble();
+    setLoginError('');
+    setLoggingIn(false);
+    setApprovalQr(null);
   }
 
   if (approveParam) {
@@ -1149,7 +1164,7 @@ export default function App() {
               <div dangerouslySetInnerHTML={{ __html: qrSvg(approvalQr.qrUrl, 52) }} />
               <p className="muted">Aguardando confirmação no iPhone…</p>
               <p><a href={approvalQr.qrUrl} target="_blank" rel="noreferrer">Estou no iPhone do Dono: confirmar aqui</a></p>
-              <button className="link-btn" onClick={() => setApprovalQr(null)}>Cancelar</button>
+              <button className="link-btn" onClick={() => { setApprovalQr(null); resetPinBubble(); setLoginError(''); }}>Cancelar</button>
             </div>
           )}
         </div>
