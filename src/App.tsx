@@ -52,7 +52,8 @@ import {
   claimNotification, getIdToken, heartbeatWhatsappSender, registrarBloqueioWhatsapp,
 } from './cloud';
 import {
-  closureHoldsAutoNotice, planUnitvNotices, staleUnitvNoticeIds, unitvNoticeSendable,
+  closureHoldsAutoNotice, planUnitvNotices, refreshUnitvNoticeMessages,
+  staleUnitvNoticeIds, unitvNoticeSendable,
 } from './unitvNotices';
 import {
   isShofNotice, planShofNotices, repararAvisosShof, shofNoticeSendable,
@@ -257,7 +258,10 @@ export default function App() {
       const atual = dbRef.current;
       const novos = planUnitvNotices(atual);
       const velhos = staleUnitvNoticeIds(atual);
-      if (!novos.length && !velhos.length) return;
+      // Pendente segurado que atravessou o vencimento: texto no
+      // tempo certo ("venceu em", pedido do Dhiego em 02/01/2027).
+      const textos = refreshUnitvNoticeMessages(atual);
+      if (!novos.length && !velhos.length && !textos.length) return;
       update((d) => {
         for (const n of novos) {
           if (!d.notifications.some((y) => y.id === n.id)) d.notifications.unshift(n);
@@ -265,6 +269,10 @@ export default function App() {
         for (const id of velhos) {
           const x = d.notifications.find((y) => y.id === id);
           if (x && x.status === 'pendente') x.status = 'descartado';
+        }
+        for (const t of textos) {
+          const x = d.notifications.find((y) => y.id === t.id);
+          if (x && x.status === 'pendente') x.message = t.message;
         }
       });
     }

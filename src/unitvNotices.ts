@@ -81,16 +81,46 @@ export function unitvNoticeAgeDays(
   return Math.round(ms / 86400000);
 }
 
-/** Texto do aviso automático: só data explícita, sem "vence hoje"/
- * "venceu ontem" — se a entrega segurar no feriado e sair dias
- * depois, a mensagem continua verdadeira. */
+/** Frase do vencimento no tempo certo (pedido do Dhiego em
+ * 02/01/2027: aviso do Carlos, vencido em 01/01, dizia "tem
+ * vencimento em 01/01/2027" — o certo é "venceu em"). Data futura
+ * = "vence em"; hoje = "vence hoje"; passada = "venceu em". */
+export function unitvVencimentoPhrase(expiresAt: string, today: string = todayISO()): string {
+  const exp = expiresAt.slice(0, 10);
+  const data = fmtDate(expiresAt);
+  if (exp > today) return `vence em ${data}`;
+  if (exp === today) return `vence hoje (${data})`;
+  return `venceu em ${data}`;
+}
+
 function unitvNoticeMessage(
-  s: Subscription, name: string, shopName: string,
+  s: Subscription, name: string, shopName: string, today: string = todayISO(),
 ): string {
   const first = (name || '').trim().split(/\s+/)[0] || 'tudo bem';
   const price = s.price > 0 ? s.price : planPrice(s.plan);
   const plan = `plano ${PLAN_LABELS[s.plan].toLowerCase()} (${brl(price)})`;
-  return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV (${plan}) tem vencimento em ${fmtDate(s.expiresAt)}. Quer renovar pra não ficar sem? É só responder aqui que a gente ativa pra você.`;
+  const vencido = s.expiresAt.slice(0, 10) < today;
+  return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV (${plan}) ${unitvVencimentoPhrase(s.expiresAt, today)}. Quer renovar pra ${vencido ? 'voltar a assistir' : 'não ficar sem'}? É só responder aqui que a gente ativa pra você.`;
+}
+
+/** Aviso pendente segurado (feriado/PC desligado) pode atravessar o
+ * vencimento com o texto no tempo errado. Reescreve só a frase do
+ * vencimento dos pendentes para o tempo de hoje, preservando o
+ * resto do texto (inclusive edição manual). Retorna só os que
+ * mudaram. */
+export function refreshUnitvNoticeMessages(
+  db: UnitvDb, today: string = todayISO(),
+): Array<{ id: string; message: string }> {
+  const out: Array<{ id: string; message: string }> = [];
+  for (const n of db.notifications) {
+    if (n.kind !== 'unitv' || n.status !== 'pendente' || !n.cycleExpiresAt) continue;
+    const data = fmtDate(n.cycleExpiresAt).replace(/\//g, '\\/');
+    const re = new RegExp(`(?:tem vencimento em|vence em|venceu em) ${data}|vence hoje \\(${data}\\)`);
+    if (!re.test(n.message)) continue;
+    const message = n.message.replace(re, unitvVencimentoPhrase(n.cycleExpiresAt, today));
+    if (message !== n.message) out.push({ id: n.id, message });
+  }
+  return out;
 }
 
 export function unitvNoticesEnabled(settings: Settings): boolean {
@@ -147,7 +177,7 @@ export function planUnitvNotices(
       orderId: '',
       orderNumber: 0,
       phone,
-      message: unitvNoticeMessage(s, name, db.settings.shopName),
+      message: unitvNoticeMessage(s, name, db.settings.shopName, today),
       status: 'pendente',
       createdAt: nowISO,
     });
