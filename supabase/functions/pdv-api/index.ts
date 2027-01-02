@@ -4,7 +4,15 @@
 // com PDV_JWT_SECRET mapeado para o nome que o código espera.
 import { Buffer } from 'node:buffer';
 (globalThis as any).Buffer = Buffer;
-(globalThis as any).process = { env: { ...Deno.env.toObject(), SUPABASE_JWT_SECRET: Deno.env.get('PDV_JWT_SECRET') } };
+// node-forge (rota fiscal) referencia window ao carregar no bundle
+// da Edge; sem isso a rota inteira caía com 503 (02/01/2027).
+if (typeof (globalThis as any).window === 'undefined') (globalThis as any).window = globalThis;
+(globalThis as any).process = {
+  env: { ...Deno.env.toObject(), SUPABASE_JWT_SECRET: Deno.env.get('PDV_JWT_SECRET') },
+  // node-forge decide Node x navegador por process.versions.node;
+  // sem isso ele procura window e a rota fiscal cai com 503.
+  versions: { node: '20.0.0' },
+};
 const routes: Record<string, () => Promise<any>> = {
   'login': () => import('../../../api/login.ts'),
   'refresh': () => import('../../../api/refresh.ts'),

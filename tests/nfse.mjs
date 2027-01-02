@@ -2,7 +2,7 @@
 // DPS assinada, cancelamento e endpoint com deps falsas. Sintético:
 // nenhum certificado real, nenhuma rede, nenhuma nota de verdade.
 import { buildSync } from 'esbuild';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import forge from 'node-forge';
@@ -932,3 +932,14 @@ await t('descartar rascunho: só rascunho não emitido, OS volta sem nota e auto
 });
 
 console.log(`nfse: ${n} testes ok`);
+
+// Regressão 02/01/2027: rota fiscal 503 na Edge por 'node-forge'
+// pelado (Deno não resolve). O deploy da Edge tem que reescrever
+// para npm: e a mensagem de exclusão não pode culpar a internet.
+{
+  const deploy = readFileSync('scripts/deploy-edge.py', 'utf8');
+  assert.match(deploy, /npm:node-forge@1\.7\.0\/lib\/index\.js/);
+  const orders = readFileSync('src/components/Orders.tsx', 'utf8');
+  assert.doesNotMatch(orders, /conferir a nota fiscal desta OS agora\. Tente de novo com internet/);
+  assert.match(orders, /servidor de notas não respondeu/);
+}

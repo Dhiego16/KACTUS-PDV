@@ -776,7 +776,7 @@ function OrderDetail({
         return;
       }
     } catch {
-      await alertPopup('Não deu para conferir a nota fiscal desta OS agora. Tente de novo com internet.');
+      await alertPopup('Não deu para conferir a nota fiscal desta OS agora: o servidor de notas não respondeu. Tente de novo em instantes.');
       return;
     } finally {
       setDeleting(false);
