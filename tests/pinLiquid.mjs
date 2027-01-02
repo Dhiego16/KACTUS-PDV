@@ -35,32 +35,28 @@ assert.match(mobile, /\.pin-liquid\.complete \.pin-boxes \{ --pin-gap: 3px; \}/,
 assert.match(mobile, /prefers-reduced-motion/, 'respeita reduzir movimento');
 
 
-// Bolha fiel ao vídeo (02/01/2027): círculo grande de vidro com anel
-// no centro, confere sozinho ao completar, verde no acerto, vermelho
-// no erro e volta para digitar limpo. Só celular; PC intacto.
+// Bolha ao conferir (02/01/2027): junta tudo, carregamento no centro,
+// verde no acerto, vermelho no erro e volta para digitar limpo.
 assert.match(app, /pinPhase !== 'typing' \? ` bubble \$\{pinPhase\}`/, 'bolha nos estados de conferência');
-assert.match(app, /className="pin-bubble"/, 'círculo de vidro da bolha');
-assert.match(app, /pinPhase === 'checking' && <span className="pin-spinner" \/>/, 'anel de carregamento no centro');
-assert.match(app, /matchMedia\('\(max-width: 820px\)'\)/, 'conferência automática só no celular');
-assert.match(app, /pin\.length < 6 \|\| !username\.trim\(\)/, 'automático só com PIN completo e usuário');
-assert.match(app, /setTimeout\(\(\) => \{ void login\(\); \}, 700\)/, 'confere sozinho após pausa curta, sem tocar Entrar');
-assert.match(app, /pinAutoTriedRef\.current ===/, 'não repete sozinho o mesmo PIN mantido em erro de internet/limite');
+assert.match(app, /setPinPhase\('checking'\)/, 'carregando ao conferir');
+assert.match(app, /pinPhase === 'checking' && <span className="pin-spinner" \/>/, 'carregamento no centro da bolha');
 assert.match(app, /async function pinOk\(\) \{ setPinPhase\('ok'\)/, 'verde quando a senha está certa');
 assert.match(app, /function pinFail\(clear: boolean\) \{\s*setPinPhase\('error'\)/, 'vermelho quando errada');
-assert.match(app, /if \(clear\) \{ setPin\(''\);[\s\S]{0,120}setPinPhase\('typing'\)/, 'erro limpa e volta para digitar');
+assert.match(app, /if \(clear\) setPin\(''\);[\s\S]{0,80}setPinPhase\('typing'\)/, 'erro limpa e volta para digitar');
 assert.match(app, /pinFail\(res\.status !== 503 && res\.status !== 429\)/, 'só senha errada limpa; indisponível/limite mantém');
 assert.match(app, /readOnly=\{pinPhase !== 'typing'\}/, 'não digita durante a conferência');
-assert.match(mobile, /\.pin-bubble \{[^}]*width: 188px; height: 188px; border-radius: 50%/, 'círculo grande igual ao vídeo');
-assert.match(mobile, /\.pin-bubble \{[^}]*border: 1px solid rgba\(210, 232, 255/, 'borda fina clara do vidro');
-assert.match(mobile, /\.pin-spinner \{[^}]*width: 92px; height: 92px/, 'anel grande no centro');
-assert.match(mobile, /\.pin-liquid\.bubble \{ height: 204px; \}/, 'área cresce para caber a bolha');
-assert.match(mobile, /\.pin-liquid\.bubble\.ok \.pin-bubble \{[^}]*46, 204, 113/, 'detalhe verde no acerto');
-assert.match(mobile, /\.pin-liquid\.bubble\.error \.pin-bubble \{[^}]*255, 77, 77/, 'detalhe vermelho no erro');
-assert.match(base, /\.pin-bubble \{ display: none; \}/, 'PC sem bolha, campo como sempre');
+assert.match(mobile, /\.pin-liquid\.bubble \.pin-boxes \{[^}]*max-width: 132px/, 'caixinhas se juntam numa bolha');
+assert.match(mobile, /\.pin-liquid\.bubble\.ok \.pin-box \{[^}]*46, 204, 113/, 'detalhe verde no acerto');
+assert.match(mobile, /\.pin-liquid\.bubble\.error \.pin-box \{[^}]*255, 77, 77/, 'detalhe vermelho no erro');
+assert.match(base, /\.pin-bubble-status \{ display: none; \}/, 'PC sem bolha, campo como sempre');
+// Volta ao primeiro modelo (02/01/2027): sem círculo grande do vídeo
+// e sem conferência automática; confere ao tocar Entrar.
+assert.doesNotMatch(mobile, /\.pin-bubble \{[^}]*188px/, 'sem círculo grande do vídeo');
+assert.doesNotMatch(app, /pinAutoTriedRef/, 'sem conferência automática ao completar');
 // Bug 02/01/2027: verde preso ao sair. Entrar, sair (inclusive
 // encerrar sessões, que chama logout), trocar senha obrigatória e
 // cancelar/expirar QR voltam ao login com caixinhas limpas.
-assert.match(app, /function resetPinBubble\(\) \{\s*setPin\(''\);\s*setPinPhase\('typing'\);\s*setPinFocused\(false\);\s*pinAutoTriedRef\.current = '';/, 'reset zera PIN, fase, foco e guarda automática');
+assert.match(app, /function resetPinBubble\(\) \{\s*setPin\(''\);\s*setPinPhase\('typing'\);\s*setPinFocused\(false\);\s*\}/, 'reset zera PIN, fase e foco');
 assert.match(app, /function enterApp\([^)]*\) \{\s*resetPinBubble\(\);/, 'entrar verde já zera a bolha');
 assert.match(app, /function logout\(\) \{[\s\S]*?setUser\(null\);\s*setUsername\(''\);\s*resetPinBubble\(\);/, 'sair volta com caixinhas vazias, sem verde preso');
 assert.match(app, /onOwnerSessionsRevoked=\{logout\}/, 'encerrar sessões usa o mesmo sair zerado');

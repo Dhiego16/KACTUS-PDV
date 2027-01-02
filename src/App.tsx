@@ -81,14 +81,11 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [pin, setPin] = useState('');
   const [pinFocused, setPinFocused] = useState(false);
-  // Bolha do PIN no celular (02/01/2027, fiel ao vídeo de referência):
-  // ao completar, as caixinhas se fundem num círculo grande de vidro
-  // com anel de carregamento no centro e confere sozinho, sem tocar
-  // Entrar; verde se a senha estiver certa, vermelho se errada e
-  // volta para digitar novamente.
+  // Bolha do PIN no celular (02/01/2027): ao conferir, as caixinhas
+  // se juntam numa bolha com carregamento no centro; verde se a senha
+  // estiver certa, vermelho se errada e volta para digitar.
   const [pinPhase, setPinPhase] = useState<'typing' | 'checking' | 'ok' | 'error'>('typing');
   const pinInputRef = useRef<HTMLInputElement | null>(null);
-  const pinAutoTriedRef = useRef('');
   // Volta ao login sempre com a bolha zerada (bug 02/01/2027): sem
   // isto o verde do acerto ficava preso ao sair e as caixinhas só
   // reapareciam depois de errar a senha.
@@ -96,7 +93,6 @@ export default function App() {
     setPin('');
     setPinPhase('typing');
     setPinFocused(false);
-    pinAutoTriedRef.current = '';
   }
   const [loginError, setLoginError] = useState('');
   // Aprovação por QR: PIN certo no PC/programa instalado, Face ID no iPhone.
@@ -827,20 +823,19 @@ export default function App() {
   // hash scrypt no servidor e o cliente entra com o JWT devolvido.
   // Sem fallback local: 503 mostra o erro honesto e NÃO entra.
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  async function pinOk() { setPinPhase('ok'); await sleep(850); }
+  async function pinOk() { setPinPhase('ok'); await sleep(550); }
   function pinFail(clear: boolean) {
     setPinPhase('error');
     window.setTimeout(() => {
-      if (clear) { setPin(''); pinAutoTriedRef.current = ''; }
+      if (clear) setPin('');
       setPinPhase('typing');
       pinInputRef.current?.focus();
-    }, 1250);
+    }, 950);
   }
 
-  async function login(e?: React.FormEvent) {
-    e?.preventDefault();
+  async function login(e: React.FormEvent) {
+    e.preventDefault();
     if (loggingIn) return;
-    pinAutoTriedRef.current = `${username}\n${pin}`;
     setLoggingIn(true);
     setPinPhase('checking');
     setLoginError('');
@@ -931,23 +926,6 @@ export default function App() {
       setLoggingIn(false);
     }
   }
-
-  // Conferência automática no celular (02/01/2027): completou o PIN
-  // (mínimo 6, expansível), espera uma pausa curta de digitação para
-  // quem tem PIN maior continuar digitando e confere sozinho, igual
-  // ao vídeo. Só no celular; no PC o Entrar continua como sempre.
-  // A guarda evita repetir sozinho o mesmo PIN quando o erro mantém
-  // o digitado (internet/limite): aí só confere de novo se editar ou
-  // tocar Entrar.
-  useEffect(() => {
-    if (user || restoring || loggingIn || pinPhase !== 'typing') return;
-    if (pin.length < 6 || !username.trim()) return;
-    if (pinAutoTriedRef.current === `${username}\n${pin}`) return;
-    if (!window.matchMedia('(max-width: 820px)').matches) return;
-    const t = window.setTimeout(() => { void login(); }, 700);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pin, username, user, restoring, loggingIn, pinPhase]);
 
   // Troca obrigatória de senha fraca/óbvia: só libera o PDV depois de
   // trocar. Ao trocar, as sessões caem no servidor (token_version) —
@@ -1136,7 +1114,7 @@ export default function App() {
                     </span>
                   ))}
                 </div>
-                <div className="pin-bubble" aria-hidden="true">
+                <div className="pin-bubble-status" aria-hidden="true">
                   {pinPhase === 'checking' && <span className="pin-spinner" />}
                   {pinPhase === 'ok' && <span className="pin-check" />}
                   {pinPhase === 'error' && <span className="pin-cross" />}
