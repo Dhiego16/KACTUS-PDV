@@ -62,7 +62,7 @@ a { color: var(--blue-text); }
 /* PIN liquid glass: só no celular (media query abaixo). No PC as
    caixinhas nem aparecem e o campo de senha fica como sempre foi. */
 .pin-boxes { display: none; }
-.pin-bubble-status { display: none; }
+.pin-bubble { display: none; }
 .field { margin-bottom: 14px; }
 .field label { display: block; font-weight: 600; margin-bottom: 5px; font-size: 14px; }
 .field input, .field select, .field textarea {
@@ -1000,46 +1000,75 @@ kbd {
     border-top-right-radius: 6px; border-bottom-right-radius: 6px;
   }
 
-  /* Bolha única ao conferir (02/01/2027): caixinhas se juntam,
-     carregamento no centro, verde no acerto, vermelho no erro. */
-  .pin-liquid .pin-boxes { transition: gap .45s cubic-bezier(.34, 1.4, .64, 1), max-width .5s cubic-bezier(.34, 1.4, .64, 1), margin .5s ease; max-width: 100%; margin: 0 auto; }
-  .pin-liquid.bubble .pin-boxes { --pin-gap: 0px; max-width: 132px; }
-  .pin-liquid.bubble .pin-box { height: 60px; border-radius: 30px; }
-  .pin-liquid.bubble .pin-box:not(:first-child) { margin-left: -18px; border-left-color: transparent; }
-  .pin-liquid.bubble .pin-box:not(:last-child) { border-right-color: transparent; }
-  .pin-liquid.bubble .pin-dot { opacity: 0; transition: opacity .25s ease; }
-  .pin-bubble-status {
-    display: flex; position: absolute; inset: 0; z-index: 3;
-    align-items: center; justify-content: center; pointer-events: none;
-    opacity: 0; transition: opacity .3s ease .15s;
+  /* Bolha do vídeo de referência (02/01/2027): círculo grande de
+     vidro translúcido, borda fina clara, anel de carregamento no
+     centro, na paleta azul do PDV. As caixinhas se fundem e somem
+     dentro dele; verde no acerto, vermelho no erro. */
+  .pin-liquid { height: 60px; transition: height .55s cubic-bezier(.34, 1.3, .64, 1); }
+  .pin-liquid.bubble { height: 204px; }
+  .pin-liquid .pin-boxes {
+    position: absolute; left: 0; right: 0; top: 0;
+    transition: gap .45s cubic-bezier(.34, 1.4, .64, 1), opacity .35s ease, transform .55s cubic-bezier(.34, 1.3, .64, 1);
   }
-  .pin-liquid.bubble .pin-bubble-status { opacity: 1; }
+  .pin-liquid.bubble .pin-boxes { --pin-gap: 0px; opacity: 0; transform: translateY(72px) scale(.35); pointer-events: none; }
+  .pin-bubble {
+    display: flex; position: absolute; left: 50%; top: 50%; z-index: 3;
+    width: 188px; height: 188px; border-radius: 50%;
+    align-items: center; justify-content: center; pointer-events: none;
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(190, 220, 255, .28), rgba(125, 184, 236, .10) 45%, rgba(10, 22, 40, .18) 78%),
+      linear-gradient(165deg, rgba(125, 184, 236, .22), rgba(47, 127, 208, .08) 55%, rgba(255, 255, 255, .06));
+    border: 1px solid rgba(210, 232, 255, .72);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55),
+      inset 0 -26px 38px rgba(47, 127, 208, .22),
+      inset 0 18px 30px rgba(255, 255, 255, .10),
+      0 24px 48px rgba(0, 0, 0, .45), 0 0 44px rgba(47, 127, 208, .35);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
+    backdrop-filter: blur(14px) saturate(150%);
+    opacity: 0; transform: translate(-50%, -50%) scale(.32);
+    transition: opacity .4s ease, transform .55s cubic-bezier(.34, 1.3, .64, 1),
+      border-color .3s ease, box-shadow .3s ease, background .3s ease;
+  }
+  .pin-liquid.bubble .pin-bubble { opacity: 1; transform: translate(-50%, -50%) scale(1); }
   .pin-spinner {
-    width: 26px; height: 26px; border-radius: 50%;
-    border: 3px solid rgba(255, 255, 255, .35); border-top-color: #fff;
-    animation: pin-spin .7s linear infinite;
+    width: 92px; height: 92px; border-radius: 50%;
+    border: 5px solid rgba(255, 255, 255, .20); border-top-color: #fff;
+    animation: pin-spin .8s linear infinite;
   }
   @keyframes pin-spin { to { transform: rotate(360deg); } }
-  .pin-liquid.bubble.ok .pin-box {
-    border-color: rgba(46, 204, 113, .9);
-    background: linear-gradient(160deg, rgba(46, 204, 113, .55), rgba(39, 174, 96, .30));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 0 34px rgba(46, 204, 113, .55);
+  .pin-liquid.bubble.ok .pin-bubble {
+    border-color: rgba(46, 204, 113, .95);
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(190, 255, 220, .30), rgba(46, 204, 113, .14) 50%, rgba(8, 40, 24, .20) 80%),
+      linear-gradient(165deg, rgba(46, 204, 113, .34), rgba(39, 174, 96, .14));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55),
+      inset 0 -26px 38px rgba(39, 174, 96, .28),
+      0 24px 48px rgba(0, 0, 0, .45), 0 0 52px rgba(46, 204, 113, .55);
   }
-  .pin-liquid.bubble.error .pin-box {
-    border-color: rgba(255, 77, 77, .9);
-    background: linear-gradient(160deg, rgba(255, 77, 77, .55), rgba(192, 57, 43, .30));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 0 34px rgba(255, 77, 77, .55);
+  .pin-liquid.bubble.error .pin-bubble {
+    border-color: rgba(255, 77, 77, .95);
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(255, 210, 210, .30), rgba(255, 77, 77, .14) 50%, rgba(48, 10, 10, .20) 80%),
+      linear-gradient(165deg, rgba(255, 77, 77, .34), rgba(192, 57, 43, .14));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55),
+      inset 0 -26px 38px rgba(192, 57, 43, .28),
+      0 24px 48px rgba(0, 0, 0, .45), 0 0 52px rgba(255, 77, 77, .55);
+    animation: pin-bubble-shake .4s ease;
   }
-  .pin-liquid.bubble.error .pin-boxes { animation: pin-shake .4s ease; }
-  @keyframes pin-shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
-  .pin-check { width: 26px; height: 14px; border-left: 4px solid #fff; border-bottom: 4px solid #fff; transform: rotate(-45deg) translate(2px, -3px); border-radius: 2px; }
-  .pin-cross { position: relative; width: 24px; height: 24px; }
-  .pin-cross::before, .pin-cross::after { content: ''; position: absolute; left: 10px; top: 0; width: 4px; height: 24px; border-radius: 2px; background: #fff; }
+  @keyframes pin-bubble-shake {
+    0%, 100% { transform: translate(-50%, -50%) scale(1); }
+    25% { transform: translate(calc(-50% - 7px), -50%) scale(1); }
+    75% { transform: translate(calc(-50% + 7px), -50%) scale(1); }
+  }
+  .pin-check { width: 64px; height: 34px; border-left: 8px solid #fff; border-bottom: 8px solid #fff; transform: rotate(-45deg) translate(4px, -6px); border-radius: 4px; }
+  .pin-cross { position: relative; width: 58px; height: 58px; }
+  .pin-cross::before, .pin-cross::after { content: ''; position: absolute; left: 26px; top: 0; width: 7px; height: 58px; border-radius: 4px; background: #fff; }
   .pin-cross::before { transform: rotate(45deg); }
   .pin-cross::after { transform: rotate(-45deg); }
   @media (prefers-reduced-motion: reduce) {
     .pin-boxes, .pin-box { transition: none; }
-    .pin-spinner, .pin-liquid.bubble.error .pin-boxes { animation: none; }
+    .pin-spinner, .pin-liquid.bubble.error .pin-bubble { animation: none; }
+    .pin-liquid, .pin-bubble { transition: none; }
     .pin-box.active::before { animation: none; }
   }
 }
