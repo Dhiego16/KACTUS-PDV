@@ -59,6 +59,9 @@ a { color: var(--blue-text); }
 .login-card h1 { font-size: 22px; margin: 16px 0 22px; }
 .login-card .link-btn { display: block; margin: 16px auto 0; }
 .login-card p.sub { color: var(--muted); margin: 0 0 20px; }
+/* PIN liquid glass: só no celular (media query abaixo). No PC as
+   caixinhas nem aparecem e o campo de senha fica como sempre foi. */
+.pin-boxes { display: none; }
 .field { margin-bottom: 14px; }
 .field label { display: block; font-weight: 600; margin-bottom: 5px; font-size: 14px; }
 .field input, .field select, .field textarea {
@@ -923,6 +926,81 @@ kbd {
     -webkit-backdrop-filter: blur(18px) saturate(150%);
     backdrop-filter: blur(18px) saturate(150%);
     border: 1px solid rgba(255, 255, 255, .16);
+  }
+  /* PIN liquid glass no celular, tema escuro (02/01/2027, opção 1):
+     seis caixinhas de vidro na paleta do PDV; preenchidas se fundem
+     com ponte de vidro, a próxima acende com cursor e, ao completar
+     6, viram uma peça só. O campo real fica transparente por cima,
+     recebendo o teclado do aparelho; PIN maior que 6 expande. */
+  .pin-liquid { position: relative; }
+  .pin-liquid input {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    opacity: 0; border: none; background: transparent;
+    font-size: 16px; /* sem zoom forçado do iPhone */
+  }
+  .pin-boxes {
+    --pin-gap: 10px;
+    display: flex; gap: var(--pin-gap); justify-content: center;
+    transition: gap .45s cubic-bezier(.34, 1.4, .64, 1);
+  }
+  .pin-liquid.complete .pin-boxes { --pin-gap: 3px; }
+  .pin-box {
+    position: relative; flex: 1 1 0; max-width: 52px; height: 60px;
+    border-radius: 16px;
+    background: linear-gradient(160deg, rgba(125, 184, 236, .20), rgba(47, 127, 208, .07) 55%, rgba(255, 255, 255, .05));
+    border: 1px solid rgba(125, 184, 236, .38);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35),
+      inset 0 -14px 22px rgba(47, 127, 208, .16), 0 10px 24px rgba(0, 0, 0, .35);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    display: flex; align-items: center; justify-content: center;
+    transition: background .3s ease, border-color .3s ease,
+      border-radius .45s cubic-bezier(.34, 1.4, .64, 1), box-shadow .3s ease;
+  }
+  .pin-box .pin-dot {
+    width: 13px; height: 13px; border-radius: 50%; background: #fff;
+    box-shadow: 0 0 12px rgba(125, 184, 236, .95);
+  }
+  .pin-box.full {
+    background: linear-gradient(160deg, rgba(59, 140, 224, .55), rgba(47, 127, 208, .30));
+    border-color: rgba(125, 184, 236, .75);
+  }
+  .pin-box.bridge::after {
+    content: ''; position: absolute;
+    right: calc(-1 * var(--pin-gap) - 2px); top: 50%;
+    transform: translateY(-50%);
+    width: calc(var(--pin-gap) + 4px); height: 44%;
+    background: linear-gradient(180deg, rgba(59, 140, 224, .55), rgba(47, 127, 208, .30));
+    border-top: 1px solid rgba(125, 184, 236, .75);
+    border-bottom: 1px solid rgba(125, 184, 236, .75);
+    z-index: 2;
+  }
+  .pin-box.active {
+    border-color: var(--blue-text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45),
+      0 0 0 3px rgba(47, 127, 208, .35), 0 0 26px rgba(47, 127, 208, .55);
+  }
+  .pin-box.active::before {
+    content: ''; width: 3px; height: 44%; border-radius: 3px;
+    background: var(--blue-text);
+    box-shadow: 0 0 10px rgba(125, 184, 236, .9);
+    animation: pin-cursor 1.1s ease-in-out infinite;
+  }
+  @keyframes pin-cursor { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+  /* Completo: uma peça só de vidro, cantos internos retos. */
+  .pin-liquid.complete .pin-box {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45),
+      0 0 34px rgba(47, 127, 208, .45);
+  }
+  .pin-liquid.complete .pin-box:not(:first-child) {
+    border-top-left-radius: 6px; border-bottom-left-radius: 6px;
+  }
+  .pin-liquid.complete .pin-box:not(:last-child) {
+    border-top-right-radius: 6px; border-bottom-right-radius: 6px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pin-boxes, .pin-box { transition: none; }
+    .pin-box.active::before { animation: none; }
   }
 }
 

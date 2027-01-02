@@ -80,6 +80,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard');
   const [username, setUsername] = useState('');
   const [pin, setPin] = useState('');
+  const [pinFocused, setPinFocused] = useState(false);
   const [loginError, setLoginError] = useState('');
   // Aprovação por QR: PIN certo no PC/programa instalado, Face ID no iPhone.
   const [approvalQr, setApprovalQr] = useState<{ pendingToken: string; approvalId: string; qrUrl: string } | null>(null);
@@ -1055,7 +1056,37 @@ export default function App() {
             </div>
             <div className="field">
               <label>Senha</label>
-              <input type="password" value={pin} onChange={(e) => setPin(e.target.value)} placeholder="Digite sua senha" autoComplete="current-password" />
+              {/* PIN liquid glass só no celular (02/01/2027, opção 1
+                  aprovada): caixinhas de vidro por cima do campo real,
+                  que continua recebendo o teclado do aparelho. No PC
+                  as caixinhas somem e o campo fica como sempre foi. */}
+              <div className={`pin-liquid${pin.length >= 6 ? ' complete' : ''}`}>
+                <div className="pin-boxes" aria-hidden="true">
+                  {Array.from({ length: Math.max(6, pin.length) }, (_, i) => (
+                    <span
+                      key={i}
+                      className={
+                        'pin-box' +
+                        (i < pin.length ? ' full' : '') +
+                        (i < pin.length - 1 ? ' bridge' : '') +
+                        (pinFocused && i === pin.length && pin.length < 6 ? ' active' : '')
+                      }
+                    >
+                      {i < pin.length && <span className="pin-dot" />}
+                    </span>
+                  ))}
+                </div>
+                <input
+                  type="password"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                  onFocus={() => setPinFocused(true)}
+                  onBlur={() => setPinFocused(false)}
+                  placeholder="Digite sua senha"
+                  autoComplete="current-password"
+                  aria-label="Senha"
+                />
+              </div>
             </div>
             {loginError && <p className="error">{loginError}</p>}
             <button className="btn block" type="submit" disabled={loggingIn || restoring}>{restoring ? 'Verificando sessão…' : loggingIn ? 'Entrando…' : 'Entrar'}</button>
