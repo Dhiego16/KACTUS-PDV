@@ -59,11 +59,12 @@ t('conta a receber ligada bloqueia; cancelada não', () => {
   assert.equal(orderDeleteBlocker(db, order()), null);
 });
 
-t('confirmação diz número, cliente, sem volta e buraco na sequência', () => {
+t('confirmação diz número, cliente, sem volta e reaproveitamento', () => {
   const txt = orderDeleteConfirmText(order(), 'Maria Silva');
   assert.match(txt, /OS #10544 de Maria Silva/);
   assert.match(txt, /não tem volta/);
-  assert.match(txt, /buraco na sequência/);
+  assert.match(txt, /número 10544 será reaproveitado na próxima OS criada manualmente/);
+  assert.doesNotMatch(txt, /não é reaproveitado|buraco/);
   assert.doesNotMatch(txt, /SHOficina/);
 });
 
@@ -112,6 +113,41 @@ t('tela: botão só para o Dono, com confirmação e conferência de nota', () =
   assert.match(ui, /Excluir OS/);
   assert.match(ui, /nfseOrderState\(order\.id\)/);
   assert.match(ui, /confirmPopup\(orderDeleteConfirmText/);
+});
+
+t('servidor: número excluído entra na fila e a próxima manual pega ele', () => {
+  const sql = readFileSync('supabase/migrations/20270102000006_numeros_livres_os.sql', 'utf8');
+  // Fila persistida, ordem de liberação, sem duplicar número.
+  assert.match(sql, /create table if not exists private\.free_order_numbers/);
+  assert.match(sql, /unique \(data_epoch, number\)/);
+  // Excluir (só Dono) libera o número; travas e auditoria mantidas.
+  assert.match(sql, /only_admin: excluir OS/);
+  assert.match(sql, /order_delete_blocked: OS ligada a venda/);
+  assert.match(sql, /order_delete_blocked: OS com conta a receber/);
+  assert.match(sql, /order_delete_blocked: OS com nota fiscal/);
+  assert.match(sql, /'order_deleted'/);
+  assert.match(sql, /if private\.is_admin\(\) then\s+insert into private\.free_order_numbers/);
+  // Reserva consome o primeiro livre (ordem de liberação), atômica.
+  assert.match(sql, /for update/);
+  assert.match(sql, /order by seq asc/);
+  assert.match(sql, /delete from private\.free_order_numbers\s+where seq =/);
+  // Sem número livre: sequência normal maior existente/contador.
+  assert.match(sql, /greatest\(v_counter, coalesce\(p_floor, 1001\), v_maior \+ 1, 1001\)/);
+  // Importação SHOficina com número da fila tira ele da fila.
+  assert.match(sql, /after insert on public\.orders/);
+  assert.match(sql, /delete from private\.free_order_numbers\s+where number = new\.number/);
+  // Exclusão que sincronizou antes da fila entra pela auditoria.
+  assert.match(sql, /a\.action = 'order_deleted'/);
+  assert.match(sql, /not exists \(\s+select 1 from public\.orders/);
+});
+
+t('tela: contador local não pula número reaproveitado e fila sobe antes de reservar', () => {
+  const ui = readFileSync('src/components/Orders.tsx', 'utf8');
+  assert.match(ui, /d\.nextOrderNumber = Math\.max\(d\.nextOrderNumber, number \+ 1\)/);
+  assert.doesNotMatch(ui, /Math\.max\(d\.nextOrderNumber \+ 1, number \+ 1\)/);
+  const cloud = readFileSync('src/cloudSupabase.ts', 'utf8');
+  assert.match(cloud, /kind === 'order' && outbox\.length > 0/);
+  assert.match(cloud, /flushOutbox\(\)/);
 });
 
 console.log(`\n${n} testes de exclusão de OS verdes`);

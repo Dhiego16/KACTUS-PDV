@@ -244,7 +244,7 @@ export default function DeviceSales({
     <div>
       <div className="toolbar" style={{ marginBottom: 4 }}>
         <div>
-          <h1 style={{ margin: 0 }}>Aparelhos</h1>
+          <h1 style={{ margin: 0 }}>Venda de aparelho</h1>
           <p className="subtitle" style={{ margin: '2px 0 0' }}>
             Venda de aparelho novo ou seminovo, com documento e garantia.
           </p>

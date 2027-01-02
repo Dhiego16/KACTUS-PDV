@@ -1041,7 +1041,7 @@ export default function Notifications({
                       {shofSync.ultimoResumo.aparelhosNovos ?? 0} aparelho(s) novo(s) e{' '}
                       {shofSync.ultimoResumo.aparelhosAtualizados ?? 0} atualizado(s)
                       {(shofSync.ultimoResumo.aparelhosConferir ?? 0) > 0
-                        ? ` (${shofSync.ultimoResumo.aparelhosConferir} para conferir na aba Aparelhos, busca “conferir”)`
+                        ? ` (${shofSync.ultimoResumo.aparelhosConferir} para conferir na aba Venda de aparelho, busca “conferir”)`
                         : ''};{' '}
                       {shofSync.ultimoResumo.conflitos} conflito(s)
                       {(shofSync.ultimoResumo.avisosOs ?? 0) > 0

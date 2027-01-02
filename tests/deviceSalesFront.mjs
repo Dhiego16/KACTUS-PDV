@@ -1,5 +1,5 @@
 // Venda de aparelhos — front (30/12/2026, desenho aprovado pelo dono):
-// aba Aparelhos (dono/atendente), cliente digitando, IMEI de 15
+// aba Venda de aparelho (dono/atendente), cliente digitando, IMEI de 15
 // dígitos com trava de duplicado, novo/seminovo, valor/pagamento,
 // garantia editável, venda no caixa junto, documento A4 em 2 vias
 // com termo completo e reimpressão pela busca.
@@ -183,12 +183,12 @@ t('termo novo sem ressalva de seminovo; 1 mês no singular; 0 sem garantia', () 
   assert.match(zero, /vendido sem garantia da loja/);
 });
 
-t('aba Aparelhos: dono e atendente veem, técnico não; tela ligada', () => {
+t('aba Venda de aparelho: dono e atendente veem, técnico não; tela ligada', () => {
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.match(app, /\{ id: 'devices', label: 'Aparelhos', roles: \['admin', 'caixa'\] \}/);
+  assert.match(app, /\{ id: 'devices', label: 'Venda de aparelho', roles: \['admin', 'caixa'\] \}/);
   assert.match(app, /import\('\.\/components\/DeviceSales'\)/);
   assert.match(app, /tab === 'devices' && <DeviceSales/);
-  assert.match(app, /devices: 'Aparelhos'/);
+  assert.match(app, /devices: 'Venda de aparelho'/);
 });
 
 t('tela: cliente digitando, lista limpa, reimprimir, salvamento único', () => {

@@ -1288,6 +1288,24 @@ export async function initCloud(opts: {
 
   async function reserveNumber(kind: 'order' | 'sale' | 'deviceSale', localValue: number, localEpoch = 0): Promise<number | null> {
     if (stopped) return null;
+    // Número de OS excluída é reaproveitado pela fila do servidor:
+    // antes de reservar, espera a fila deste aparelho subir (ex.:
+    // excluiu a OS e já criou outra) para a exclusão liberar o
+    // número a tempo. Espera limitada: offline/diff preso não trava
+    // a criação — a reserva segue a sequência e o número liberado
+    // fica para a próxima manual.
+    if (kind === 'order' && outbox.length > 0) {
+      const limite = Date.now() + 3000;
+      let tentativas = 0;
+      while (outbox.length > 0 && !stopped && Date.now() < limite) {
+        if (!flushing) {
+          if (tentativas >= 2) break; // diff preso: não martela o servidor
+          tentativas += 1;
+          void flushOutbox();
+        }
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    }
     try {
       const { data, error } = await sb.rpc(
         kind === 'order'

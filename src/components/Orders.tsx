@@ -457,7 +457,9 @@ function OrderForm({
       deliveredAt: '',
       photos,
     };
-    update((d) => { d.orders.push(order); d.nextOrderNumber = Math.max(d.nextOrderNumber + 1, number + 1); });
+    // Número reaproveitado (excluído antes) é menor que o contador:
+    // o contador local não anda, senão a próxima manual pula número.
+    update((d) => { d.orders.push(order); d.nextOrderNumber = Math.max(d.nextOrderNumber, number + 1); });
     setSaving(false);
     onCreated(order);
   }
@@ -753,7 +755,8 @@ function OrderDetail({
   // Excluir OS: só o Dono vê o botão e o servidor bloqueia os outros.
   // Venda/conta a receber ligada ou nota fiscal (rascunho ou emitida)
   // bloqueiam com aviso simples. A exclusão sincroniza para os outros
-  // aparelhos sem ressuscitar e o contador não abaixa.
+  // aparelhos sem ressuscitar; o número liberado é reaproveitado na
+  // próxima OS manual (fila de números livres no servidor).
   const [deleting, setDeleting] = useState(false);
   async function deleteOrder() {
     if (deleting || !canDeleteOrderRole(user.role)) return;

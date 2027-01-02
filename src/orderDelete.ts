@@ -3,7 +3,9 @@
 // quebrar: venda ou conta a receber ligada e nota fiscal (rascunho ou
 // emitida, conferida no servidor) impedem a exclusão. Aviso pendente
 // da OS é descartado junto; aviso já enviado fica no histórico.
-// O contador de numeração NÃO abaixa: fica o buraco na sequência.
+// O número excluído é reaproveitado: entra na fila de números livres
+// no servidor e a próxima OS manual criada pega ele (correção do
+// Dhiego em 02/01/2027 — nada de ajustar contador na mão).
 import type { DB, ServiceOrder } from './types';
 
 export function canDeleteOrderRole(role: string): boolean {
@@ -40,7 +42,7 @@ export function orderDeleteConfirmText(order: ServiceOrder, customerName: string
   const lines = [
     `Excluir a OS #${order.number} de ${customerName || 'cliente sem nome'}?`,
     'Ela some do PDV e dos outros aparelhos e não tem volta.',
-    'O número não é reaproveitado: fica o buraco na sequência.',
+    `O número ${order.number} será reaproveitado na próxima OS criada manualmente.`,
   ];
   if (order.legacyId) {
     lines.push('Esta OS veio do SHOficina: se ela ainda existir lá, a sincronização pode trazer de volta.');
