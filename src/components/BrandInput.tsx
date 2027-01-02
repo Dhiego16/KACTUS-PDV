@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
-import { suggestBrands } from '../brandSuggestions';
+import { brandEnterPick, suggestBrands } from '../brandSuggestions';
 
 // Campo de marca com sugestões enquanto digita (02/01/2027):
-// "SA" mostra Samsung embaixo, tocar/clicar completa. No PC,
-// setas navegam, Enter completa e Esc fecha só a lista (sem
-// fechar o modal). O campo continua livre para marca fora da
+// "SA" mostra Samsung embaixo, tocar/clicar completa. Enter
+// logo depois de digitar o começo já completa com a primeira
+// sugestão (ajuste de 02/01/2027), sem precisar descer com a
+// seta; navegando com as setas, Enter completa a destacada.
+// Esc fecha só a lista (sem fechar o modal) e Enter nunca
+// salva o formulário. O campo continua livre para marca fora da
 // lista. Mesmo campo na Venda de aparelho e na Nova OS.
 export function BrandInput({
   value,
@@ -23,6 +26,8 @@ export function BrandInput({
     [open, value, usedBrands],
   );
 
+  const activeIndex = highlight >= 0 ? highlight : value.trim() ? 0 : -1;
+
   function pick(brand: string) {
     onChange(brand);
     setOpen(false);
@@ -38,16 +43,26 @@ export function BrandInput({
       setHighlight(-1);
       return;
     }
+    if (e.key === 'Enter') {
+      // Enter neste campo só completa a marca; nunca salva o
+      // formulário sem querer, mesmo sem sugestão na lista.
+      // Vale também para o Enter do teclado do celular.
+      e.preventDefault();
+      const chosen = brandEnterPick(value, suggestions, highlight);
+      if (chosen) pick(chosen);
+      return;
+    }
     if (suggestions.length === 0) return;
+    // Com texto digitado, a primeira sugestão já é a que o
+    // Enter completa, então ela aparece destacada e as setas
+    // partem dela.
+    const current = highlight >= 0 ? highlight : value.trim() ? 0 : -1;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setHighlight((h) => (h + 1) % suggestions.length);
+      setHighlight((current + 1) % suggestions.length);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setHighlight((h) => (h <= 0 ? suggestions.length - 1 : h - 1));
-    } else if (e.key === 'Enter' && highlight >= 0) {
-      e.preventDefault();
-      pick(suggestions[highlight]);
+      setHighlight(current <= 0 ? suggestions.length - 1 : current - 1);
     }
   }
 
@@ -69,8 +84,8 @@ export function BrandInput({
               key={brand}
               type="button"
               role="option"
-              aria-selected={i === highlight}
-              className={`customer-option${i === highlight ? ' brand-option-active' : ''}`}
+              aria-selected={i === activeIndex}
+              className={`customer-option${i === activeIndex ? ' brand-option-active' : ''}`}
               // mousedown antes do blur do campo, para o toque valer.
               onMouseDown={(e) => { e.preventDefault(); pick(brand); }}
               onMouseEnter={() => setHighlight(i)}

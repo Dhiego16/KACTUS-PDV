@@ -85,3 +85,21 @@ export function suggestBrands(query: string, used: string[], limit = 6): string[
     .sort(rank);
   return [...starts, ...contains].slice(0, limit).map((x) => x.brand);
 }
+
+/**
+ * O que o Enter completa (ajuste do Dhiego em 02/01/2027):
+ * digitou só o começo ("SA", "A") e apertou Enter, completa
+ * com a primeira sugestão, sem precisar descer com a seta.
+ * Se navegou com as setas, completa a destacada. Sem
+ * sugestão, ou campo vazio sem destaque, não completa nada.
+ */
+export function brandEnterPick(
+  value: string,
+  suggestions: string[],
+  highlight: number,
+): string | null {
+  if (suggestions.length === 0) return null;
+  if (highlight >= 0) return suggestions[Math.min(highlight, suggestions.length - 1)];
+  if (!value.trim()) return null;
+  return suggestions[0];
+}

@@ -71,6 +71,25 @@ t('limite de sugestões respeitado', () => {
   assert.ok(bs.suggestBrands('a', [], 3).length <= 3);
 });
 
+t('Enter direto completa a primeira sugestão, sem seta antes', () => {
+  // Digitou "SA", apertou Enter: vira Samsung. "A" + Enter: Apple.
+  assert.equal(bs.brandEnterPick('SA', bs.suggestBrands('SA', []), -1), 'Samsung');
+  assert.equal(bs.brandEnterPick('A', bs.suggestBrands('A', []), -1), 'Apple');
+});
+
+t('Enter depois das setas completa a destacada', () => {
+  const s = bs.suggestBrands('A', []);
+  assert.ok(s.length > 1);
+  assert.equal(bs.brandEnterPick('A', s, 1), s[1]);
+});
+
+t('Enter sem sugestão ou com campo vazio não completa nada', () => {
+  assert.equal(bs.brandEnterPick('xyz', [], -1), null);
+  assert.equal(bs.brandEnterPick('', bs.suggestBrands('', ['Xiaomi']), -1), null);
+  // Campo vazio, mas navegou com a seta: completa a destacada.
+  assert.equal(bs.brandEnterPick('', ['Xiaomi', 'Samsung'], 1), 'Samsung');
+});
+
 t('campo de marca com sugestões nos dois lugares', () => {
   const ds = readFileSync('src/components/DeviceSales.tsx', 'utf8');
   const os = readFileSync('src/components/Orders.tsx', 'utf8');
@@ -79,6 +98,8 @@ t('campo de marca com sugestões nos dois lugares', () => {
   const input = readFileSync('src/components/BrandInput.tsx', 'utf8');
   assert.ok(input.includes('ArrowDown') && input.includes('ArrowUp'));
   assert.ok(input.includes("'Enter'") && input.includes("'Escape'"));
+  // Enter usa a regra do autopreenchimento e nunca salva o formulário.
+  assert.ok(input.includes('brandEnterPick(value, suggestions, highlight)'));
 });
 
 console.log(`\n${n} testes de sugestões de marca passaram.`);
