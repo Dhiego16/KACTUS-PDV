@@ -693,6 +693,19 @@ export function nextCounterValue(
  * local e nuvem, para um aparelho que criou OS offline não voltar o
  * contador para trás quando a nuvem sincronizar.
  */
+/** Próximo número de OS manual: sequência única com o SHOficina.
+ * Importou/sincronizou OS 10543, a próxima manual é 10544 — o contador
+ * nunca fica atrás do maior número existente (pedido do Dhiego em
+ * 02/01/2027, depois de a manual de teste sair 1003). */
+export function nextOrderNumberAfter(
+  orders: ReadonlyArray<{ number: number }>,
+  counter: number,
+): number {
+  let maior = 1000;
+  for (const o of orders) if (o.number > maior) maior = o.number;
+  return Math.max(counter || 1001, maior + 1, 1001);
+}
+
 export function applyRemoteDB(local: DB, remote: DB): DB {
   const localEpoch = local.dataEpoch ?? 0;
   const remoteEpoch = remote.dataEpoch ?? 0;
@@ -703,7 +716,10 @@ export function applyRemoteDB(local: DB, remote: DB): DB {
   if (remoteEpoch < localEpoch) return local;
   return {
     ...remote,
-    nextOrderNumber: Math.max(local.nextOrderNumber, remote.nextOrderNumber),
+    nextOrderNumber: nextOrderNumberAfter(
+      remote.orders,
+      Math.max(local.nextOrderNumber, remote.nextOrderNumber),
+    ),
     nextSaleNumber: Math.max(local.nextSaleNumber, remote.nextSaleNumber),
     nextDeviceSaleNumber: Math.max(
       local.nextDeviceSaleNumber ?? 1,

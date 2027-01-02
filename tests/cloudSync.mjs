@@ -247,6 +247,20 @@ t('applyRemoteDB: remoto vence, contador fica com o maior', () => {
   assert.equal(merged2.nextOrderNumber, 1007);
 });
 
+// 12b. Sequência única com o SHOficina: importou 10543, próxima manual
+// 10544, mesmo com o contador atrás (1004) — caso real de 02/01/2027.
+t('nextOrderNumberAfter: continua do maior número do SHOficina', () => {
+  assert.equal(cloud.nextOrderNumberAfter([{ number: 10543 }], 1004), 10544);
+  assert.equal(cloud.nextOrderNumberAfter([{ number: 10543 }, { number: 1003 }], 1004), 10544);
+  assert.equal(cloud.nextOrderNumberAfter([], 1001), 1001);
+  assert.equal(cloud.nextOrderNumberAfter([{ number: 10544 }], 10545), 10545);
+  const merged = cloud.applyRemoteDB(
+    { ...seedDB(), nextOrderNumber: 1004 },
+    { ...seedDB(), nextOrderNumber: 1004, orders: [{ id: 'sh-os-10543', number: 10543 }] },
+  );
+  assert.equal(merged.nextOrderNumber, 10544);
+});
+
 // 13. deepEqual: compara por valor, não por referência
 t('deepEqual compara conteúdo', () => {
   assert.equal(cloud.deepEqual({ a: [1, 2] }, { a: [1, 2] }), true);

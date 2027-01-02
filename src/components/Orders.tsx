@@ -3,6 +3,7 @@ import type { DB, OrderPhoto, OrderStatus, ServiceOrder, User } from '../types';
 import { ORDER_STATUSES } from '../types';
 import { brl, buildNotificationMessage, canEditDiagnosis, chipLabel, canSeeDevicePassword, deliveredUnpaidWarning, fmtDate, fmtDateTime, fmtExpectedDate, formatCpfCnpj, isDeliveredUnpaid, normalizeExpectedDate, orderTotal, quickExpectedDate, searchWarranty, toDatetimeLocalValue, todayISO, uid, validateOrderForm, warrantyText, whatsappLink } from '../store';
 import { reserveOrderNumber, DataEpochChangedError, fetchOrderPhotos } from '../cloud';
+import { nextOrderNumberAfter } from '../cloudSync';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import { PrintDoc, PrintPreview } from './PrintDoc';
 import { OS_PRINT_FORMAT } from '../printFormat';
@@ -414,13 +415,15 @@ function OrderForm({
     // dado apagado e reusaria número.
     let reserved: number | null;
     try {
-      reserved = await reserveOrderNumber(db.nextOrderNumber, db.dataEpoch ?? 0);
+      // Sequência única com o SHOficina: o piso é o maior número
+      // existente + 1, nunca só o contador (que pode estar atrás).
+      reserved = await reserveOrderNumber(nextOrderNumberAfter(db.orders, db.nextOrderNumber), db.dataEpoch ?? 0);
     } catch (e) {
       setSaving(false);
       setError(e instanceof DataEpochChangedError ? e.message : 'Não foi possível reservar o número da OS. Tente de novo.');
       return;
     }
-    const number = reserved ?? db.nextOrderNumber;
+    const number = reserved ?? nextOrderNumberAfter(db.orders, db.nextOrderNumber);
     const order: ServiceOrder = {
       id: uid(),
       number,
