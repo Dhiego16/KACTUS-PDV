@@ -62,6 +62,7 @@ a { color: var(--blue-text); }
 /* PIN liquid glass: só no celular (media query abaixo). No PC as
    caixinhas nem aparecem e o campo de senha fica como sempre foi. */
 .pin-boxes { display: none; }
+.pin-bubble-status { display: none; }
 .field { margin-bottom: 14px; }
 .field label { display: block; font-weight: 600; margin-bottom: 5px; font-size: 14px; }
 .field input, .field select, .field textarea {
@@ -998,8 +999,47 @@ kbd {
   .pin-liquid.complete .pin-box:not(:last-child) {
     border-top-right-radius: 6px; border-bottom-right-radius: 6px;
   }
+
+  /* Bolha única ao conferir (02/01/2027): caixinhas se juntam,
+     carregamento no centro, verde no acerto, vermelho no erro. */
+  .pin-liquid .pin-boxes { transition: gap .45s cubic-bezier(.34, 1.4, .64, 1), max-width .5s cubic-bezier(.34, 1.4, .64, 1), margin .5s ease; max-width: 100%; margin: 0 auto; }
+  .pin-liquid.bubble .pin-boxes { --pin-gap: 0px; max-width: 132px; }
+  .pin-liquid.bubble .pin-box { height: 60px; border-radius: 30px; }
+  .pin-liquid.bubble .pin-box:not(:first-child) { margin-left: -18px; border-left-color: transparent; }
+  .pin-liquid.bubble .pin-box:not(:last-child) { border-right-color: transparent; }
+  .pin-liquid.bubble .pin-dot { opacity: 0; transition: opacity .25s ease; }
+  .pin-bubble-status {
+    display: flex; position: absolute; inset: 0; z-index: 3;
+    align-items: center; justify-content: center; pointer-events: none;
+    opacity: 0; transition: opacity .3s ease .15s;
+  }
+  .pin-liquid.bubble .pin-bubble-status { opacity: 1; }
+  .pin-spinner {
+    width: 26px; height: 26px; border-radius: 50%;
+    border: 3px solid rgba(255, 255, 255, .35); border-top-color: #fff;
+    animation: pin-spin .7s linear infinite;
+  }
+  @keyframes pin-spin { to { transform: rotate(360deg); } }
+  .pin-liquid.bubble.ok .pin-box {
+    border-color: rgba(46, 204, 113, .9);
+    background: linear-gradient(160deg, rgba(46, 204, 113, .55), rgba(39, 174, 96, .30));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 0 34px rgba(46, 204, 113, .55);
+  }
+  .pin-liquid.bubble.error .pin-box {
+    border-color: rgba(255, 77, 77, .9);
+    background: linear-gradient(160deg, rgba(255, 77, 77, .55), rgba(192, 57, 43, .30));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 0 34px rgba(255, 77, 77, .55);
+  }
+  .pin-liquid.bubble.error .pin-boxes { animation: pin-shake .4s ease; }
+  @keyframes pin-shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+  .pin-check { width: 26px; height: 14px; border-left: 4px solid #fff; border-bottom: 4px solid #fff; transform: rotate(-45deg) translate(2px, -3px); border-radius: 2px; }
+  .pin-cross { position: relative; width: 24px; height: 24px; }
+  .pin-cross::before, .pin-cross::after { content: ''; position: absolute; left: 10px; top: 0; width: 4px; height: 24px; border-radius: 2px; background: #fff; }
+  .pin-cross::before { transform: rotate(45deg); }
+  .pin-cross::after { transform: rotate(-45deg); }
   @media (prefers-reduced-motion: reduce) {
     .pin-boxes, .pin-box { transition: none; }
+    .pin-spinner, .pin-liquid.bubble.error .pin-boxes { animation: none; }
     .pin-box.active::before { animation: none; }
   }
 }

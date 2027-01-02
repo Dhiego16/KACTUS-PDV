@@ -11,7 +11,7 @@ const css = fs.readFileSync('src/index.css', 'utf8');
 
 // Campo real continua: teclado do aparelho, autocomplete e login
 // sem mudança de regra (trava/Face ID são do servidor/fluxo atual).
-assert.match(app, /className=\{`pin-liquid\$\{pin\.length >= 6 \? ' complete' : ''\}`\}/, 'completo aos 6');
+assert.match(app, /pin\.length >= 6 \? ' complete'/, 'completo aos 6');
 assert.match(app, /Math\.max\(6, pin\.length\)/, 'mínimo 6 caixinhas e expande se o PIN for maior');
 assert.match(app, /i < pin\.length \? ' full'/, 'preenchida ganha vidro azul');
 assert.match(app, /i < pin\.length - 1 \? ' bridge'/, 'preenchidas se fundem com ponte');
@@ -34,4 +34,19 @@ assert.match(mobile, /\.pin-box\.active::before/, 'cursor na próxima caixinha')
 assert.match(mobile, /\.pin-liquid\.complete \.pin-boxes \{ --pin-gap: 3px; \}/, 'completo vira peça só');
 assert.match(mobile, /prefers-reduced-motion/, 'respeita reduzir movimento');
 
+
+// Bolha ao conferir (02/01/2027): junta tudo, carregamento no centro,
+// verde no acerto, vermelho no erro e volta para digitar limpo.
+assert.match(app, /pinPhase !== 'typing' \? ` bubble \$\{pinPhase\}`/, 'bolha nos estados de conferência');
+assert.match(app, /setPinPhase\('checking'\)/, 'carregando ao conferir');
+assert.match(app, /pinPhase === 'checking' && <span className="pin-spinner" \/>/, 'carregamento no centro da bolha');
+assert.match(app, /async function pinOk\(\) \{ setPinPhase\('ok'\)/, 'verde quando a senha está certa');
+assert.match(app, /function pinFail\(clear: boolean\) \{\s*setPinPhase\('error'\)/, 'vermelho quando errada');
+assert.match(app, /if \(clear\) setPin\(''\);[\s\S]{0,80}setPinPhase\('typing'\)/, 'erro limpa e volta para digitar');
+assert.match(app, /pinFail\(res\.status !== 503 && res\.status !== 429\)/, 'só senha errada limpa; indisponível/limite mantém');
+assert.match(app, /readOnly=\{pinPhase !== 'typing'\}/, 'não digita durante a conferência');
+assert.match(mobile, /\.pin-liquid\.bubble \.pin-boxes \{[^}]*max-width: 132px/, 'caixinhas se juntam numa bolha');
+assert.match(mobile, /\.pin-liquid\.bubble\.ok \.pin-box \{[^}]*46, 204, 113/, 'detalhe verde no acerto');
+assert.match(mobile, /\.pin-liquid\.bubble\.error \.pin-box \{[^}]*255, 77, 77/, 'detalhe vermelho no erro');
+assert.match(base, /\.pin-bubble-status \{ display: none; \}/, 'PC sem bolha, campo como sempre');
 console.log('pinLiquid ok');

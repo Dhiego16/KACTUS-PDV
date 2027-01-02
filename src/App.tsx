@@ -81,6 +81,11 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [pin, setPin] = useState('');
   const [pinFocused, setPinFocused] = useState(false);
+  // Bolha do PIN no celular (02/01/2027): ao conferir, as caixinhas
+  // se juntam numa bolha com carregamento no centro; verde se a senha
+  // estiver certa, vermelho se errada e volta para digitar.
+  const [pinPhase, setPinPhase] = useState<'typing' | 'checking' | 'ok' | 'error'>('typing');
+  const pinInputRef = useRef<HTMLInputElement | null>(null);
   const [loginError, setLoginError] = useState('');
   // Aprovação por QR: PIN certo no PC/programa instalado, Face ID no iPhone.
   const [approvalQr, setApprovalQr] = useState<{ pendingToken: string; approvalId: string; qrUrl: string } | null>(null);
@@ -807,10 +812,22 @@ export default function App() {
   // Login via servidor (POST /api/login): o PIN é verificado contra o
   // hash scrypt no servidor e o cliente entra com o JWT devolvido.
   // Sem fallback local: 503 mostra o erro honesto e NÃO entra.
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function pinOk() { setPinPhase('ok'); await sleep(550); }
+  function pinFail(clear: boolean) {
+    setPinPhase('error');
+    window.setTimeout(() => {
+      if (clear) setPin('');
+      setPinPhase('typing');
+      pinInputRef.current?.focus();
+    }, 950);
+  }
+
   async function login(e: React.FormEvent) {
     e.preventDefault();
     if (loggingIn) return;
     setLoggingIn(true);
+    setPinPhase('checking');
     setLoginError('');
     try {
       const res = await fetch('/api/login', {
@@ -831,6 +848,7 @@ export default function App() {
       // abre sozinho — confirma na chave cadastrada (Face ID aqui ou
       // QR do iPhone no PC) e só então entra.
       if (res.ok && data.requiresPasskey) {
+        await pinOk();
         const pendingToken = (data as { pendingToken?: string }).pendingToken || '';
         try {
           const { isInstalledShell, loginWithPasskey } = await import('./passkey');
@@ -855,17 +873,20 @@ export default function App() {
             } else throw err;
           }
         } catch (err) {
+          setPinPhase('typing');
           setLoginError(err instanceof Error ? err.message : 'PIN certo, mas falta confirmar com Face ID para abrir o Dono neste aparelho.');
         }
         return;
       }
       if (data.requiresPasskeyEnrollment) {
+        await pinOk(); setPin(''); setPinPhase('typing');
         setLoginError(data.error || 'Recadastre o Face ID num aparelho conhecido do Dono.');
         return;
       }
       if (!res.ok || !data.token || !data.user) {
         // 503 = banco indisponível: mensagem honesta do servidor,
         // nunca culpa a senha (cota estourou em 29/12/2026).
+        pinFail(res.status !== 503 && res.status !== 429);
         setLoginError(
           res.status === 503
             ? data.error || 'Login indisponível no momento. Aguarde e tente mais tarde.'
@@ -879,14 +900,17 @@ export default function App() {
       try {
         await loginWithCustomToken(data.token);
       } catch (err) {
+        pinFail(false);
         setLoginError(err instanceof Error ? err.message : 'Login recusado pelo servidor.');
         return;
       }
+      await pinOk();
       const enteredPin = pin;
       setUsername('');
       setPin('');
       enterApp(data.user, data.mustChangePin === true, enteredPin);
     } catch {
+      pinFail(false);
       setLoginError('Não foi possível falar com o servidor. Verifique a internet e tente novamente.');
     } finally {
       setLoggingIn(false);
@@ -1060,7 +1084,7 @@ export default function App() {
                   aprovada): caixinhas de vidro por cima do campo real,
                   que continua recebendo o teclado do aparelho. No PC
                   as caixinhas somem e o campo fica como sempre foi. */}
-              <div className={`pin-liquid${pin.length >= 6 ? ' complete' : ''}`}>
+              <div className={`pin-liquid${pin.length >= 6 ? ' complete' : ''}${pinPhase !== 'typing' ? ` bubble ${pinPhase}` : ''}`}>
                 <div className="pin-boxes" aria-hidden="true">
                   {Array.from({ length: Math.max(6, pin.length) }, (_, i) => (
                     <span
@@ -1076,7 +1100,14 @@ export default function App() {
                     </span>
                   ))}
                 </div>
+                <div className="pin-bubble-status" aria-hidden="true">
+                  {pinPhase === 'checking' && <span className="pin-spinner" />}
+                  {pinPhase === 'ok' && <span className="pin-check" />}
+                  {pinPhase === 'error' && <span className="pin-cross" />}
+                </div>
                 <input
+                  ref={pinInputRef}
+                  readOnly={pinPhase !== 'typing'}
                   type="password"
                   value={pin}
                   onChange={(e) => setPin(e.target.value)}
