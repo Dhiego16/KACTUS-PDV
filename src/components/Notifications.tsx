@@ -4,7 +4,7 @@ import { ORDER_STATUSES } from '../types';
 import { fmtDateTime, normalizeDB, roleLabel, todayISO, uid } from '../store';
 import { clearedDB } from '../cloudSync';
 import { getIdToken, lerHeartbeatWhatsapp } from '../cloud';
-import { newPinError } from '../pinPolicy';
+import { newPinError, onlyPinDigits } from '../pinPolicy';
 import { senderGate, senderOnline, type SenderHeartbeat } from '../whatsappSender';
 import { alertPopup, confirmPopup } from '../popupQueue';
 import {
@@ -1170,9 +1170,9 @@ export default function Notifications({
                   <td><strong>{u.name}</strong></td>
                   <td>{roleLabel(u.role)}</td>
                   <td>
-                    <input type="password" placeholder="Nova senha (mín. 4 dígitos)" value={pinInputs[u.id] || ''} style={{ width: 170, padding: '6px 8px', border: '1px solid var(--line)', borderRadius: 6 }}
+                    <input type="password" inputMode="numeric" pattern="[0-9]*" placeholder="Nova senha (mín. 6 dígitos)" value={pinInputs[u.id] || ''} style={{ width: 170, padding: '6px 8px', border: '1px solid var(--line)', borderRadius: 6 }}
                       disabled={user.role !== 'admin'}
-                      onChange={(e) => setPinInputs((p) => ({ ...p, [u.id]: e.target.value }))} />
+                      onChange={(e) => setPinInputs((p) => ({ ...p, [u.id]: onlyPinDigits(e.target.value) }))} />
                     {user.role === 'admin' && (
                       <button className="btn secondary" style={{ marginLeft: 8 }} onClick={() => void changeUserPin(u)}>Definir senha</button>
                     )}
@@ -1192,7 +1192,7 @@ export default function Notifications({
                   <option value="tecnico">Técnico</option>
                   <option value="admin">Admin / Dono</option>
                 </select>
-                <input placeholder="Senha inicial (mín. 4 dígitos)" value={newUserPin} onChange={(e) => setNewUserPin(e.target.value)} style={{ width: 190 }} />
+                <input type="password" inputMode="numeric" pattern="[0-9]*" placeholder="Senha inicial (mín. 6 dígitos)" value={newUserPin} onChange={(e) => setNewUserPin(onlyPinDigits(e.target.value))} style={{ width: 190 }} />
                 <button className="btn" type="submit">Adicionar</button>
               </div>
             </form>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { User } from '../types';
 import { getIdToken } from '../cloud';
-import { newPinError } from '../pinPolicy';
+import { newPinError, onlyPinDigits } from '../pinPolicy';
 import { alertPopup } from '../popupQueue';
 import { roleLabel } from '../store';
 
@@ -80,9 +80,10 @@ export default function TechnicianSettings({ user }: { user: User }) {
             <input
               type="password"
               inputMode="numeric"
+              pattern="[0-9]*"
               autoComplete="current-password"
               value={currentPin}
-              onChange={(e) => setCurrentPin(e.target.value)}
+              onChange={(e) => setCurrentPin(onlyPinDigits(e.target.value))}
               required
             />
           </div>
@@ -91,9 +92,10 @@ export default function TechnicianSettings({ user }: { user: User }) {
             <input
               type="password"
               inputMode="numeric"
+              pattern="[0-9]*"
               autoComplete="new-password"
               value={newPin}
-              onChange={(e) => setNewPin(e.target.value)}
+              onChange={(e) => setNewPin(onlyPinDigits(e.target.value))}
               required
             />
           </div>
@@ -102,9 +104,10 @@ export default function TechnicianSettings({ user }: { user: User }) {
             <input
               type="password"
               inputMode="numeric"
+              pattern="[0-9]*"
               autoComplete="new-password"
               value={newPin2}
-              onChange={(e) => setNewPin2(e.target.value)}
+              onChange={(e) => setNewPin2(onlyPinDigits(e.target.value))}
               required
             />
           </div>

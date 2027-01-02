@@ -5,7 +5,7 @@ import { clearLocalSnapshot, loadLocalSnapshot, shouldUseSnapshot, snapshotRecor
 import {
   clearPdvLocalCache, hasPendingOutbox, loadSessionMarker, saveSessionMarker,
 } from './sessionLocal';
-import { newPinError } from './pinPolicy';
+import { newPinError, onlyPinDigits } from './pinPolicy';
 import {
   applyRemoteDB, deepEqual, diffDB, diffIsEmpty, localHasData,
   outboxStorageKey, parseOutbox, serializeOutbox,
@@ -1054,19 +1054,19 @@ export default function App() {
                 <div className="field">
                   <label>Senha atual</label>
                   <input type="password" value={mustChange.currentPin}
-                    onChange={(e) => setMustChange({ ...mustChange, currentPin: e.target.value })}
-                    placeholder="Digite sua senha atual" autoComplete="current-password" />
+                    onChange={(e) => setMustChange({ ...mustChange, currentPin: onlyPinDigits(e.target.value) })}
+                    placeholder="Digite sua senha atual" autoComplete="current-password" inputMode="numeric" pattern="[0-9]*" />
                 </div>
               )}
               <div className="field">
                 <label>Nova senha</label>
-                <input type="password" value={newPin} onChange={(e) => setNewPin(e.target.value)}
-                  placeholder="Nova senha (mín. 4 dígitos)" autoComplete="new-password" autoFocus />
+                <input type="password" value={newPin} onChange={(e) => setNewPin(onlyPinDigits(e.target.value))}
+                  placeholder="Nova senha (mín. 6 dígitos)" autoComplete="new-password" inputMode="numeric" pattern="[0-9]*" autoFocus />
               </div>
               <div className="field">
                 <label>Repita a nova senha</label>
-                <input type="password" value={newPin2} onChange={(e) => setNewPin2(e.target.value)}
-                  placeholder="Repita a nova senha" autoComplete="new-password" />
+                <input type="password" value={newPin2} onChange={(e) => setNewPin2(onlyPinDigits(e.target.value))}
+                  placeholder="Repita a nova senha" autoComplete="new-password" inputMode="numeric" pattern="[0-9]*" />
               </div>
               {changeError && <p className="error">{changeError}</p>}
               <button className="btn block" type="submit" disabled={changingPin}>
@@ -1124,11 +1124,13 @@ export default function App() {
                   readOnly={pinPhase !== 'typing'}
                   type="password"
                   value={pin}
-                  onChange={(e) => setPin(e.target.value)}
+                  onChange={(e) => setPin(onlyPinDigits(e.target.value))}
                   onFocus={() => setPinFocused(true)}
                   onBlur={() => setPinFocused(false)}
                   placeholder="Digite sua senha"
                   autoComplete="current-password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   aria-label="Senha"
                 />
               </div>

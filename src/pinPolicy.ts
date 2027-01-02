@@ -15,6 +15,13 @@ export const PIN_MIN_LENGTH = 6;
 export const WEAK_PIN_ERROR =
   'Essa senha é muito fácil de adivinhar (sequência, repetida ou óbvia). Escolha outra, diferente.';
 export const SHORT_PIN_ERROR = 'A nova senha precisa ter pelo menos 6 dígitos.';
+export const NON_NUMERIC_PIN_ERROR = 'A senha só pode ter números.';
+
+/** Só números inteiros (02/01/2027): letra/símbolo nem entra no
+ * campo, digitando ou colando. */
+export function onlyPinDigits(value: string): string {
+  return (value || '').replace(/\D/g, '');
+}
 
 const COMMON = new Set([
   '1234', '4321', '12345', '54321', '123456', '654321', '1234567',
@@ -75,6 +82,7 @@ export function isWeakPin(pin: string): boolean {
 export function newPinError(pin: string): string | null {
   const s = (pin || '').trim();
   if (s.length < PIN_MIN_LENGTH) return SHORT_PIN_ERROR;
+  if (!/^\d+$/.test(s)) return NON_NUMERIC_PIN_ERROR;
   if (isWeakPin(s)) return WEAK_PIN_ERROR;
   return null;
 }

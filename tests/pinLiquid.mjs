@@ -64,3 +64,22 @@ assert.match(app, /setMustChange\(null\);\s*resetPinBubble\(\);/, 'troca obrigat
 assert.match(app, /setApprovalQr\(null\); resetPinBubble\(\); setLoginError\(''\); \}\}>Cancelar/, 'cancelar QR volta limpo');
 assert.match(app, /setApprovalQr\(null\);\s*resetPinBubble\(\);\s*setLoginError\(err instanceof Error/, 'QR expirado volta limpo');
 console.log('pinLiquid ok');
+
+// Só números inteiros (02/01/2027, pedido do Dhiego): letra/símbolo
+// nem entra digitando ou colando, em login, troca obrigatória,
+// trocar a própria senha e Dono definindo senha da equipe.
+const tech = fs.readFileSync('src/components/TechnicianSettings.tsx', 'utf8');
+const notif = fs.readFileSync('src/components/Notifications.tsx', 'utf8');
+const pinSrc = fs.readFileSync('src/pinPolicy.ts', 'utf8');
+const pinApi = fs.readFileSync('api/_lib/pinPolicy.ts', 'utf8');
+assert.match(pinSrc, /replace\(\/\\D\/g, ''\)/, 'onlyPinDigits tira tudo que não é dígito');
+assert.equal(pinSrc, pinApi, 'política de PIN idêntica na tela e no servidor');
+assert.match(pinApi, /!\/\^\\d\+\$\/\.test\(s\)\) return NON_NUMERIC_PIN_ERROR/, 'servidor recusa senha nova com letra');
+for (const [nome, texto, qtd] of [['App', app, 4], ['TechnicianSettings', tech, 3], ['Notifications', notif, 2]]) {
+  const usos = (texto.match(/onlyPinDigits\(e\.target\.value\)/g) || []).length;
+  assert.equal(usos, qtd, `${nome}: ${qtd} campos de PIN só com números`);
+  assert.match(texto, /inputMode="numeric"/, `${nome}: teclado numérico no celular`);
+  assert.match(texto, /pattern="\[0-9\]\*"/, `${nome}: pattern só dígitos`);
+}
+assert.doesNotMatch(app, /setPin\(e\.target\.value\)/, 'login não aceita letra');
+console.log('pinNumerico ok');

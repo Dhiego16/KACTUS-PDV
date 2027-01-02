@@ -132,7 +132,7 @@ function makeDeps() {
 await t('política de PIN: fraca recusada, forte aceita (servidor = tela)', () => {
   const fracas = ['1234', '4321', '1111', '0000', '1212', '123123', '123456',
     '654321', '8901', '2580', 'qwerty', 'senha', '2026', 'abcd', '112233'];
-  const fortes = ['481516', '902731', '135790', 'kactus9', '739201', 'x9k2m7'];
+  const fortes = ['481516', '902731', '135790', '739201', '864209', '507193'];
   for (const p of fracas) {
     assert.equal(pinApi.isWeakPin(p), true, p);
     assert.equal(pinSrc.isWeakPin(p), true, p);
@@ -143,6 +143,9 @@ await t('política de PIN: fraca recusada, forte aceita (servidor = tela)', () =
     assert.equal(pinApi.newPinError(p), null, p);
   }
   assert.match(pinApi.newPinError('12'), /pelo menos 6/);
+  // Só números inteiros (02/01/2027): senha nova com letra é recusada.
+  assert.match(pinApi.newPinError('kactus9'), /só pode ter números/);
+  assert.match(pinApi.newPinError('x9k2m7'), /só pode ter números/);
 });
 
 await t('login com senha inicial antiga força troca; senha própria forte não', async () => {
