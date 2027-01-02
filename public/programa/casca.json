@@ -1,6 +1,6 @@
 {
-  "versao": "1.0.11",
-  "arquivo": "https://github.com/Dhiego16/KACTUS-PDV/releases/download/kactus-local-v1.0.11/KactusPDV-Setup-1.0.11.exe",
-  "sha256": "38ce274d27e65e9577196e325d048e658e83af483121a540457532b224336acf",
-  "assinatura": "H5yyOkQpxXOIt5zYQKonDKCPdRsWaaBrcdOMk4fCLFLFUCfNFCmnKJvCAK5YodhW/1wkdi48IMpGEn8jkcIIDg=="
+  "versao": "1.0.12",
+  "arquivo": "https://github.com/Dhiego16/KACTUS-PDV/releases/download/kactus-local-v1.0.12/KactusPDV-Setup-1.0.12.exe",
+  "sha256": "00bec283e9b51d7da5facc9f99cf4bbd0cf80c4bbcadf2c7998c9f17d1b6f2be",
+  "assinatura": "rvI5e5ohD8qd0AEae3ZvZTnB1X3Sa+5G+arl3S72CRK9B246qa5jUKNH4CvgZMHfH9aZu3zhrKaG0aG6pX+lBQ=="
 }
