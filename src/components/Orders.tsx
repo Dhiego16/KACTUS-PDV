@@ -12,6 +12,8 @@ import { assistanceCustomers, hasExactCustomer, searchCustomers } from '../custo
 import { LIST_PAGE_SIZE, nextShown, pageOf } from '../pagination';
 import PendingOrders from './PendingOrders';
 import NfsePanel from './NfsePanel';
+import { canDeleteOrderRole, deleteOrderFromDb, orderDeleteBlocker, orderDeleteConfirmText } from '../orderDelete';
+import { nfseOrderState } from '../nfse';
 
 function statusPill(s: OrderStatus): string {
   if (s === 'Pronto') return 'pill green';
@@ -292,6 +294,7 @@ export default function Orders({
           onPrint={() => setPrintOrder(selectedLive)}
           onPrintLabel={() => setLabelOrder(selectedLive)}
           onChanged={(o) => setSelected(o)}
+          onDeleted={() => setSelected(null)}
         />
       )}
       {labelOrder && (
@@ -596,6 +599,7 @@ function OrderDetail({
   onPrint,
   onPrintLabel,
   onChanged,
+  onDeleted,
 }: {
   db: DB;
   update: (fn: (d: DB) => void) => void;
@@ -606,6 +610,7 @@ function OrderDetail({
   onPrint: () => void;
   onPrintLabel: () => void;
   onChanged: (o: ServiceOrder) => void;
+  onDeleted: () => void;
 }) {
   const [diagnosis, setDiagnosis] = useState(order.diagnosis);
   const [serviceDone, setServiceDone] = useState(order.serviceDone);
@@ -745,6 +750,33 @@ function OrderDetail({
     onChanged({ ...live, parts: live.parts.filter((x) => x.productId !== productId) });
   }
 
+  // Excluir OS: só o Dono vê o botão e o servidor bloqueia os outros.
+  // Venda/conta a receber ligada ou nota fiscal (rascunho ou emitida)
+  // bloqueiam com aviso simples. A exclusão sincroniza para os outros
+  // aparelhos sem ressuscitar e o contador não abaixa.
+  const [deleting, setDeleting] = useState(false);
+  async function deleteOrder() {
+    if (deleting || !canDeleteOrderRole(user.role)) return;
+    const blocker = orderDeleteBlocker(db, order);
+    if (blocker) { await alertPopup(blocker); return; }
+    setDeleting(true);
+    try {
+      const state = await nfseOrderState(order.id);
+      if (state.invoices.length > 0) {
+        await alertPopup(`A OS #${order.number} tem nota fiscal ligada (rascunho ou emitida) e não pode ser excluída.`);
+        return;
+      }
+    } catch {
+      await alertPopup('Não deu para conferir a nota fiscal desta OS agora. Tente de novo com internet.');
+      return;
+    } finally {
+      setDeleting(false);
+    }
+    if (!(await confirmPopup(orderDeleteConfirmText(order, customer?.name || ''), 'Excluir OS'))) return;
+    update((d) => { deleteOrderFromDb(d, order.id); });
+    onDeleted();
+  }
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
@@ -863,6 +895,11 @@ function OrderDetail({
         )}
         <NfsePanel db={db} order={live} user={user} />
         <div className="actions">
+          {canDeleteOrderRole(user.role) && (
+            <button className="btn danger" onClick={() => void deleteOrder()} disabled={deleting}>
+              {deleting ? 'Conferindo…' : 'Excluir OS'}
+            </button>
+          )}
           <button className="btn ghost" onClick={onClose}>Fechar sem salvar</button>
           <button className="btn secondary" onClick={onPrint}>Imprimir OS</button>
           <button className="btn secondary" onClick={onPrintLabel}>Etiqueta QR</button>
