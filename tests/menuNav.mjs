@@ -11,17 +11,19 @@ buildSync({ entryPoints: ['src/menuNav.ts'], bundle: true, format: 'esm', platfo
 const menu = await import(out + '?v=' + Date.now());
 const ids = (tabs) => tabs.map((t) => t.id);
 
-// Dono: todas as 12 abas no PC; celular Painel/OS/PDV/Caixa + Mais.
+// Dono: sem Venda (pos) nem Venda de aparelho (devices), pedido do
+// Dhiego em 02/01/2027; celular Painel/OS/Caixa/Receber + Mais.
 assert.deepEqual(ids(menu.visibleTabsForRole('admin')), [
-  'dashboard', 'orders', 'pos', 'cash', 'devices', 'receivables',
+  'dashboard', 'orders', 'cash', 'receivables',
   'stock', 'customers', 'compat', 'subscriptions', 'nfse', 'notices',
 ]);
 let bottom = menu.bottomTabsForRole('admin');
-assert.deepEqual(ids(bottom.main), ['dashboard', 'orders', 'pos', 'cash']);
+assert.deepEqual(ids(bottom.main), ['dashboard', 'orders', 'cash', 'receivables']);
 assert.deepEqual(ids(bottom.more), [
-  'devices', 'receivables', 'stock', 'customers', 'compat',
-  'subscriptions', 'nfse', 'notices',
-], 'nenhuma aba do Dono some: o restante fica no Mais');
+  'stock', 'customers', 'compat', 'subscriptions', 'nfse', 'notices',
+], 'restante do Dono fica no Mais, sem Venda nem Aparelho');
+assert.ok(ids(menu.visibleTabsForRole('caixa')).includes('pos'), 'atendente continua com Venda');
+assert.ok(ids(menu.visibleTabsForRole('caixa')).includes('devices'), 'atendente continua com Venda de aparelho');
 
 // Atendente: sem Painel; OS/PDV/Caixa/Aparelho na barrinha e
 // Configurações (notices) acessível pelo Mais.

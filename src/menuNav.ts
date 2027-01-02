@@ -23,9 +23,9 @@ export interface MenuTab {
 export const MENU_TABS: MenuTab[] = [
   { id: 'dashboard', label: 'Painel do dono', short: 'Painel', roles: ['admin'] },
   { id: 'orders', label: 'Ordens de serviço', short: 'OS', roles: ['admin', 'caixa', 'tecnico'] },
-  { id: 'pos', label: 'PDV — Caixa', short: 'PDV', roles: ['admin', 'caixa'] },
+  { id: 'pos', label: 'PDV — Caixa', short: 'PDV', roles: ['caixa'] },
   { id: 'cash', label: 'Caixa do dia', short: 'Caixa', roles: ['admin', 'caixa'] },
-  { id: 'devices', label: 'Venda de aparelho', short: 'Aparelho', roles: ['admin', 'caixa'] },
+  { id: 'devices', label: 'Venda de aparelho', short: 'Aparelho', roles: ['caixa'] },
   { id: 'receivables', label: 'Contas a receber', short: 'Receber', roles: ['admin', 'caixa'] },
   { id: 'stock', label: 'Estoque', short: 'Estoque', roles: ['admin', 'caixa'] },
   { id: 'customers', label: 'Clientes', short: 'Clientes', roles: ['admin', 'caixa'] },

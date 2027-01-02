@@ -13,7 +13,13 @@
  */
 export const TECNICO_TABS = ['orders', 'compat', 'notices'] as const;
 
+// Dono sem Venda nem Venda de aparelho (02/01/2027, pedido do
+// Dhiego): as duas telas ficam só com a atendente. Os dados e os
+// números continuam no Painel, fechamento e relatórios do Dono.
+export const DONO_SEM_TABS = ['pos', 'devices'] as const;
+
 export function tabAllowedForRole(tab: string, role: string): boolean {
+  if (role === 'admin') return !(DONO_SEM_TABS as readonly string[]).includes(tab);
   if (role !== 'tecnico') return true;
   return (TECNICO_TABS as readonly string[]).includes(tab);
 }

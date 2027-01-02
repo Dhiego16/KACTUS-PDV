@@ -23,6 +23,17 @@ export default function PendingOrders({
   const today = todayISO();
   const items = useMemo(() => pendingOrders(db, today), [db, today]);
   const [showAll, setShowAll] = useState(false);
+  // Ocultar as OS paradas deixando só o título (pedido do Dhiego em
+  // 02/01/2027); a escolha fica lembrada neste aparelho.
+  const [hidden, setHidden] = useState(() => {
+    try { return localStorage.getItem('kactus-os-paradas-ocultas') === '1'; } catch { return false; }
+  });
+  function toggleHidden() {
+    setHidden((v) => {
+      try { localStorage.setItem('kactus-os-paradas-ocultas', v ? '0' : '1'); } catch { /* sem memória neste aparelho */ }
+      return !v;
+    });
+  }
   const visible = showAll || compact ? items.slice(0, compact ? 8 : items.length) : items.slice(0, 8);
 
   function remind(item: (typeof items)[number]) {
@@ -43,7 +54,23 @@ export default function PendingOrders({
 
   return (
     <div className="panel">
-      <h2>OS paradas{items.length ? ` (${items.length})` : ''}</h2>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <h2 style={{ margin: 0, flex: 1 }}>OS paradas{items.length ? ` (${items.length})` : ''}</h2>
+        <button
+          type="button"
+          className="btn secondary"
+          onClick={toggleHidden}
+          aria-expanded={!hidden}
+          title={hidden ? 'Mostrar as OS paradas' : 'Ocultar as OS paradas'}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+        >
+          <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: hidden ? 'rotate(-90deg)' : undefined }}>
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+          {hidden ? 'Mostrar' : 'Ocultar'}
+        </button>
+      </div>
+      {!hidden && (<>
       <p className="muted small">
         Aguardando aprovação há mais de 2 dias, pronta há 3 dias ou mais (urgente aos 7)
         e em reparo com previsão vencida, ordenadas por urgência. OS antiga do SHOficina
@@ -89,6 +116,7 @@ export default function PendingOrders({
           {showAll ? 'Mostrar menos' : `Mostrar todas (${items.length})`}
         </button>
       )}
+      </>)}
     </div>
   );
 }

@@ -14,7 +14,7 @@ for (const t of ['orders', 'compat', 'notices']) {
 }
 for (const t of ['dashboard', 'pos', 'cash', 'stock', 'customers', 'subscriptions', 'devices', 'receivables', 'nfse']) {
   assert.equal(ra.tabAllowedForRole(t, 'tecnico'), false, `técnico não vê ${t}`);
-  assert.equal(ra.tabAllowedForRole(t, 'admin'), true);
+  assert.equal(ra.tabAllowedForRole(t, 'admin'), !['pos', 'devices'].includes(t), `Dono sem Venda/Aparelho: ${t}`);
   assert.equal(ra.tabAllowedForRole(t, 'caixa'), true);
 }
 assert.equal(ra.tabLabelForRole('notices', 'Avisos e configurações', 'tecnico'), 'Configurações');

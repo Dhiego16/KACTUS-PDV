@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { buildSync } from 'esbuild';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,3 +36,13 @@ t('só sai em horário comercial e se continuar parada', () => {
   assert.equal(m.pendingReminderSendable(notice, delivered, '2026-12-30', new Date('2026-12-30T15:00:00.000Z')), false);
 });
 console.log(`${n} testes OS parada ok`);
+
+// Botão de ocultar as OS paradas (02/01/2027): só o título fica, e a
+// escolha é lembrada no aparelho.
+{
+  const src = fs.readFileSync('src/components/PendingOrders.tsx', 'utf8');
+  assert.match(src, /kactus-os-paradas-ocultas/, 'escolha lembrada no aparelho');
+  assert.match(src, /aria-expanded=\{!hidden\}/, 'botão mostra estado');
+  assert.match(src, /\{hidden \? 'Mostrar' : 'Ocultar'\}/, 'tocar de novo mostra de volta');
+  assert.match(src, /\{!hidden && \(<>/, 'oculto deixa só o título');
+}
