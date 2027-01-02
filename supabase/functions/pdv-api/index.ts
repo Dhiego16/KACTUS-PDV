@@ -9,7 +9,6 @@ const routes: Record<string, () => Promise<any>> = {
   'login': () => import('../../../api/login.ts'),
   'refresh': () => import('../../../api/refresh.ts'),
   'logout': () => import('../../../api/logout.ts'),
-  'status': () => import('../../../api/status.ts'),
   'change-pin': () => import('../../../api/change-pin.ts'),
   'reset-data': () => import('../../../api/reset-data.ts'),
   'passkey': () => import('../../../api/passkey.ts'),

@@ -1,4 +1,4 @@
-import type { DB, DeviceSale, OrderStatus, Product, Receivable, Settings, User } from './types';
+import type { DB, DeviceSale, Notification, OrderStatus, ServiceOrder as Order, Product, Receivable, Settings, User } from './types';
 import { normalizePhotos } from './photo';
 import { normalizeSavedShoppingList } from './shopping';
 import { normalizeFiscalConfig } from './fiscalConfig';
@@ -564,21 +564,98 @@ export function normalizeExpectedDate(v: string): string {
   return v.slice(0, 16);
 }
 
+/**
+ * Sem previsão de entrega, a frase da previsão some inteira da
+ * mensagem (pedido do Dhiego em 02/01/2027: nada de tracinho no
+ * lugar, nem buraco no texto). Se a frase tiver outra variável
+ * junto, sai só o pedaço da previsão, preservando o resto.
+ */
+export function removePrevisaoPhrase(text: string, marker: string): string {
+  if (!text.includes(marker)) return text;
+  const sentence = new RegExp(
+    `(^|[.!?]\\s+)([^.!?\\n]*${marker}[^.!?\\n]*[.!?])\\s*`, 'i',
+  );
+  const m = text.match(sentence);
+  if (m) {
+    const otherVars = (m[2].match(/\{\w+\}/g) || []).filter((v) => v !== marker);
+    if (!otherVars.length) {
+      return cleanupMessage(text.replace(sentence, '$1'));
+    }
+  }
+  // Frase com outra variável: tira só o trecho da previsão,
+  // limitado por vírgula/ponto e vírgula/dois-pontos.
+  const clause = new RegExp(
+    `\\s*[,;:]?\\s*[^,;.!?\\n]*${marker}[^,;.!?\\n]*`, 'i',
+  );
+  return cleanupMessage(text.replace(clause, ''));
+}
+
+function cleanupMessage(text: string): string {
+  return text
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([.!?,;:])/g, '$1')
+    .replace(/^\s*[.!?,;:]\s*/, '')
+    .trim();
+}
+
 export function renderTemplate(
   template: string,
   vars: { nome: string; aparelho: string; os: string; status: string; valor: string; previsao: string; garantia: string; loja: string; endereco: string; whatsapp: string },
 ): string {
-  return template
+  const semPrevisao = !vars.previsao || vars.previsao.trim() === '—' || vars.previsao.trim() === '-';
+  const base = semPrevisao ? removePrevisaoPhrase(template, '{previsao}') : template;
+  return base
     .replaceAll('{nome}', vars.nome)
     .replaceAll('{aparelho}', vars.aparelho)
     .replaceAll('{os}', vars.os)
     .replaceAll('{status}', vars.status)
     .replaceAll('{valor}', vars.valor)
-    .replaceAll('{previsao}', vars.previsao)
+    .replaceAll('{previsao}', semPrevisao ? '' : vars.previsao)
     .replaceAll('{garantia}', vars.garantia)
     .replaceAll('{loja}', vars.loja)
     .replaceAll('{endereco}', vars.endereco)
     .replaceAll('{whatsapp}', vars.whatsapp);
+}
+
+/**
+ * Aviso de OS pendente gerado antes da correção de 02/01/2027 pode
+ * ter "Previsão de entrega: —." quando a OS não tinha previsão.
+ * Reescreve só essa frase antes de enviar: sem previsão na OS, a
+ * frase some; se a previsão foi anotada depois, entra a data certa.
+ * O resto do texto, inclusive edição manual, fica intacto.
+ */
+export function refreshOrderNoticeMessages(
+  db: { notifications: Notification[]; orders: Order[] },
+): Array<{ id: string; message: string }> {
+  const out: Array<{ id: string; message: string }> = [];
+  const dashPhrase = /previs[aã]o[^.!?\n]*[—–]\s*(?=[.!?]|$)/i;
+  for (const n of db.notifications) {
+    if ((n.kind && n.kind !== 'os') || n.status !== 'pendente') continue;
+    if (!dashPhrase.test(n.message)) continue;
+    const order = db.orders.find((o) => o.id === n.orderId)
+      || db.orders.find((o) => o.number === n.orderNumber);
+    let message: string;
+    if (order?.expectedDate) {
+      message = n.message.replace(
+        /(previs[aã]o[^.!?\n]*?)[—–]\s*(?=[.!?]|$)/i,
+        `$1${fmtExpectedDate(order.expectedDate)}`,
+      );
+    } else {
+      // Tira só a frase da previsão com tracinho; outro traço da
+      // mensagem (ex.: "OS #1 — valor") não é tocado.
+      message = cleanupMessage(n.message.replace(
+        /(^|[.!?]\s+)[^.!?\n]*previs[aã]o[^.!?\n]*[—–][^.!?\n]*[.!?]\s*/i, '$1',
+      ));
+      if (dashPhrase.test(message)) {
+        // Previsão no meio da frase, separada por vírgula.
+        message = cleanupMessage(message.replace(
+          /\s*[,;]\s*[^,;.!?\n]*previs[aã]o[^,;.!?\n]*[—–][^,;.!?\n]*/i, '',
+        ));
+      }
+    }
+    if (message !== n.message) out.push({ id: n.id, message });
+  }
+  return out;
 }
 
 /** "3 meses" / "1 mês" a partir de settings.warrantyMonths (Fase 3, 3c). */
@@ -663,7 +740,9 @@ export function warrantyCategories(order: {
 
 /** Condição de perda de garantia de cada categoria, em linguagem direta. */
 export const WARRANTY_LOSS_CLAUSES: Record<WarrantyCategory, string> = {
-  tela: 'Tela: perde a garantia se trincar ou quebrar, manchar, oxidar ou molhar.',
+  // Película incluída de graça na troca de tela (Dhiego, 02/01/2027):
+  // tirar a película também pode perder a garantia da tela.
+  tela: 'Tela: a película vai incluída de graça na troca da tela. Perde a garantia se tirar a película, trincar ou quebrar, manchar, oxidar ou molhar.',
   bateria: 'Bateria: perde a garantia se molhar ou inchar.',
   conector: 'Conector de carga: perde a garantia se forçar o cabo, entortar ou quebrar o conector, ou se molhar/oxidar.',
   placa: 'Placa: perde a garantia se molhar/oxidar, sofrer queda ou dano físico, ou for mexida por terceiros.',
@@ -711,7 +790,7 @@ export function buildNotificationMessage(
     os: `#${order.number}`,
     status,
     valor: brl(Math.max(0, total)),
-    previsao: fmtExpectedDate(order.expectedDate),
+    previsao: order.expectedDate ? fmtExpectedDate(order.expectedDate) : '',
     garantia: warrantyText(settings.warrantyMonths),
     loja: settings.shopName,
     endereco: settings.address,
@@ -752,8 +831,8 @@ export function canEditDiagnosis(role: string): boolean {
  * Quem pode ver a senha do aparelho do cliente (Fase 3, item 3f, LGPD):
  * só técnico e admin. Mesma limitação da trava de diagnóstico: é uma
  * trava de interface — o campo continua no documento da OS no Firestore
- * (o técnico precisa dele no outro computador) e a consulta pública
- * /api/status nunca o devolve (ver tests/serverAuth.mjs).
+ * (o técnico precisa dele no outro computador). Não há consulta
+ * pública de status desde 02/01/2027 (ver tests/serverAuth.mjs).
  */
 export function canSeeDevicePassword(role: string): boolean {
   return role !== 'caixa';

@@ -33,7 +33,7 @@ assert.match(css, /\.nfse-tab \.actions \.btn, \.nfse-panel \.actions \.btn \{\s
 assert.match(css, /\.nfse-card \{ scroll-margin-top: 96px; \}/);
 
 // Barra inferior não cobre o fim do conteúdo no celular
-assert.match(css, /\.main \{ padding: 16px 12px calc\(132px \+ env\(safe-area-inset-bottom\)\); \}/);
+assert.match(css, /\.main \{ padding: 16px 12px calc\(144px \+ env\(safe-area-inset-bottom\)\); \}/);
 
 // Cabeçalho: nome ao lado da logo quebra sem sobrepor
 assert.match(css, /\.sidebar \.brand \.who \{[^}]*min-width: 0; overflow-wrap: break-word; \}/);

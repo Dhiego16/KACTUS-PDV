@@ -183,8 +183,8 @@ t('schema Supabase cobre subscriptions e panel_credits com RLS', () => {
 
 t('tela: aba para admin/caixa, excluir só dono, modal e popup intactos', () => {
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.match(app, /id: 'subscriptions', label: 'Assinaturas', roles: \['admin', 'caixa'\]/);
-  assert.match(app, /subscriptions: 'Assin\.'/);
+  assert.match(readFileSync('src/menuNav.ts', 'utf8'), /id: 'subscriptions', label: 'Assinaturas', short: 'Assin\.', roles: \['admin', 'caixa'\]/);
+  assert.match(readFileSync('src/menuNav.ts', 'utf8'), /short: 'Assin\.'/);
   const comp = readFileSync('src/components/Subscriptions.tsx', 'utf8');
   assert.match(comp, /UniTV · controle da loja/);
   assert.match(comp, /Renovar e gerar venda/);

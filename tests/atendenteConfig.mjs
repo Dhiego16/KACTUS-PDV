@@ -20,12 +20,12 @@ assert.equal(ra.shortTabLabelForRole('notices', 'Avisos', 'caixa'), 'Config.');
 
 const app = fs.readFileSync('src/App.tsx', 'utf8');
 assert.match(app, /settingsOnlyRole\(user\.role\) \? <TechnicianSettings/, 'atendente/técnico só senha; Dono vê Notifications');
-assert.match(app, /user\.role === 'admin' && <StatusToasts/, 'sem toast de aviso para atendente');
+assert.match(app, /user\.role === 'caixa' && <StatusToasts/, 'toast de OS só da atendente');
 assert.match(app, /user\.role === 'admin' \? db\.notifications\.filter/, 'selo de avisos só do Dono');
 // Fila offline da atendente não gera diff que o servidor barra:
 // descartar/reescrever aviso só no aparelho do Dono.
 assert.match(app, /const velhos = user\?\.role === 'admin' \? staleUnitvNoticeIds/);
-assert.match(app, /const textos = user\?\.role === 'admin' \? refreshUnitvNoticeMessages/);
+assert.match(app, /refreshUnitvNoticeMessages\(atual\), \.\.\.refreshOrderNoticeMessages\(atual\)/);
 assert.match(app, /if \(user\?\.role === 'admin'\) x\.message = reparo\.message/);
 
 const settings = fs.readFileSync('src/components/TechnicianSettings.tsx', 'utf8');
@@ -62,3 +62,14 @@ const nfsePanel = fs.readFileSync('src/components/NfsePanel.tsx', 'utf8');
 assert.match(nfsePanel, /invoice\?\.status === 'autorizada' && user\.role === 'admin'/, 'cancelar só Dono na tela');
 assert.match(nfsePanel, /Emitir NFS-e/, 'atendente continua emitindo');
 console.log('atendenteConfig ok');
+
+// Dono sem lista de avisos pendentes nem descartar (02/01/2027):
+// fica a configuração de mensagem automática + Mensagens UniTV, com
+// sinal simples de aviso preso; a fila continua por baixo.
+const notif = fs.readFileSync('src/components/Notifications.tsx', 'utf8');
+assert.doesNotMatch(notif, /Descartar|ordenarAvisosPorData|Marcar como enviado|Editar texto/);
+assert.doesNotMatch(notif, /tab === 'avisos'/);
+assert.match(notif, /WhatsApp automático/);
+assert.match(notif, /Mensagens UniTV/);
+assert.match(notif, /aviso preso|avisos presos/);
+assert.match(notif, /aguardando envio/);

@@ -16,7 +16,7 @@ const app = readFileSync('src/App.tsx', 'utf8');
 assert.ok(!orders.includes('if (!phone) return;'), 'notify não pode barrar sem telefone');
 assert.ok(orders.includes('aviso interno nasce SEMPRE'), 'comentário da regra presente');
 
-// 2. Toast chega para atendente/dono mesmo com aviso sem telefone, e
+// 2. Toast chega para a atendente mesmo com aviso sem telefone, e
 //    nunca para quem fez a mudança.
 const out = join(tmpdir(), 'kactus-sync-realtime-test.mjs');
 buildSync({ entryPoints: ['src/statusToast.ts'], bundle: true, format: 'esm', platform: 'node', outfile: out });
@@ -28,7 +28,7 @@ const avisoSemTelefone = {
   createdBy: { id: 'u-tecnico', name: 'Técnico' },
 };
 assert.equal(t.pickNewToasts([], [avisoSemTelefone], new Set(), 'u-caixa', 'caixa').toasts.length, 1, 'atendente recebe');
-assert.equal(t.pickNewToasts([], [avisoSemTelefone], new Set(), 'u-admin', 'admin').toasts.length, 1, 'dono recebe');
+assert.equal(t.pickNewToasts([], [avisoSemTelefone], new Set(), 'u-admin', 'admin').toasts.length, 0, 'dono não recebe mais (02/01/2027)');
 assert.equal(t.pickNewToasts([], [avisoSemTelefone], new Set(), 'u-tecnico', 'tecnico').toasts.length, 0, 'quem fez não recebe');
 
 // 3. Detalhe da OS a partir da OS atual do banco (ao vivo), não da foto.

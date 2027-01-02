@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DB, OrderStatus, User } from '../types';
 import { ORDER_STATUSES } from '../types';
-import { fmtDateTime, normalizeDB, roleLabel, todayISO, uid, whatsappLink } from '../store';
+import { fmtDateTime, normalizeDB, roleLabel, todayISO, uid } from '../store';
 import { clearedDB } from '../cloudSync';
 import { getIdToken, lerHeartbeatWhatsapp } from '../cloud';
 import { newPinError } from '../pinPolicy';
@@ -21,7 +21,6 @@ import NfseCertificate from './NfseCertificate';
 import WhatsappOfficial from './WhatsappOfficial';
 import PasskeyOwner from './PasskeyOwner';
 import { normalizeWhatsappOfficialConfig, WHATSAPP_OFFICIAL_ENABLED } from '../whatsappOfficial';
-import { ordenarAvisosPorData } from '../noticesOrder';
 import {
   DEFAULT_UNITV_TEMPLATES, UNITV_STAGE_LABELS, unitvTemplateError,
   unitvTemplateFor, unitvTemplateKey, unitvTemplatePreview, type UnitvStage,
@@ -59,14 +58,12 @@ export default function Notifications({
   user: User;
   onOwnerSessionsRevoked?: () => void;
 }) {
-  const [tab, setTab] = useState<'avisos' | 'modelos' | 'unitv' | 'loja' | 'equipe'>('avisos');
+  const [tab, setTab] = useState<'modelos' | 'unitv' | 'loja' | 'equipe'>('modelos');
   const [unitvTemplates, setUnitvTemplates] = useState<Record<UnitvStage, string>>(() => ({
     vencendo: unitvTemplateFor(db.settings.templates, 'vencendo'),
     hoje: unitvTemplateFor(db.settings.templates, 'hoje'),
     vencido: unitvTemplateFor(db.settings.templates, 'vencido'),
   }));
-  const [editingId, setEditingId] = useState('');
-  const [editingText, setEditingText] = useState('');
   const [shopName, setShopName] = useState(db.settings.shopName);
   const [address, setAddress] = useState(db.settings.address);
   const [phone, setPhone] = useState(db.settings.phone);
@@ -99,6 +96,10 @@ export default function Notifications({
   const [unitvSyncErro, setUnitvSyncErro] = useState('');
 
   const pending = db.notifications.filter((n) => n.status === 'pendente');
+  // Sinal simples de aviso preso (02/01/2027): sem a lista de
+  // pendentes, o Dono ainda fica sabendo se algo não saiu por falta
+  // de telefone ou erro de envio. A fila segue por baixo, sozinha.
+  const stuck = pending.filter((n) => !n.phone || n.autoError);
   // WhatsApp automático pelo PC da loja: configuração só deste aparelho.
   const [waCfg, setWaCfg] = useState<WhatsappLocalConfig>(() => loadWhatsappConfig());
   const [waStatus, setWaStatus] = useState('');
@@ -541,9 +542,8 @@ export default function Notifications({
   return (
     <div>
       <h1>Avisos e configurações</h1>
-      <p className="subtitle">Mensagens de WhatsApp, modelos, dados da loja e equipe.</p>
+      <p className="subtitle">Mensagem automática, dados da loja e equipe. A fila de avisos sai sozinha pelo WhatsApp da loja.</p>
       <div className="toolbar">
-        <button className={tab === 'avisos' ? 'btn' : 'btn ghost'} onClick={() => setTab('avisos')}>Avisos {pending.length > 0 && `(${pending.length})`}</button>
         <button className={tab === 'modelos' ? 'btn' : 'btn ghost'} onClick={() => setTab('modelos')}>Mensagens automáticas</button>
         {user.role === 'admin' && (
           <button className={tab === 'unitv' ? 'btn' : 'btn ghost'} onClick={() => setTab('unitv')}>Mensagens UniTV</button>
@@ -552,12 +552,22 @@ export default function Notifications({
         <button className={tab === 'equipe' ? 'btn' : 'btn ghost'} onClick={() => setTab('equipe')}>Equipe</button>
       </div>
 
-      {tab === 'avisos' && (
+      {tab === 'modelos' && (
         <div className="panel">
-          <h2>Avisos de WhatsApp</h2>
+          <h2>WhatsApp automático</h2>
           <div className="notice">
-            O sistema monta o aviso sozinho quando uma OS é aberta ou muda de status, quando uma OS recente cai pela sincronização do SHOficina já com status (aguardando aprovação, em reparo, pronto — um aviso por status, só OS recente, em horário comercial seg–sáb 8h–19h), e também os avisos de vencimento do UniTV (vencendo em 3 dias, vencendo hoje e vencido há 1 dia, em horário comercial). Com o WhatsApp automático ligado neste PC, ele sai sozinho; senão, o envio é com um toque — clique em “Enviar no WhatsApp”, confira a mensagem e toque em enviar no WhatsApp. Depois marque como enviado aqui.
+            O sistema monta o aviso sozinho quando uma OS é aberta ou muda de status, quando uma OS recente cai pela sincronização do SHOficina já com status (aguardando aprovação, em reparo, pronto — um aviso por status, só OS recente, em horário comercial seg–sáb 8h–19h), e também os avisos de vencimento do UniTV (vencendo em 3 dias, vencendo hoje e vencido há 1 dia, em horário comercial). Com o WhatsApp automático ligado no PC da loja, a fila de avisos sai sozinha pelo WhatsApp da loja — sem lista para gerenciar aqui.
           </div>
+          {pending.length > 0 && (
+            <p className="small" style={{ margin: '0 0 12px' }}>
+              {pending.length} {pending.length === 1 ? 'aviso aguardando envio' : 'avisos aguardando envio'} na fila.
+              {stuck.length > 0 && (
+                <strong style={{ color: 'var(--danger, #b42318)' }}>
+                  {' '}{stuck.length} {stuck.length === 1 ? 'aviso preso' : 'avisos presos'} sem telefone ou com erro de envio — confira o cadastro do cliente e se o programinha está aberto no PC da loja.
+                </strong>
+              )}
+            </p>
+          )}
           <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
             <strong>WhatsApp automático (programa no PC da loja)</strong>
             <p className="small" style={{ margin: '8px 0' }}>
@@ -616,35 +626,6 @@ export default function Notifications({
               )}
             </div>
           </div>
-          {db.notifications.length === 0 && <p className="muted">Nenhum aviso gerado ainda. Abra uma OS ou mude o status de uma OS existente.</p>}
-          {ordenarAvisosPorData(db.notifications).map((n) => (
-            <div key={n.id} style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                <strong>{n.kind === 'unitv' ? (n.title || 'UniTV') : `OS #${n.orderNumber}`} — {n.phone || 'cliente sem telefone (aviso interno)'}</strong>
-                <span className={n.status === 'pendente' ? 'pill amber' : n.status === 'enviado' ? 'pill green' : 'pill gray'}>{n.status}{n.sentVia === 'automatico' ? ' · automático' : n.sentVia === 'oficial' ? ` · oficial${n.officialStatus ? `/${n.officialStatus}` : ''}` : ''}</span>
-              </div>
-              <p className="small" style={{ margin: '8px 0' }}>{fmtDateTime(n.createdAt)}{n.createdBy?.id === 'shoficina' ? ' · via sincronização do SHOficina' : ''}{n.autoError && n.status === 'pendente' ? ` — ${n.autoError}` : ''}</p>
-              {editingId === n.id ? (
-                <textarea rows={3} value={editingText} onChange={(e) => setEditingText(e.target.value)} style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid var(--line)' }} />
-              ) : (
-                <p style={{ whiteSpace: 'pre-wrap', margin: '8px 0' }}>{n.message}</p>
-              )}
-              <div className="toolbar" style={{ marginBottom: 0 }}>
-                {editingId === n.id ? (
-                  <button className="btn" onClick={() => { update((d) => { const x = d.notifications.find((y) => y.id === n.id); if (x) x.message = editingText; }); setEditingId(''); }}>Salvar texto</button>
-                ) : (
-                  <button className="btn secondary" onClick={() => { setEditingId(n.id); setEditingText(n.message); }}>Editar texto</button>
-                )}
-                {n.phone && <a className="btn" href={whatsappLink(n.phone, editingId === n.id ? editingText : n.message)} target="_blank" rel="noreferrer">Enviar no WhatsApp</a>}
-                {n.status === 'pendente' && (
-                  <>
-                    <button className="btn success" onClick={() => update((d) => { const x = d.notifications.find((y) => y.id === n.id); if (x) { x.status = 'enviado'; x.sentVia = 'manual'; x.sentAt = new Date().toISOString(); } })}>Marcar como enviado</button>
-                    <button className="btn ghost" onClick={async () => { if (await confirmPopup(`Descartar ${n.kind === 'unitv' ? 'este aviso do UniTV' : `o aviso da OS #${n.orderNumber}`}? Ele sai da lista de pendentes e não será enviado ao cliente.`, 'Descartar aviso')) update((d) => { const x = d.notifications.find((y) => y.id === n.id); if (x) x.status = 'descartado'; }); }}>Descartar</button>
-                  </>
-                )}
-              </div>
-            </div>
-          ))}
         </div>
       )}
 

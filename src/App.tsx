@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { DB, User } from './types';
-import { loadDB, localCacheSavedAt, normalizeDB, roleLabel, saveDB, canSeeProduct, uid } from './store';
+import { loadDB, localCacheSavedAt, normalizeDB, refreshOrderNoticeMessages, roleLabel, saveDB, canSeeProduct, uid } from './store';
 import { clearLocalSnapshot, loadLocalSnapshot, shouldUseSnapshot, snapshotRecordCount } from './localSnapshot';
 import {
   clearPdvLocalCache, hasPendingOutbox, loadSessionMarker, saveSessionMarker,
@@ -29,12 +29,13 @@ const Subscriptions = lazy(() => import('./components/Subscriptions'));
 const DeviceSales = lazy(() => import('./components/DeviceSales'));
 const Receivables = lazy(() => import('./components/Receivables'));
 const NfseTab = lazy(() => import('./components/NfseTab'));
-import StatusLookup from './components/StatusLookup';
 import { SkeletonAba } from './components/Skeleton';
 import { PopupHost } from './components/Popup';
 import { StatusToasts } from './components/StatusToasts';
 import { initialTabForRole, type AppTab } from './initialTab';
 import { settingsOnlyRole, shortTabLabelForRole, tabAllowedForRole, tabLabelForRole } from './roleAccess';
+import { bottomTabsForRole, visibleTabsForRole } from './menuNav';
+import MenuIcon from './components/MenuIcon';
 import {
   deveEnviarAutomatico, gatewayDefinirOficial, gatewayEnviar, gatewayEstadoEnvio,
   gatewayStatus, loadWhatsappConfig,
@@ -68,38 +69,6 @@ import {
 
 type Tab = AppTab | 'devices' | 'receivables' | 'nfse';
 
-/** Rótulos curtos da barrinha inferior do celular (liquid glass). */
-const SHORT_LABELS: Partial<Record<Tab, string>> = {
-  dashboard: 'Painel',
-  orders: 'OS',
-  pos: 'PDV',
-  cash: 'Caixa',
-  stock: 'Estoque',
-  customers: 'Clientes',
-  compat: 'Capas',
-  subscriptions: 'Assin.',
-  devices: 'Venda de aparelho',
-  receivables: 'Receber',
-  notices: 'Avisos',
-  nfse: 'Notas',
-};
-/** Abas principais da barrinha; o restante vai para o “Mais”. */
-const BOTTOM_PRIORITY: Tab[] = ['dashboard', 'pos', 'orders', 'cash', 'receivables', 'devices', 'nfse', 'subscriptions', 'compat', 'customers', 'stock', 'notices'];
-
-const TABS: { id: Tab; label: string; roles: string[] }[] = [
-  { id: 'dashboard', label: 'Painel do dono', roles: ['admin'] },
-  { id: 'orders', label: 'Ordens de serviço', roles: ['admin', 'caixa', 'tecnico'] },
-  { id: 'pos', label: 'PDV — Caixa', roles: ['admin', 'caixa'] },
-  { id: 'cash', label: 'Caixa do dia', roles: ['admin', 'caixa'] },
-  { id: 'devices', label: 'Venda de aparelho', roles: ['admin', 'caixa'] },
-  { id: 'receivables', label: 'Contas a receber', roles: ['admin', 'caixa'] },
-  { id: 'stock', label: 'Estoque', roles: ['admin', 'caixa'] },
-  { id: 'customers', label: 'Clientes', roles: ['admin', 'caixa'] },
-  { id: 'compat', label: 'Compatibilidade', roles: ['admin', 'caixa', 'tecnico'] },
-  { id: 'subscriptions', label: 'Assinaturas', roles: ['admin', 'caixa'] },
-  { id: 'nfse', label: 'Notas fiscais', roles: ['admin', 'caixa'] },
-  { id: 'notices', label: 'Avisos e configurações', roles: ['admin', 'caixa', 'tecnico'] },
-];
 
 export default function App() {
   const [db, setDb] = useState<DB>(() => loadDB());
@@ -109,7 +78,6 @@ export default function App() {
   const [cloudDetail, setCloudDetail] = useState('');
   const [user, setUser] = useState<User | null>(null);
   const [tab, setTab] = useState<Tab>('dashboard');
-  const [showLookup, setShowLookup] = useState(false);
   const [username, setUsername] = useState('');
   const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState('');
@@ -141,8 +109,9 @@ export default function App() {
 
   // Nuvem (Firestore): só inicia DEPOIS do login, com o usuário já
   // autenticado via custom token (POST /api/login). Antes do login, a
-  // tela de acesso não carrega nenhum dado da nuvem — a consulta pública
-  // (StatusLookup) vai direto ao servidor, sem Firestore no cliente.
+  // tela de acesso não carrega nenhum dado da nuvem. Sem consulta
+  // pública de status (retirada em 02/01/2027 a pedido do Dhiego:
+  // informação do cliente só pelo WhatsApp da loja).
   // Depois, cada mudança local é empurrada e cada mudança remota chega
   // pelo listener em tempo real.
   const cloudRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -264,7 +233,11 @@ export default function App() {
       const velhos = user?.role === 'admin' ? staleUnitvNoticeIds(atual) : [];
       // Pendente segurado que atravessou o vencimento: texto no
       // tempo certo ("venceu em", pedido do Dhiego em 02/01/2027).
-      const textos = user?.role === 'admin' ? refreshUnitvNoticeMessages(atual) : [];
+      // Idem aviso de OS pendente sem previsão: a frase com
+      // tracinho some antes de enviar (02/01/2027).
+      const textos = user?.role === 'admin'
+        ? [...refreshUnitvNoticeMessages(atual), ...refreshOrderNoticeMessages(atual)]
+        : [];
       if (!novos.length && !velhos.length && !textos.length) return;
       update((d) => {
         for (const n of novos) {
@@ -996,7 +969,6 @@ export default function App() {
     setUser(null);
     setUsername('');
     setPin('');
-    setShowLookup(false);
   }
 
   if (approveParam) {
@@ -1024,20 +996,6 @@ export default function App() {
     );
   }
 
-  if (showLookup) {
-    return (
-      <>
-        <StatusLookup />
-        <button
-          onClick={() => setShowLookup(false)}
-          style={{ position: 'fixed', bottom: 16, left: 16, zIndex: 10 }}
-          className="btn secondary"
-        >
-          ← Voltar ao acesso da loja
-        </button>
-      </>
-    );
-  }
 
   if (mustChange) {
     return (
@@ -1111,24 +1069,19 @@ export default function App() {
               <button className="link-btn" onClick={() => setApprovalQr(null)}>Cancelar</button>
             </div>
           )}
-          <button className="link-btn" onClick={() => setShowLookup(true)}>Consultar o status do meu aparelho</button>
         </div>
         </div>
       </>
     );
   }
 
-  const visibleTabs = TABS.filter((t) => t.roles.includes(user.role));
+  const visibleTabs = visibleTabsForRole(user.role);
   // Técnico só OS/Compatibilidade/Configurações básicas: se a aba atual
   // não é dele (ex.: sessão restaurada), volta para as OS.
   if (!tabAllowedForRole(tab, user.role)) setTab('orders');
   // Barrinha inferior do celular: 4 abas principais + “Mais” com o
   // restante (nenhuma função escondida). No PC ela nem aparece.
-  const bottomTabs = BOTTOM_PRIORITY
-    .map((id) => visibleTabs.find((t) => t.id === id))
-    .filter((t): t is (typeof TABS)[number] => Boolean(t));
-  const mainBottomTabs = bottomTabs.slice(0, 4);
-  const moreTabs = bottomTabs.slice(4);
+  const { main: mainBottomTabs, more: moreTabs } = bottomTabsForRole(user.role);
   const subsBadge = db.subscriptions.filter((x) => {
     const end = new Date(x.expiresAt + 'T12:00:00').getTime();
     const now = new Date(); now.setHours(12, 0, 0, 0);
@@ -1137,8 +1090,12 @@ export default function App() {
   const nfseBadge = normalizeFiscalConfig(db.settings.fiscal).enabled
     ? nfsePendingCount(db.orders, nfseInvoices, normalizeFiscalConfig(db.settings.fiscal).environment)
     : 0;
+  // Contadores da amostra aprovada: OS prontas, estoque baixo e
+  // avisos pendentes (este só do Dono), além dos que já existiam.
   const badgeFor = (id: Tab) =>
-    id === 'nfse'
+    id === 'orders'
+      ? db.orders.filter((o) => o.status === 'Pronto').length
+      : id === 'nfse'
       ? nfseBadge
       : id === 'subscriptions'
       ? subsBadge
@@ -1151,42 +1108,52 @@ export default function App() {
   return (
     <div className="shell">
       <PopupHost />
-      {user.role === 'admin' && <StatusToasts db={db} user={user} onOpenNotices={() => setTab('notices')} />}
+      {user.role === 'caixa' && <StatusToasts db={db} user={user} onOpenOrders={() => setTab('orders')} />}
+      {/* Menu lateral compacto do PC (opção 2 aprovada em
+          02/01/2027): barrinha estreita, ícone com nome pequeno
+          embaixo, aba aberta em destaque e nome completo ao passar
+          o mouse. No celular quem navega é a barrinha inferior. */}
       <aside className="sidebar">
         <div className="brand">
-          <img src={LOGO_DATA_URI} alt="Kactu's Assistência Técnica" />
+          <img src={LOGO_DATA_URI} alt="Kactu's Assistência Técnica" title={db.settings.shopName} />
           <div className="who">
             <strong>{user.name}</strong> • {roleLabel(user.role)}<br />
             <span className="muted" style={{ color: '#bfdbfe' }}>{db.settings.shopName}</span>
           </div>
         </div>
-        <nav>
+        <nav aria-label="Navegação principal">
           {visibleTabs.map((t) => (
-            <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
-              {tabLabelForRole(t.id, t.label, user.role)}
-              {t.id === 'notices' && user.role === 'admin' && db.notifications.filter((n) => n.status === 'pendente').length > 0 && (
-                <span className="badge">{db.notifications.filter((n) => n.status === 'pendente').length}</span>
-              )}
-              {t.id === 'stock' && db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length > 0 && (
-                <span className="badge" style={{ background: '#b91c1c' }}>{db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length}</span>
-              )}
-              {t.id === 'subscriptions' && subsBadge > 0 && (
-                <span className="badge">{subsBadge}</span>
-              )}
-              {t.id === 'nfse' && nfseBadge > 0 && (
-                <span className="badge">{nfseBadge}</span>
+            <button
+              key={t.id}
+              className={tab === t.id ? 'active' : ''}
+              title={tabLabelForRole(t.id, t.label, user.role)}
+              aria-current={tab === t.id ? 'page' : undefined}
+              onClick={() => setTab(t.id)}
+            >
+              <MenuIcon id={t.id} />
+              <span>{shortTabLabelForRole(t.id, t.short, user.role)}</span>
+              {badgeFor(t.id) > 0 && (
+                <span className={`badge${t.id === 'stock' ? ' badge-red' : ''}`}>{badgeFor(t.id)}</span>
               )}
             </button>
           ))}
         </nav>
         <div className="foot">
-          <button className="btn secondary block" onClick={logout}>Sair</button>
-          <p className="small" style={{ color: '#bfdbfe', margin: '10px 0 0' }}>{db.settings.address}<br />WhatsApp {db.settings.phone}</p>
+          <div className="who-foot" title={`${user.name} • ${roleLabel(user.role)}`}>
+            <span className="avatar" aria-hidden="true">{user.name.trim().charAt(0).toUpperCase()}</span>
+            <span className="who-name">{user.name}</span>
+            <span className="who-role">{roleLabel(user.role)}</span>
+          </div>
           {cloudStatus !== 'off' && (
-            <p className="small" style={{ color: '#bfdbfe', margin: '6px 0 0' }}>
-              Nuvem: {cloudStatus === 'online' ? 'sincronizado' : cloudStatus === 'offline' ? 'sem internet — salvando local' : cloudStatus === 'connecting' ? 'conectando…' : cloudStatus === 'syncing' ? `enviando para a nuvem… ${cloudDetail}` : 'erro de sincronização'}
+            <p className="cloud-line" title={cloudDetail || undefined}>
+              <span className={`cloud-dot cloud-${cloudStatus}`} aria-hidden="true" />
+              {cloudStatus === 'online' ? 'Sincronizado' : cloudStatus === 'offline' ? 'Sem internet' : cloudStatus === 'connecting' ? 'Conectando…' : cloudStatus === 'syncing' ? 'Enviando…' : 'Erro de sincronização'}
             </p>
           )}
+          <button className="logout-btn" onClick={logout} title="Sair">
+            <MenuIcon id="logout" size={20} />
+            <span>Sair</span>
+          </button>
         </div>
       </aside>
       <main className="main">
@@ -1216,10 +1183,10 @@ export default function App() {
         {tab === 'notices' && (settingsOnlyRole(user.role) ? <TechnicianSettings user={user} /> : <Notifications db={db} update={update} user={user} onOwnerSessionsRevoked={logout} />)}
         </Suspense>
       </main>
-      {/* Barrinha liquid glass do celular: uma cápsula só. Ao tocar em
-          “Mais”, a própria cápsula se expande para cima com morph
-          elástico revelando as outras funções (sem folha separada);
-          a lente ativa desliza entre as abas como no Cadê Meu Baú. */}
+      {/* Barrinha inferior flutuante do celular (amostra aprovada em
+          02/01/2027): ícone com nome pequeno embaixo, aba aberta em
+          destaque e “Mais” expandindo a própria cápsula para cima
+          com o restante das abas do login. */}
       <div
         className={`more-backdrop${showMoreTabs ? ' open' : ''}`}
         onClick={() => setShowMoreTabs(false)}
@@ -1239,8 +1206,8 @@ export default function App() {
                 className={tab === t.id ? 'active' : ''}
                 onClick={() => { setTab(t.id); setShowMoreTabs(false); }}
               >
-                <span>{tabLabelForRole(t.id, t.label, user.role)}</span>
-                {badgeFor(t.id) > 0 && <span className="badge">{badgeFor(t.id)}</span>}
+                <span className="more-item-label"><MenuIcon id={t.id} size={20} />{tabLabelForRole(t.id, t.label, user.role)}</span>
+                {badgeFor(t.id) > 0 && <span className={`badge${t.id === 'stock' ? ' badge-red' : ''}`}>{badgeFor(t.id)}</span>}
               </button>
             ))}
             <p
@@ -1254,11 +1221,11 @@ export default function App() {
               style={{ '--i': moreTabs.length + 1 } as React.CSSProperties}
               onClick={logout}
             >
-              <span>Sair</span>
+              <span className="more-item-label"><MenuIcon id="logout" size={20} />Sair</span>
             </button>
           </div>
         </div>
-        <div className="bottom-row">
+        <div className="bottom-row" style={{ '--nav-count': mainBottomTabs.length + 1 } as React.CSSProperties}>
           <span
             className="nav-lens"
             aria-hidden="true"
@@ -1276,8 +1243,9 @@ export default function App() {
               className={tab === t.id && !showMoreTabs ? 'active' : ''}
               onClick={() => { setTab(t.id); setShowMoreTabs(false); }}
             >
-              <span>{shortTabLabelForRole(t.id, SHORT_LABELS[t.id] || t.label, user.role)}</span>
-              {badgeFor(t.id) > 0 && <span className="badge">{badgeFor(t.id)}</span>}
+              <MenuIcon id={t.id} size={22} />
+              <span>{shortTabLabelForRole(t.id, t.short, user.role)}</span>
+              {badgeFor(t.id) > 0 && <span className={`badge${t.id === 'stock' ? ' badge-red' : ''}`}>{badgeFor(t.id)}</span>}
             </button>
           ))}
           <button
@@ -1286,9 +1254,7 @@ export default function App() {
             aria-label={showMoreTabs ? 'Fechar mais funções' : 'Mais funções'}
             onClick={() => setShowMoreTabs((v) => !v)}
           >
-            <svg className="more-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" fill="none" />
-            </svg>
+            <span className="more-icon"><MenuIcon id="more" size={22} /></span>
             <span>Mais</span>
             {moreTabs.reduce((sum, t) => sum + badgeFor(t.id), 0) > 0 && (
               <span className="badge">{moreTabs.reduce((sum, t) => sum + badgeFor(t.id), 0)}</span>

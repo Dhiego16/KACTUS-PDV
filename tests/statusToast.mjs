@@ -34,13 +34,13 @@ function notif(id, createdBy, extra = {}) {
   assert.equal(seen.has('n1'), true);
 }
 
-// 2. Admin também recebe
+// 2. Dono NÃO recebe mais (02/01/2027: toast de OS só da atendente)
 {
   const { toasts } = t.pickNewToasts([], [notif('n1', tecnico)], new Set(), 'u-admin', 'admin');
-  assert.equal(toasts.length, 1);
+  assert.equal(toasts.length, 0);
 }
 
-// 3. Técnico NÃO recebe toast (o aviso é para atendente/admin)
+// 3. Técnico NÃO recebe toast (o aviso é só para a atendente)
 {
   const { toasts, seen } = t.pickNewToasts([], [notif('n1', tecnico)], new Set(), tecnico.id, 'tecnico');
   assert.equal(toasts.length, 0);
@@ -100,7 +100,7 @@ function notif(id, createdBy, extra = {}) {
   assert.equal(t.loadSeenIds(fake).size, 0);
 }
 
-// 10. Aviso já enviado NÃO vira toast ao entrar como dono/atendente
+// 10. Aviso já enviado NÃO vira toast ao entrar como atendente
 // (relato 01/01/2027: enviado automaticamente e a notificação chegava)
 {
   for (const extra of [

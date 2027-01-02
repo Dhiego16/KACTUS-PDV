@@ -2,8 +2,8 @@
 //
 // Onde guardar: dentro do próprio documento da OS, comprimida no
 // aparelho. A coleção `orders` já é só da equipe logada nas regras do
-// Firestore e a consulta pública (/api/status) devolve só campos
-// seguros — a foto nunca sai nela nem no WhatsApp automático. Guardar
+// Firestore e não há consulta pública de status (retirada em
+// 02/01/2027) — a foto nunca sai da equipe nem no WhatsApp automático. Guardar
 // no Firebase Storage exigiria ativar o serviço e publicar regras
 // novas; o teto rígido abaixo mantém cada OS bem abaixo do limite de
 // 1 MiB por documento do Firestore e do armazenamento gratuito.

@@ -1,6 +1,6 @@
 // Auditoria app/API 30/12/2026 (Vision): PIN fraco/bootstrap/troca
 // obrigatória, refresh na abertura, entrada offline com cache, logout
-// limpando cache, status com OS duplicada, rate limit persistente da
+// limpando cache, rate limit persistente da
 // IA, vercel.json sem /api no SPA e caminho Firestore removido.
 // Fakes em memória — sem rede, sem credencial, sem usuário real.
 import { buildSync } from 'esbuild';
@@ -19,7 +19,6 @@ const v = '?v=' + Date.now();
 const loginMod = await import(bundle('api/login.ts', 'aud-login.mjs') + v);
 const changePinMod = await import(bundle('api/change-pin.ts', 'aud-changepin.mjs') + v);
 const refreshMod = await import(bundle('api/refresh.ts', 'aud-refresh.mjs') + v);
-const statusMod = await import(bundle('api/status.ts', 'aud-status.mjs') + v);
 const aiMod = await import(bundle('api/compatibility-ai.ts', 'aud-ai.mjs') + v);
 const cryptoMod = await import(bundle('api/_lib/crypto.ts', 'aud-crypto.mjs') + v);
 const pinApi = await import(bundle('api/_lib/pinPolicy.ts', 'aud-pin-api.mjs') + v);
@@ -123,22 +122,6 @@ function makeDeps() {
           rateBuckets.set(args.p_key, cur);
           return cur <= args.p_limit;
         }
-        case 'public_order_status': {
-          // Espelha a RPC corrigida: número + telefone, mais recente.
-          const digits = (s) => String(s).replace(/\D/g, '');
-          const matches = orders
-            .filter((o) => o.number === args.p_number &&
-              (digits(o.phone) === digits(args.p_phone) ||
-               digits(o.phone).endsWith(digits(args.p_phone).slice(-8))))
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          if (!matches.length) return { result: 'not_found' };
-          const o = matches[0];
-          return { result: 'ok', data: {
-            number: o.number, status: 'Pronto', deviceBrand: 'M', deviceModel: o.deviceModel,
-            expectedDate: '', diagnosis: '', serviceDone: '', total: 10, paid: false,
-            warrantyMonths: 3, warrantyValidUntil: null, shopPhone: '62',
-          } };
-        }
         default: throw new Error('rpc desconhecida ' + name);
       }
     },
@@ -226,27 +209,6 @@ await t('change-pin recusa senha fraca (própria e admin) e aceita forte', async
   assert.equal(relogin.body.mustChangePin, false);
 });
 
-await t('status com OS duplicada acha a do telefone certo, sem vazar outra', async () => {
-  const { deps } = makeDeps();
-  const r = fakeRes();
-  await statusMod.createSupabaseStatusHandler(deps)(
-    req({ number: 1001, phone: '62988887777' }, { 'x-forwarded-for': '9.9.9.1' }), r);
-  assert.equal(r.code, 200);
-  assert.equal(r.body.deviceModel, 'Certa recente');
-  const outro = fakeRes();
-  await statusMod.createSupabaseStatusHandler(deps)(
-    req({ number: 1001, phone: '62911112222' }, { 'x-forwarded-for': '9.9.9.2' }), outro);
-  assert.equal(outro.body.deviceModel, 'Do outro cliente', 'cada telefone vê a sua');
-  const nenhum = fakeRes();
-  await statusMod.createSupabaseStatusHandler(deps)(
-    req({ number: 1001, phone: '62900001111' }, { 'x-forwarded-for': '9.9.9.3' }), nenhum);
-  assert.equal(nenhum.code, 404);
-  // A RPC real (migration 004) filtra por telefone e ordena.
-  const mig = readFileSync('supabase/migrations/20261230000004_auditoria_app.sql', 'utf8');
-  assert.match(mig, /private\.phone_matches\(c\.phone, p_phone\)/);
-  assert.match(mig, /order by o\.created_at desc/);
-});
-
 await t('IA: limite persistente no banco (consume_rate_limit) segura a cota', async () => {
   const { deps, rateBuckets } = makeDeps();
   const login = fakeRes();
@@ -316,7 +278,7 @@ await t('caminho Firestore removido do código e das dependências', () => {
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
   assert.ok(!('firebase' in pkg.dependencies));
   assert.ok(!('firebase-admin' in pkg.dependencies));
-  for (const f of ['api/login.ts', 'api/change-pin.ts', 'api/status.ts',
+  for (const f of ['api/login.ts', 'api/change-pin.ts',
     'api/compatibility-ai.ts', 'api/reset-data.ts', 'src/cloud.ts']) {
     assert.doesNotMatch(readFileSync(f, 'utf8'), /from 'firebase|getAdmin|cloudFirestore/, f);
   }

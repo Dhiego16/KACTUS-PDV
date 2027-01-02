@@ -21,9 +21,11 @@ const app = readFileSync('src/App.tsx', 'utf8');
 assert.match(app, /initialOrderId \? 'orders' : initialTabForRole\(u\.role\)/);
 assert.doesNotMatch(app, /role === 'admin' \? 'dashboard' : 'orders'/);
 
-// As telas iniciais são visíveis para cada função no menu.
-assert.match(app, /\{ id: 'pos', label: 'PDV — Caixa', roles: \['admin', 'caixa'\] \}/);
-assert.match(app, /\{ id: 'orders', label: 'Ordens de serviço', roles: \['admin', 'caixa', 'tecnico'\] \}/);
-assert.match(app, /\{ id: 'dashboard', label: 'Painel do dono', roles: \['admin'\] \}/);
+// As telas iniciais são visíveis para cada função no menu
+// (régua das abas em src/menuNav.ts desde a remodelagem de 02/01/2027).
+const menuNav = readFileSync('src/menuNav.ts', 'utf8');
+assert.match(menuNav, /\{ id: 'pos', label: 'PDV — Caixa', short: 'PDV', roles: \['admin', 'caixa'\] \}/);
+assert.match(menuNav, /\{ id: 'orders', label: 'Ordens de serviço', short: 'OS', roles: \['admin', 'caixa', 'tecnico'\] \}/);
+assert.match(menuNav, /\{ id: 'dashboard', label: 'Painel do dono', short: 'Painel', roles: \['admin'\] \}/);
 
 console.log('initialTab: ok');

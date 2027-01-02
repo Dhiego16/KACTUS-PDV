@@ -2,8 +2,8 @@
 //
 // É só a PRIMEIRA barreira (barata, por instância — zera a cada cold
 // start). O limite que vale de verdade é o persistente no Supabase
-// (private.rate_limit_buckets): /api/status dentro da RPC
-// public_order_status e a IA via consume_rate_limit, compartilhados
+// (private.rate_limit_buckets): a IA via consume_rate_limit,
+// compartilhado
 // entre instâncias e sem mensalidade (auditoria 30/12/2026).
 export interface RateBucket {
   count: number;

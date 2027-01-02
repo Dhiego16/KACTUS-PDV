@@ -59,8 +59,10 @@ export function pickNewToasts(
     // Só aviso ainda pendente vira toast: já enviado (automático, manual
     // ou oficial) ou descartado não pede ação de ninguém.
     if (n.status !== 'pendente') continue;
-    // Só atendente/caixa e admin recebem; só avisos criados por outro usuário.
-    if (role !== 'caixa' && role !== 'admin') continue;
+    // Só a atendente recebe o toast de alteração de OS (pedido do
+    // Dhiego em 02/01/2027: sai do Dono, técnico continua sem); só
+    // avisos criados por outro usuário.
+    if (role !== 'caixa') continue;
     if (!n.createdBy || n.createdBy.id === currentUserId) continue;
     toasts.push(n);
   }

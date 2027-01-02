@@ -39,6 +39,14 @@ t('tela + bateria na mesma OS combinam sem repetir', () => {
     { defect: '', serviceDone: 'Troca de tela e bateria', parts: [{ name: 'Tela A14' }, { name: 'Bateria A14' }] }, 3,
   );
   eq(lines.filter((l) => l.startsWith('Tela:')).length, 1);
+  // Troca de tela: película incluída de graça e tirar a película
+  // também pode perder a garantia (Dhiego, 02/01/2027).
+  const telaLine = lines.find((l) => l.startsWith('Tela:'));
+  if (!/película vai incluída de graça/.test(telaLine)) throw new Error('garantia da tela sem película incluída');
+  if (!/tirar a película/.test(telaLine)) throw new Error('garantia da tela sem perda ao tirar a película');
+  // OS sem troca de tela não fala de película.
+  const semTela = store.warrantyTermLines({ defect: '', serviceDone: 'Troca de bateria', parts: [] }, 3).join(' ');
+  if (/película/.test(semTela)) throw new Error('OS sem tela falando de película');
   eq(lines.filter((l) => l.startsWith('Bateria:')).length, 1);
 });
 

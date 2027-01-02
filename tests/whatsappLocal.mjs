@@ -35,9 +35,10 @@ assert.match(app, /gatewayStatus\(cfg\)/);
 assert.match(app, /x\.sentVia = 'automatico'/);
 assert.match(app, /if \(!cfg\.ativo \|\| !cfg\.chave/);
 
-// Botão manual continua como reserva.
+// Sem lista de avisos do Dono (02/01/2027): fila sai sozinha; o
+// manual que resta é o WhatsApp no toast da atendente e na OS.
 const notif = readFileSync('src/components/Notifications.tsx', 'utf8');
-assert.match(notif, /Enviar no WhatsApp/);
+assert.doesNotMatch(notif, /Enviar no WhatsApp|Descartar/);
 assert.match(notif, /Enviar teste para mim/);
 assert.match(notif, /Enviar avisos automaticamente neste PC/);
 

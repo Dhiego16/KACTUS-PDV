@@ -185,10 +185,10 @@ t('termo novo sem ressalva de seminovo; 1 mês no singular; 0 sem garantia', () 
 
 t('aba Venda de aparelho: dono e atendente veem, técnico não; tela ligada', () => {
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.match(app, /\{ id: 'devices', label: 'Venda de aparelho', roles: \['admin', 'caixa'\] \}/);
+  assert.match(readFileSync('src/menuNav.ts', 'utf8'), /\{ id: 'devices', label: 'Venda de aparelho', short: 'Aparelho', roles: \['admin', 'caixa'\] \}/);
   assert.match(app, /import\('\.\/components\/DeviceSales'\)/);
   assert.match(app, /tab === 'devices' && <DeviceSales/);
-  assert.match(app, /devices: 'Venda de aparelho'/);
+  // Barrinha: nome curto 'Aparelho', completo na dica (menuNav).
 });
 
 t('tela: cliente digitando, lista limpa, reimprimir, salvamento único', () => {

@@ -24,12 +24,11 @@ const loginMod = await import(bundle('api/login.ts', 'sb-login.mjs') + '?v=' + D
 const sessionMod = await import(bundle('api/refresh.ts', 'sb-refresh.mjs') + '?v=' + Date.now());
 const changePinMod = await import(bundle('api/change-pin.ts', 'sb-changepin.mjs') + '?v=' + Date.now());
 const resetMod = await import(bundle('api/reset-data.ts', 'sb-reset.mjs') + '?v=' + Date.now());
-const statusMod = await import(bundle('api/status.ts', 'sb-status.mjs') + '?v=' + Date.now());
 const cryptoMod = await import(bundle('api/_lib/crypto.ts', 'sb-crypto.mjs') + '?v=' + Date.now());
 const supabaseMod = await import(bundle('api/_lib/supabase.ts', 'sb-lib.mjs') + '?v=' + Date.now());
 const backendMod = await import(bundle('api/_lib/backend.ts', 'sb-backend.mjs') + '?v=' + Date.now());
 
-// ---------- Fake das RPCs auth_* / reset / status ----------
+// ---------- Fake das RPCs auth_* / reset ----------
 function makeDeps({ failRpc = false } = {}) {
   const users = new Map([
     ['u-admin', { id: 'u-admin', authUuid: '00000000-0000-4000-8000-000000000001', name: 'Dono', role: 'admin', active: true }],
@@ -130,11 +129,6 @@ function makeDeps({ failRpc = false } = {}) {
             ok: true, dataEpoch: 7, nextOrderNumber: 1001, nextSaleNumber: 5001,
             deleted: { customers: 2, products: 1, orders: 3, sales: 1, expenses: 0, cash_sessions: 1, notifications: 4, subscriptions: 5 },
           };
-        case 'public_order_status':
-          if (args.p_number === 1001 && String(args.p_phone).endsWith('7777'))
-            return { result: 'ok', data: { number: 1001, status: 'Pronto', deviceBrand: 'M', deviceModel: 'X', expectedDate: '', diagnosis: 'd', serviceDone: 's', total: 90, paid: false, warrantyMonths: 3, warrantyValidUntil: null, shopPhone: '62', imei: 'NAO-PODE-VAZAR' } };
-          if (args.p_number === 9999) return { result: 'rate_limited' };
-          return { result: 'not_found' };
         default:
           throw new Error('rpc desconhecida ' + name);
       }
@@ -262,24 +256,6 @@ const req = (body, headers = {}) => ({ method: 'POST', headers, body });
   await resetMod.createSupabaseResetDataHandler(deps)(
     req({ confirm: 'apagar' }, { authorization: `Bearer ${loginAdmin.body.token}` }), badConfirm);
   assert.equal(badConfirm.code, 400);
-}
-// status público: lista fechada, 404 genérico, 429
-{
-  const { deps } = makeDeps();
-  const ok = fakeRes();
-  await statusMod.createSupabaseStatusHandler(deps)(
-    req({ number: 1001, phone: '62988887777' }, { 'x-forwarded-for': '1.2.3.4' }), ok);
-  assert.equal(ok.code, 200);
-  assert.equal(ok.body.total, 90);
-  assert.ok(!('imei' in ok.body), 'campo extra da RPC não vaza');
-  const nf = fakeRes();
-  await statusMod.createSupabaseStatusHandler(deps)(
-    req({ number: 1001, phone: '11111111' }, { 'x-forwarded-for': '1.2.3.5' }), nf);
-  assert.equal(nf.code, 404);
-  const rl = fakeRes();
-  await statusMod.createSupabaseStatusHandler(deps)(
-    req({ number: 9999, phone: '62988887777' }, { 'x-forwarded-for': '1.2.3.6' }), rl);
-  assert.equal(rl.code, 429);
 }
 // backend único Supabase: cliente antigo declarando outro banco = 503
 {

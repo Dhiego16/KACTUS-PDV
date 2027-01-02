@@ -92,6 +92,49 @@ t('mensagem "Em reparo" traz a hora quando há hora', () => {
   assert.match(msg, /09\/12 às 15:40/);
 });
 
+t('mensagem sem previsão: frase da previsão some, sem tracinho nem buraco', () => {
+  const msg = store.buildNotificationMessage(
+    settings, { ...baseOrder, expectedDate: '' }, 'Teste', 'Em reparo',
+  );
+  assert.doesNotMatch(msg, /previs/i);
+  assert.doesNotMatch(msg, /—/);
+  assert.doesNotMatch(msg, /\s{2,}|\s\./);
+  assert.match(msg, /já está em reparo na .*\.$/);
+});
+
+t('modelo editado com {previsao} no meio: sem previsão sai só o pedaço', () => {
+  const s = store.defaultSettings();
+  s.templates['Em reparo'] = 'Olá {nome}! Seu {aparelho} está em reparo, previsão de entrega: {previsao}, valor {valor}.';
+  const sem = store.buildNotificationMessage(s, { ...baseOrder, expectedDate: '' }, 'Teste', 'Em reparo');
+  assert.doesNotMatch(sem, /previs|—/i);
+  assert.match(sem, /valor R\$/);
+  const com = store.buildNotificationMessage(s, { ...baseOrder, expectedDate: '2026-12-09T15:40' }, 'Teste', 'Em reparo');
+  assert.match(com, /previsão de entrega: 09\/12 às 15:40/i);
+});
+
+t('aviso pendente antigo com tracinho é reescrito, edição manual preservada', () => {
+  const db = {
+    orders: [{ id: 'o1', number: 1001, expectedDate: '' }],
+    notifications: [
+      { id: 'n1', kind: 'os', orderId: 'o1', orderNumber: 1001, status: 'pendente',
+        message: 'Olá Maria! Seu Samsung A14 (OS #1001) já está em reparo na Kactu\'s. Previsão de entrega: —. Texto editado à mão.' },
+      { id: 'n2', kind: 'os', orderId: 'o1', orderNumber: 1001, status: 'enviado',
+        message: 'Previsão de entrega: —.' },
+      { id: 'n3', kind: 'unitv', orderId: '', orderNumber: 0, status: 'pendente',
+        message: 'Previsão de entrega: —.' },
+    ],
+  };
+  const out = store.refreshOrderNoticeMessages(db);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, 'n1');
+  assert.doesNotMatch(out[0].message, /previs|—/i);
+  assert.match(out[0].message, /Texto editado à mão\.$/);
+  // Previsão anotada depois: entra a data certa no lugar do tracinho.
+  db.orders[0].expectedDate = '2026-12-09T15:40';
+  const out2 = store.refreshOrderNoticeMessages(db);
+  assert.match(out2[0].message, /Previsão de entrega: 09\/12 às 15:40\./);
+});
+
 t('mensagem "Em reparo" com valor antigo traz só a data', () => {
   const msg = store.buildNotificationMessage(
     settings, { ...baseOrder, expectedDate: '2026-12-09' }, 'Teste', 'Em reparo',

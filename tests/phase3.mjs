@@ -1,7 +1,7 @@
 // Testes da Fase 3 (itens menores) — fuso America/Sao_Paulo, entrega sem
 // pagamento, garantia no modelo de mensagem, diagnóstico e senha do
-// aparelho por perfil. A lógica vive em funções puras em store.ts (e, no
-// caso da consulta pública, em api/status.ts) para ser testada aqui sem
+// aparelho por perfil. A lógica vive em funções puras em store.ts para
+// ser testada aqui sem
 // navegador; o comportamento dos componentes (popup, campo travado) usa
 // essas mesmas funções.
 // Roda com: node tests/phase3.mjs  (ou: npm test)
@@ -135,52 +135,6 @@ await t('3f: senha do aparelho oculta para caixa, visível para técnico e admin
   eq(store.canSeeDevicePassword('caixa'), false);
   eq(store.canSeeDevicePassword('tecnico'), true);
   eq(store.canSeeDevicePassword('admin'), true);
-});
-
-// ---- 3f. Consulta pública não devolve a senha (nem IMEI) ----
-// Handler Supabase com RPC falsa (Firestore fechado em 30/12/2026).
-const bundleDir = join(process.cwd(), 'node_modules', '.cache', 'kactus-tests');
-mkdirSync(bundleDir, { recursive: true });
-const statusOut = join(bundleDir, 'kactus-status-phase3-test.mjs');
-buildSync({
-  entryPoints: ['api/status.ts'],
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  outfile: statusOut,
-});
-const statusMod = await import(statusOut + '?v=' + Date.now());
-
-await t('3f: /api/status não devolve senha do aparelho, IMEI nem notas internas', async () => {
-  const deps = {
-    jwtSecret: 'teste',
-    rpc: async (name) => {
-      assert.equal(name, 'public_order_status');
-      // Mesmo que a RPC um dia devolva campos a mais, o handler filtra.
-      return { result: 'ok', data: {
-        number: 1001, status: 'Entregue', deviceBrand: 'Samsung', deviceModel: 'A14',
-        expectedDate: '2026-12-09', diagnosis: 'Tela trincada', serviceDone: 'Troca de tela',
-        total: 100, paid: false, warrantyMonths: 3, warrantyValidUntil: '2027-03-08',
-        shopPhone: '(62) 99128-2841',
-        imei: '123456789012345', devicePassword: 'senha-do-aparelho',
-        internalNotes: 'cliente chato', defect: 'Tela', customerId: 'c-1',
-      } };
-    },
-  };
-  const r = {
-    statusCode: 0, body: null,
-    status(c) { this.statusCode = c; return this; },
-    json(b) { this.body = b; },
-  };
-  await statusMod.createSupabaseStatusHandler(deps)(
-    { method: 'POST', headers: { 'x-forwarded-for': '10.9.9.9' }, body: { number: 1001, phone: '(62) 99999-1111' } },
-    r,
-  );
-  eq(r.statusCode, 200);
-  for (const forbidden of ['devicePassword', 'imei', 'internalNotes', 'defect', 'customerId']) {
-    assert.ok(!(forbidden in r.body), `campo proibido vazou: ${forbidden}`);
-  }
-  eq(r.body.warrantyValidUntil, '2027-03-08');
 });
 
 console.log(`OK — ${n} grupos de asserções passaram.`);

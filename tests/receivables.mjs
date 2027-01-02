@@ -44,7 +44,7 @@ t('lembrete dedup por parcela+dia e só em horário comercial', () => {
 });
 t('tela/aba só dono e atendente; migração com RLS e trava no delta', () => {
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.match(app, /id: 'receivables', label: 'Contas a receber', roles: \['admin', 'caixa'\]/);
+  assert.match(readFileSync('src/menuNav.ts', 'utf8'), /id: 'receivables', label: 'Contas a receber', short: 'Receber', roles: \['admin', 'caixa'\]/);
   const mig = readFileSync('supabase/migrations/20261230000007_contas_receber.sql', 'utf8');
   assert.match(mig, /is_admin_or_caixa/);
   assert.match(mig, /table_name = 'receivables'/);

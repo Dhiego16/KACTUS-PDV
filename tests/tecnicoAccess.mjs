@@ -22,9 +22,9 @@ assert.equal(ra.tabLabelForRole('notices', 'Avisos e configurações', 'caixa'),
 assert.equal(ra.shortTabLabelForRole('notices', 'Avisos', 'tecnico'), 'Config.');
 
 const app = fs.readFileSync('src/App.tsx', 'utf8');
-assert.match(app, /\{ id: 'stock', label: 'Estoque', roles: \['admin', 'caixa'\] \}/, 'estoque fora do técnico');
+assert.match(fs.readFileSync('src/menuNav.ts', 'utf8'), /\{ id: 'stock', label: 'Estoque', short: 'Estoque', roles: \['admin', 'caixa'\] \}/, 'estoque fora do técnico');
 assert.match(app, /settingsOnlyRole\(user\.role\) \? <TechnicianSettings/, 'técnico/atendente caem na configuração básica');
-assert.match(app, /user\.role === 'admin' && <StatusToasts/, 'toast de aviso só do Dono');
+assert.match(app, /user\.role === 'caixa' && <StatusToasts/, 'toast de OS só da atendente (02/01/2027)');
 
 const settings = fs.readFileSync('src/components/TechnicianSettings.tsx', 'utf8');
 assert.match(settings, /Trocar minha senha/);

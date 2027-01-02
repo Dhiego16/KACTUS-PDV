@@ -22,16 +22,17 @@ const MAX_PEEK_DEPTH = 2;
  * Passar o mouse (ou focar com o teclado) abre a pilha e mostra todos;
  * cada um fecha no seu X e o da frente some sozinho depois de alguns
  * segundos, deslizando para fora. Não usa notificação do navegador.
- * A aba Avisos e o selo continuam como antes.
+ * Só a atendente vê (02/01/2027); o selo de avisos do menu continua
+ * só do Dono, como sinal da fila.
  */
 export function StatusToasts({
   db,
   user,
-  onOpenNotices,
+  onOpenOrders,
 }: {
   db: DB;
   user: User;
-  onOpenNotices: () => void;
+  onOpenOrders: () => void;
 }) {
   const [toasts, setToasts] = useState<Notification[]>([]);
   const [expanded, setExpanded] = useState(false);
@@ -195,7 +196,7 @@ export function StatusToasts({
               )}
             </div>
             <div className="toast-actions">
-              <button className="btn" onClick={() => { dismiss(n.id); onOpenNotices(); }}>Ver aviso</button>
+              <button className="btn" onClick={() => { dismiss(n.id); onOpenOrders(); }}>Ver OS</button>
               {n.phone && <a className="btn secondary" href={whatsappLink(n.phone, n.message)} target="_blank" rel="noreferrer">WhatsApp</a>}
             </div>
           </div>
