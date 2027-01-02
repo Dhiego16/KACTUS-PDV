@@ -1090,8 +1090,10 @@ export default function App() {
   const nfseBadge = normalizeFiscalConfig(db.settings.fiscal).enabled
     ? nfsePendingCount(db.orders, nfseInvoices, normalizeFiscalConfig(db.settings.fiscal).environment)
     : 0;
-  // Contadores da amostra aprovada: OS prontas, estoque baixo e
-  // avisos pendentes (este só do Dono), além dos que já existiam.
+  // Contadores da amostra aprovada: OS prontas e estoque baixo,
+  // além dos que já existiam. Sem selo de avisos pendentes
+  // (02/01/2027): a lista saiu das configurações do Dono e o
+  // contador sem onde ver só confundia; a fila sai sozinha.
   const badgeFor = (id: Tab) =>
     id === 'orders'
       ? db.orders.filter((o) => o.status === 'Pronto').length
@@ -1099,8 +1101,6 @@ export default function App() {
       ? nfseBadge
       : id === 'subscriptions'
       ? subsBadge
-      : id === 'notices'
-      ? (user.role === 'admin' ? db.notifications.filter((n) => n.status === 'pendente').length : 0)
       : id === 'stock'
         ? db.products.filter((p) => p.stock <= p.minStock && canSeeProduct(p, user.role)).length
         : 0;

@@ -54,7 +54,9 @@ assert.match(app, /title=\{tabLabelForRole\(t\.id, t\.label, user\.role\)\}/, 'n
 assert.match(app, /<MenuIcon id=\{t\.id\} \/>/, 'ícone no menu do PC');
 assert.match(app, /<MenuIcon id=\{t\.id\} size=\{22\} \/>/, 'ícone na barrinha do celular');
 assert.match(app, /o\.status === 'Pronto'/, 'contador de OS prontas da amostra');
-assert.match(app, /user\.role === 'admin' \? db\.notifications\.filter/, 'contador de avisos só do Dono');
+assert.doesNotMatch(app, /id === 'notices'[\s\S]{0,120}notifications\.filter/, 'sem selo de avisos pendentes no menu de nenhum login');
+const notices = fs.readFileSync('src/components/Notifications.tsx', 'utf8');
+assert.doesNotMatch(notices, /aviso aguardando envio|avisos aguardando envio/, 'sem linha de aguardando envio nas configurações do Dono');
 assert.match(app, /'--nav-count': mainBottomTabs\.length \+ 1/, 'lente acompanha o nº de abas do login');
 
 const icon = fs.readFileSync('src/components/MenuIcon.tsx', 'utf8');

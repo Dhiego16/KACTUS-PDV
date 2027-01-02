@@ -21,7 +21,7 @@ assert.equal(ra.shortTabLabelForRole('notices', 'Avisos', 'caixa'), 'Config.');
 const app = fs.readFileSync('src/App.tsx', 'utf8');
 assert.match(app, /settingsOnlyRole\(user\.role\) \? <TechnicianSettings/, 'atendente/técnico só senha; Dono vê Notifications');
 assert.match(app, /user\.role === 'caixa' && <StatusToasts/, 'toast de OS só da atendente');
-assert.match(app, /user\.role === 'admin' \? db\.notifications\.filter/, 'selo de avisos só do Dono');
+assert.doesNotMatch(app, /id === 'notices'[\s\S]{0,120}notifications\.filter/, 'sem selo de avisos pendentes no menu');
 // Fila offline da atendente não gera diff que o servidor barra:
 // descartar/reescrever aviso só no aparelho do Dono.
 assert.match(app, /const velhos = user\?\.role === 'admin' \? staleUnitvNoticeIds/);
@@ -71,5 +71,4 @@ assert.doesNotMatch(notif, /Descartar|ordenarAvisosPorData|Marcar como enviado|E
 assert.doesNotMatch(notif, /tab === 'avisos'/);
 assert.match(notif, /WhatsApp automático/);
 assert.match(notif, /Mensagens UniTV/);
-assert.match(notif, /aviso preso|avisos presos/);
-assert.match(notif, /aguardando envio/);
+assert.doesNotMatch(notif, /aviso preso|avisos presos|aguardando envio/);

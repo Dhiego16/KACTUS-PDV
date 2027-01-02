@@ -95,11 +95,8 @@ export default function Notifications({
   const [unitvSync, setUnitvSync] = useState<UnitvStatus | null>(null);
   const [unitvSyncErro, setUnitvSyncErro] = useState('');
 
-  const pending = db.notifications.filter((n) => n.status === 'pendente');
-  // Sinal simples de aviso preso (02/01/2027): sem a lista de
-  // pendentes, o Dono ainda fica sabendo se algo não saiu por falta
-  // de telefone ou erro de envio. A fila segue por baixo, sozinha.
-  const stuck = pending.filter((n) => !n.phone || n.autoError);
+  // Sem contador de avisos pendentes nesta tela (02/01/2027, pedido
+  // do Dhiego): a fila sai sozinha pelo PC da loja, sem sinal aqui.
   // WhatsApp automático pelo PC da loja: configuração só deste aparelho.
   const [waCfg, setWaCfg] = useState<WhatsappLocalConfig>(() => loadWhatsappConfig());
   const [waStatus, setWaStatus] = useState('');
@@ -558,16 +555,6 @@ export default function Notifications({
           <div className="notice">
             O sistema monta o aviso sozinho quando uma OS é aberta ou muda de status, quando uma OS recente cai pela sincronização do SHOficina já com status (aguardando aprovação, em reparo, pronto — um aviso por status, só OS recente, em horário comercial seg–sáb 8h–19h), e também os avisos de vencimento do UniTV (vencendo em 3 dias, vencendo hoje e vencido há 1 dia, em horário comercial). Com o WhatsApp automático ligado no PC da loja, a fila de avisos sai sozinha pelo WhatsApp da loja — sem lista para gerenciar aqui.
           </div>
-          {pending.length > 0 && (
-            <p className="small" style={{ margin: '0 0 12px' }}>
-              {pending.length} {pending.length === 1 ? 'aviso aguardando envio' : 'avisos aguardando envio'} na fila.
-              {stuck.length > 0 && (
-                <strong style={{ color: 'var(--danger, #b42318)' }}>
-                  {' '}{stuck.length} {stuck.length === 1 ? 'aviso preso' : 'avisos presos'} sem telefone ou com erro de envio — confira o cadastro do cliente e se o programinha está aberto no PC da loja.
-                </strong>
-              )}
-            </p>
-          )}
           <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginBottom: 12 }}>
             <strong>WhatsApp automático (programa no PC da loja)</strong>
             <p className="small" style={{ margin: '8px 0' }}>

@@ -268,7 +268,7 @@ t('fiação: App gera e trava horário; Assinaturas tem o controle do Dono', () 
   // Sem lista de avisos do Dono (02/01/2027): fica o sinal da fila e
   // a aba Mensagens UniTV.
   const notices = readFileSync('src/components/Notifications.tsx', 'utf8');
-  assert.match(notices, /avisos aguardando envio/);
+  assert.doesNotMatch(notices, /avisos aguardando envio/);
   assert.match(notices, /Mensagens UniTV/);
 });
 
