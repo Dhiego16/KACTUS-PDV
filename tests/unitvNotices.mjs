@@ -269,4 +269,39 @@ t('fiação: App gera e trava horário; Assinaturas tem o controle do Dono', () 
   assert.match(notices, /n\.kind === 'unitv'/);
 });
 
+t('modelos editáveis: padrão reproduz o texto atual e salvo vale no aviso novo', () => {
+  const [padrao] = plan(db([sub('a', '2027-01-01')]));
+  assert.match(padrao.message, /plano mensal de \*R\$\s?30,00\*, vence em 01\/01\/2027/);
+  const d = db([sub('a', '2027-01-01')], [], {
+    templates: { 'unitv:vencendo': 'Oi {nome}, seu UniTV {plano} de *{valor}* {vencimento} ({data}). {loja}' },
+  });
+  const [editado] = plan(d);
+  assert.match(editado.message, /^Oi Cliente, seu UniTV mensal de \*R\$\s?30,00\* vence em 01\/01\/2027 \(01\/01\/2027\)\./);
+});
+
+t('modelo inválido não quebra: variável errada/usuário/senha volta ao padrão', () => {
+  assert.match(un.unitvTemplateError('Oi {senha}'), /nunca/);
+  assert.match(un.unitvTemplateError('Oi {usuario}'), /nunca/);
+  assert.match(un.unitvTemplateError('Oi {xyz}'), /desconhecida/);
+  assert.match(un.unitvTemplateError('   '), /vazia/);
+  assert.equal(un.unitvTemplateError(un.DEFAULT_UNITV_TEMPLATES.hoje), null);
+  const d = db([sub('a', '2026-12-29')], [], {
+    templates: { 'unitv:hoje': 'login {usuario} senha {senha}' },
+  });
+  const [aviso] = plan(d);
+  assert.doesNotMatch(aviso.message, /usuario\.teste|\{senha\}/);
+  assert.match(aviso.message, /vence hoje/);
+});
+
+t('prévia da aba usa tempo certo por etapa', () => {
+  const loja = "Kactu's Assistência Técnica";
+  assert.match(un.unitvTemplatePreview(un.DEFAULT_UNITV_TEMPLATES.vencendo, 'vencendo', loja, undefined, TODAY), /vence em 01\/01\/2027/);
+  assert.match(un.unitvTemplatePreview(un.DEFAULT_UNITV_TEMPLATES.hoje, 'hoje', loja, undefined, TODAY), /vence hoje/);
+  assert.match(un.unitvTemplatePreview(un.DEFAULT_UNITV_TEMPLATES.vencido, 'vencido', loja, undefined, TODAY), /venceu ontem/);
+  const notices = readFileSync('src/components/Notifications.tsx', 'utf8');
+  assert.match(notices, /Mensagens UniTV/);
+  assert.match(notices, /Voltar ao padrão/);
+  assert.match(notices, /saveUnitvTemplates/);
+});
+
 console.log(`\n${n} testes de avisos UniTV passaram.`);

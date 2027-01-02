@@ -97,16 +97,112 @@ export function unitvVencimentoPhrase(expiresAt: string, today: string = todayIS
   return dias > 0 ? `vence em ${data}` : `venceu em ${data}`;
 }
 
+/** Modelos editáveis das mensagens automáticas do UniTV (pedido do
+ * Dhiego em 02/01/2027): o Dono edita na aba "Mensagens UniTV" e os
+ * modelos salvos moram em settings.templates (sincroniza entre
+ * aparelhos, offline usa o cache). Variáveis: {nome} {plano}
+ * {valor} {vencimento} (frase no tempo certo) {data} {loja}.
+ * Usuário/senha nunca entram, nem se ele digitar a variável. */
+export const UNITV_TEMPLATE_VARS = ['nome', 'plano', 'valor', 'vencimento', 'data', 'loja'] as const;
+
+export function unitvTemplateKey(stage: UnitvStage): string {
+  return `unitv:${stage}`;
+}
+
+export const DEFAULT_UNITV_TEMPLATES: Record<UnitvStage, string> = {
+  vencendo:
+    'Olá {nome}! Aqui é da {loja}. Sua assinatura UniTV, plano {plano} de *{valor}*, {vencimento}. Quer renovar pra não ficar sem? É só responder aqui que a gente ativa pra você.',
+  hoje:
+    'Olá {nome}! Aqui é da {loja}. Sua assinatura UniTV, plano {plano} de *{valor}*, {vencimento}. Quer renovar pra não ficar sem? É só responder aqui que a gente ativa pra você.',
+  vencido:
+    'Olá {nome}! Aqui é da {loja}. Sua assinatura UniTV, plano {plano} de *{valor}*, {vencimento}. Quer renovar pra voltar a assistir? É só responder aqui que a gente ativa pra você.',
+};
+
+export const UNITV_STAGE_LABELS: Record<UnitvStage, string> = {
+  vencendo: 'Vencendo (3 dias antes)',
+  hoje: 'Vence hoje',
+  vencido: 'Vencido (1 dia depois)',
+};
+
+/** Erro legível do modelo, ou null se está válido. */
+export function unitvTemplateError(template: string): string | null {
+  const text = (template || '').trim();
+  if (!text) return 'A mensagem não pode ficar vazia.';
+  for (const m of text.matchAll(/\{([^{}]*)\}/g)) {
+    const v = m[1].trim().toLowerCase();
+    if (['usuario', 'usuário', 'senha', 'login'].includes(v)) {
+      return 'Usuário e senha nunca vão na mensagem. Tire essa variável.';
+    }
+    if (!(UNITV_TEMPLATE_VARS as readonly string[]).includes(v)) {
+      return `Variável desconhecida: {${m[1]}}. Use só ${UNITV_TEMPLATE_VARS.map((x) => `{${x}}`).join(' ')}.`;
+    }
+  }
+  return null;
+}
+
+export interface UnitvTemplateData {
+  nome: string;
+  plano: string;
+  valor: string;
+  vencimento: string;
+  data: string;
+  loja: string;
+}
+
+export function renderUnitvTemplate(template: string, data: UnitvTemplateData): string {
+  return template.replace(/\{([^{}]*)\}/g, (whole, raw: string) => {
+    const v = raw.trim().toLowerCase() as keyof UnitvTemplateData;
+    return v in data ? data[v] : whole;
+  });
+}
+
+/** Modelo salvo válido para a etapa, ou o padrão. */
+export function unitvTemplateFor(
+  templates: Record<string, string> | undefined, stage: UnitvStage,
+): string {
+  const saved = templates?.[unitvTemplateKey(stage)];
+  return saved && !unitvTemplateError(saved) ? saved : DEFAULT_UNITV_TEMPLATES[stage];
+}
+
 function unitvNoticeMessage(
   s: Subscription, name: string, shopName: string, today: string = todayISO(),
+  stage: UnitvStage = 'vencendo', templates?: Record<string, string>,
 ): string {
   const first = (name || '').trim().split(/\s+/)[0] || 'tudo bem';
   const price = s.price > 0 ? s.price : planPrice(s.plan);
-  // Sem parênteses e só o valor em negrito do WhatsApp (pedido do
-  // Dhiego em 02/01/2027).
-  const plan = `plano ${PLAN_LABELS[s.plan].toLowerCase()} de *${brl(price)}*`;
-  const vencido = s.expiresAt.slice(0, 10) < today;
-  return `Olá ${first}! Aqui é da ${shopName}. Sua assinatura UniTV, ${plan}, ${unitvVencimentoPhrase(s.expiresAt, today)}. Quer renovar pra ${vencido ? 'voltar a assistir' : 'não ficar sem'}? É só responder aqui que a gente ativa pra você.`;
+  return renderUnitvTemplate(unitvTemplateFor(templates, stage), {
+    nome: first,
+    plano: PLAN_LABELS[s.plan].toLowerCase(),
+    valor: brl(price),
+    vencimento: unitvVencimentoPhrase(s.expiresAt, today),
+    data: fmtDate(s.expiresAt),
+    loja: shopName,
+  });
+}
+
+/** Prévia da aba de modelos: exemplo real (assinante) ou fictício. */
+export function unitvTemplatePreview(
+  template: string, stage: UnitvStage, shopName: string,
+  exemplo?: { name: string; plan: Subscription['plan']; price: number },
+  today: string = todayISO(),
+): string {
+  const offset = stage === 'vencendo' ? 3 : stage === 'vencido' ? -1 : 0;
+  const d = new Date(today + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + offset);
+  const expiresAt = d.toISOString().slice(0, 10);
+  const s = {
+    plan: exemplo?.plan || 'mensal',
+    price: exemplo?.price || 0,
+    expiresAt,
+  } as Subscription;
+  return renderUnitvTemplate(template, {
+    nome: (exemplo?.name || 'Maria').trim().split(/\s+/)[0],
+    plano: PLAN_LABELS[s.plan].toLowerCase(),
+    valor: brl(s.price > 0 ? s.price : planPrice(s.plan)),
+    vencimento: unitvVencimentoPhrase(expiresAt, today),
+    data: fmtDate(expiresAt),
+    loja: shopName,
+  });
 }
 
 /** Aviso pendente segurado (feriado/PC desligado) pode atravessar o
@@ -191,7 +287,7 @@ export function planUnitvNotices(
       orderId: '',
       orderNumber: 0,
       phone,
-      message: unitvNoticeMessage(s, name, db.settings.shopName, today),
+      message: unitvNoticeMessage(s, name, db.settings.shopName, today, stage, db.settings.templates),
       status: 'pendente',
       createdAt: nowISO,
     });

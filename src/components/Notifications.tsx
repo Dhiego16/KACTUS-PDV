@@ -23,6 +23,10 @@ import PasskeyOwner from './PasskeyOwner';
 import { normalizeWhatsappOfficialConfig, WHATSAPP_OFFICIAL_ENABLED } from '../whatsappOfficial';
 import { ordenarAvisosPorData } from '../noticesOrder';
 import {
+  DEFAULT_UNITV_TEMPLATES, UNITV_STAGE_LABELS, unitvTemplateError,
+  unitvTemplateFor, unitvTemplateKey, unitvTemplatePreview, type UnitvStage,
+} from '../unitvNotices';
+import {
   listPrinters, loadPrintAuto, printTestPage, programaDesatualizado, savePrintAuto, verificarAtualizacaoPrograma, versaoPrograma, VERSAO_MINIMA_PROGRAMA,
   type InstalledPrinter, type PrinterKind,
 } from '../printers';
@@ -55,7 +59,12 @@ export default function Notifications({
   user: User;
   onOwnerSessionsRevoked?: () => void;
 }) {
-  const [tab, setTab] = useState<'avisos' | 'modelos' | 'loja' | 'equipe'>('avisos');
+  const [tab, setTab] = useState<'avisos' | 'modelos' | 'unitv' | 'loja' | 'equipe'>('avisos');
+  const [unitvTemplates, setUnitvTemplates] = useState<Record<UnitvStage, string>>(() => ({
+    vencendo: unitvTemplateFor(db.settings.templates, 'vencendo'),
+    hoje: unitvTemplateFor(db.settings.templates, 'hoje'),
+    vencido: unitvTemplateFor(db.settings.templates, 'vencido'),
+  }));
   const [editingId, setEditingId] = useState('');
   const [editingText, setEditingText] = useState('');
   const [shopName, setShopName] = useState(db.settings.shopName);
@@ -268,6 +277,29 @@ export default function Notifications({
       d.settings.fiscal = normalizeFiscalConfig(fiscal);
     });
     alertPopup('Dados da loja e modelos salvos.');
+  }
+
+  // Modelos das mensagens automáticas do UniTV (02/01/2027): só o
+  // Dono edita; valem para os avisos novos a partir do salvamento e
+  // sincronizam entre aparelhos (settings.templates).
+  function saveUnitvTemplates() {
+    if (!isAdmin) {
+      void alertPopup('Somente o dono (admin) pode alterar as mensagens do UniTV.');
+      return;
+    }
+    for (const stage of Object.keys(unitvTemplates) as UnitvStage[]) {
+      const erro = unitvTemplateError(unitvTemplates[stage]);
+      if (erro) {
+        void alertPopup(`${UNITV_STAGE_LABELS[stage]}: ${erro}`);
+        return;
+      }
+    }
+    update((d) => {
+      for (const stage of Object.keys(unitvTemplates) as UnitvStage[]) {
+        d.settings.templates[unitvTemplateKey(stage)] = unitvTemplates[stage].trim();
+      }
+    });
+    alertPopup('Mensagens do UniTV salvas. Valem para os avisos novos.');
   }
 
   function exportBackup() {
@@ -513,6 +545,9 @@ export default function Notifications({
       <div className="toolbar">
         <button className={tab === 'avisos' ? 'btn' : 'btn ghost'} onClick={() => setTab('avisos')}>Avisos {pending.length > 0 && `(${pending.length})`}</button>
         <button className={tab === 'modelos' ? 'btn' : 'btn ghost'} onClick={() => setTab('modelos')}>Mensagens automáticas</button>
+        {user.role === 'admin' && (
+          <button className={tab === 'unitv' ? 'btn' : 'btn ghost'} onClick={() => setTab('unitv')}>Mensagens UniTV</button>
+        )}
         <button className={tab === 'loja' ? 'btn' : 'btn ghost'} onClick={() => setTab('loja')}>Dados da loja</button>
         <button className={tab === 'equipe' ? 'btn' : 'btn ghost'} onClick={() => setTab('equipe')}>Equipe</button>
       </div>
@@ -625,6 +660,51 @@ export default function Notifications({
           ))}
           <button className="btn" onClick={saveSettings} disabled={!isAdmin}>Salvar modelos e dados da loja</button>
           {!isAdmin && <p className="muted small">Somente o dono (admin) pode alterar os modelos e os dados da loja.</p>}
+        </div>
+      )}
+
+      {tab === 'unitv' && user.role === 'admin' && (
+        <div className="panel">
+          <h2>Mensagens automáticas do UniTV</h2>
+          <p className="muted">
+            Edite o texto que sai sozinho no WhatsApp da loja. Variáveis que você pode usar:{' '}
+            {'{nome}'} é o primeiro nome do assinante, {'{plano}'} é mensal/trimestral/anual,{' '}
+            {'{valor}'} é o preço (para sair em negrito, deixe entre asteriscos: *{'{valor}'}*),{' '}
+            {'{vencimento}'} é a frase no tempo certo (venceu ontem, vence hoje, vence amanhã,
+            vence em 04/01/2027), {'{data}'} é só a data do vencimento e {'{loja}'} é o nome da loja.
+            Usuário e senha nunca vão na mensagem. O que você salvar vale para os avisos novos.
+          </p>
+          {(Object.keys(UNITV_STAGE_LABELS) as UnitvStage[]).map((stage) => {
+            const exemplo = db.subscriptions[0];
+            const erro = unitvTemplateError(unitvTemplates[stage]);
+            return (
+              <div className="field" key={stage}>
+                <label>{UNITV_STAGE_LABELS[stage]}</label>
+                <textarea
+                  rows={3}
+                  value={unitvTemplates[stage]}
+                  onChange={(e) => setUnitvTemplates({ ...unitvTemplates, [stage]: e.target.value })}
+                />
+                {erro ? (
+                  <p className="small" style={{ color: 'var(--danger, #b42318)', margin: '6px 0' }}>{erro}</p>
+                ) : (
+                  <p className="small" style={{ margin: '6px 0' }}>
+                    Prévia: {unitvTemplatePreview(
+                      unitvTemplates[stage], stage, db.settings.shopName,
+                      exemplo?.name ? { name: exemplo.name, plan: exemplo.plan, price: exemplo.price } : undefined,
+                    )}
+                  </p>
+                )}
+                <button
+                  className="btn ghost"
+                  onClick={() => setUnitvTemplates({ ...unitvTemplates, [stage]: DEFAULT_UNITV_TEMPLATES[stage] })}
+                >
+                  Voltar ao padrão
+                </button>
+              </div>
+            );
+          })}
+          <button className="btn" onClick={saveUnitvTemplates}>Salvar mensagens do UniTV</button>
         </div>
       )}
 
